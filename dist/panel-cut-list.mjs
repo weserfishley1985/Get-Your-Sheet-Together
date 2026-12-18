@@ -84,7 +84,7 @@ function cutTable(s,surface){
  return '<table aria-label="'+escapeText(surface?.name||s.label)+'"><thead><tr><th>'+(wall?'Strip':'Plane')+'</th><th>Order length</th><th>Qty</th><th>'+(wall?'Field cuts':'Check')+'</th></tr></thead><tbody>'+body+'</tbody></table>';
 }
 
-export function showPanelCutList({state,schedule,showDialog,exportCuts}){
+export function showPanelCutList({state,schedule,showDialog,exportCuts,exportCutsPdf}){
  const {roof,wall,total,layout}=schedule;
  const dialog=document.getElementById('dialog');
  if(!total&&!layout.masonryArea){showDialog('Panel cut list','<p>Add a roof or wall to calculate cuts.</p>');return;}
@@ -101,7 +101,8 @@ export function showPanelCutList({state,schedule,showDialog,exportCuts}){
    wall.surfaces.map((w,i)=>w.qty||w.masonryArea?'<option value="'+i+'">'+escapeText(w.name)+' ('+w.qty+')</option>':'').join('')+'</select></label>':'';
  const markup='<div id="panelSchedule"><div class="cl-bar"><div class="cl-filters" role="group" aria-label="Panel sections">'+
   filters.map(([key,label,qty])=>'<button data-section="'+key+'" aria-pressed="'+(key==='all')+'">'+label+' <b>'+qty+'</b></button>').join('')+
-  '</div><button class="cl-export">Export all CSV</button></div>'+
+  '</div><div class="cl-files"><button class="cl-export">Export all CSV</button>'+
+  (exportCutsPdf&&total?'<button class="cl-pdf">All cuts PDF</button>':'')+'</div></div>'+
   (roof.qty?'<section class="cl-roof">'+tableHead(roof)+cutTable(roof)+'</section>':'')+
   (wall.qty||layout.masonryArea?'<section class="cl-walls">'+tableHead(wall)+
    (layout.masonryArea?'<p class="cl-spec">'+layout.area.toFixed(1)+' ft² net siding · '+layout.masonryArea.toFixed(1)+' ft² masonry excluded</p>':'')+
@@ -129,6 +130,8 @@ export function showPanelCutList({state,schedule,showDialog,exportCuts}){
   if(picker)picker.onchange=()=>{applySection('wall');applyWall(picker.value)};
   root.querySelector('.cl-export').hidden=!total;
   root.querySelector('.cl-export').onclick=()=>exportCuts(schedule);
+  const pdf=root.querySelector('.cl-pdf');
+  if(pdf)pdf.onclick=exportCutsPdf;
   for(const button of root.querySelectorAll('[data-sheets]'))button.onclick=()=>{
    const index=button.dataset.sheets,wallId=wall.surfaces[index].id,scroll=dialog.scrollTop,chosen=picker.value;
    showWallCutSheets({state,layout,showDialog,wallId});

@@ -1,4 +1,4 @@
-import {REPORT_APP,REPORT_TAGLINE} from './report.mjs';
+import {REPORT_APP,REPORT_HEADER_CSS,reportFrame,reportLogoData,printDocument} from './report.mjs';
 import {wallCellCorners,wallPanelSeams} from './walls.mjs';
 const xml = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const measure = value => Number.isFinite(value) ? String(Number(value.toFixed(3))) : '—';
@@ -173,7 +173,7 @@ export function wallCutsCsv(state,layout,row,panels=row.panels) {
   return '\uFEFF'+lines.map(row=>row.map(csvCell).join(',')).join('\r\n')+'\r\n';
 }
 
-export function printCutSheets(state,layout,row,panels) {
+export function printCutSheets(state,layout,row,panels,logo='') {
   const title=(state.quote?.projectName||'Exterior project')+' · '+row.name+' wall cut sheets';
   const notes=sourceNotes(state,row);
   const drawingNotes=notes.length?'<details open><summary>Drawing references for review</summary><ul>'+notes.map(note=>'<li>'+xml(note)+'</li>').join('')+'</ul></details>':'';
@@ -182,8 +182,8 @@ export function printCutSheets(state,layout,row,panels) {
   const info=xml(row.name)+' · '+panels.length+' panels'+(panels.length?' · '+inches(layout.settings.width)+' effective coverage · '+inches(layout.settings.allowance)+' total end allowance.':'');
   const table=groups?'<table><thead><tr><th>Order length in this packet</th><th>Qty</th></tr></thead><tbody>'+groups+'</tbody></table>':'';
   return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+xml(title)+' | '+REPORT_APP+'</title><style>'+css+
-    'body{color:#172e3b;margin:0 auto;max-width:740px;padding:20px}.wall-sheet .ws-figure{max-height:290px}main>section{break-before:page;page-break-before:always}p,li{orphans:3;widows:3}.ws-cut,.ws-data>div,svg{break-inside:avoid}.ws-cut{break-inside:auto}@page{margin:0.5in}@media print{body{padding:0;font-size:10pt}.wall-sheet{font-size:10pt}.wall-sheet .ws-figure{max-height:2.55in;print-color-adjust:exact}.ws-cut{font-size:9pt}.wall-sheet h3,.wall-sheet h4{break-after:avoid}}</style></head><body class="wall-sheet"><header><p><strong>'+REPORT_APP+'</strong><br>'+REPORT_TAGLINE+'</p><h1>Wall panel cut sheets</h1><h2>'+xml(title)+'</h2><p>'+context+'</p><p>'+info+'</p><p>'+xml(wallBasis(row,state,layout.settings))+'</p>'+finishDiagram(row)+drawingNotes+table+'</header><main>'+
-    panels.map(p=>'<section><p>'+xml(state.quote?.projectName||REPORT_APP)+' · wall panel cut sheet</p>'+panelDetails(row,p,layout.settings)+'<p class="ws-note">'+xml(basis)+'</p></section>').join('')+'</main></body></html>';
+    'body{color:#172e3b;margin:0 auto;max-width:740px;padding:20px}.wall-sheet .ws-figure{max-height:290px}main>section{break-before:page;page-break-before:always}p,li{orphans:3;widows:3}.ws-cut,.ws-data>div,svg{break-inside:avoid}.ws-cut{break-inside:auto}@page{margin:0.5in}@media print{body{padding:0;font-size:10pt}.wall-sheet{font-size:10pt}.wall-sheet .ws-figure{max-height:2.55in;print-color-adjust:exact}.ws-cut{font-size:9pt}.wall-sheet h3,.wall-sheet h4{break-after:avoid}}'+REPORT_HEADER_CSS+'</style></head><body class="wall-sheet">'+reportFrame(logo,'<header><h1>Wall panel cut sheets</h1><h2>'+xml(title)+'</h2><p>'+context+'</p><p>'+info+'</p><p>'+xml(wallBasis(row,state,layout.settings))+'</p>'+finishDiagram(row)+drawingNotes+table+'</header><main>'+
+    panels.map(p=>'<section><p>'+xml(state.quote?.projectName||REPORT_APP)+' · wall panel cut sheet</p>'+panelDetails(row,p,layout.settings)+'<p class="ws-note">'+xml(basis)+'</p></section>').join('')+'</main>')+'</body></html>';
 }
 function downloadCutFile(text,type,name) {
   const url=URL.createObjectURL(new Blob([text],{type}));
@@ -252,18 +252,21 @@ export function showWallCutSheets({state,layout,showDialog,wallId,offsetFeet}) {
     downloadCutFile(wallCutsCsv(state,layout,row,panels),'text/csv;charset=utf-8',currentName(panels)+'.csv');
     status.textContent='CSV prepared for '+panels.length+' panels on '+row.name+'.';
   }
-  function printOrSave(panels,print) {
+  async function printOrSave(panels,print) {
     if(!panels.length)return;
-    const html=printCutSheets(state,layout,row,panels);
-    if(!print){
-      downloadCutFile(html,'text/html;charset=utf-8',currentName(panels)+'.html');
-      status.textContent='Printable packet downloaded. Open it to print or save a PDF.';return;
+    const selected=row,filename=currentName(panels)+'.html';
+    const printWindow=print?window.open('','_blank'):null;
+    if(print&&!printWindow){status.textContent='The print window was blocked. Download the printable packet to print or save a PDF.';return;}
+    if(printWindow)printWindow.opener=null;
+    try{
+      const html=printCutSheets(state,layout,selected,panels,await reportLogoData());
+      if(printWindow){await printDocument(printWindow,html);return;}
+      downloadCutFile(html,'text/html;charset=utf-8',filename);
+      status.textContent='Printable packet downloaded. Open it to print or save a PDF.';
+    }catch{
+      printWindow?.close();
+      status.textContent='Could not prepare the wall cut sheets. Please try again.';
     }
-    const printWindow=window.open('','_blank');
-    if(!printWindow){status.textContent='The print window was blocked. Download the printable packet to print or save a PDF.';return;}
-    printWindow.opener=null;
-    printWindow.document.open();printWindow.document.write(html);printWindow.document.close();printWindow.focus();
-    printWindow.setTimeout(()=>printWindow.print(),150);
   }
   function selectPanel(index){
     if(index<0||index>=row.panels.length)return;

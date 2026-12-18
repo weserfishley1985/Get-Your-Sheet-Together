@@ -14,6 +14,13 @@ const summary=summarize(state.faces,state.origin,state.settings);
 const r=summary.count,w=wallPanelLayout(state).count;
 const quote=buildReportHtml({state,summary,edgeTotals:{},cutGroups:[],reportType:'quote'});
 assert.ok(quote.includes('Get Your Sheet Together<small>Plan your entire metal exterior in one place</small>'));
+const stamp='data:image/png;base64,iVBORw0KGgo=';
+for(const reportType of ['quote','material','views','panels','full']){
+ const html=buildReportHtml({state,summary,edgeTotals:{},cutGroups:[],reportType,logo:stamp});
+ assert.equal(html.split(stamp).length,2);
+ assert.match(html,/<thead><tr><td><div class="report-head"><img class="report-logo"/);
+ assert.match(html,/display:table-header-group/);
+}
 const line=(text,x=40,y=33)=>({text,x,y});
 const cover={width:612,height:792,annotations:[],lines:[
   line('Get Your Sheet Together',40,23),line('PROJECT REPORT',490,23),line('Plan your entire metal exterior in one place',40,36),

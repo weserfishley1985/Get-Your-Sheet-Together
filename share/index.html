@@ -760,7 +760,16 @@ svg.leaflet-image-layer.leaflet-interactive path {
 #panelSchedule .cl-filters button{border-color:transparent;background:transparent}
 #panelSchedule .cl-filters b{margin-left:4px;font-weight:700;color:#84defc}
 #panelSchedule button[aria-pressed=true],#panelSchedule .cl-filters button:hover{background:#143f55;border-color:#53c9f0}
-#panelSchedule .cl-export{color:#082840;background:#68d9fa;font-weight:700}
+#dialogTitle:has(.cut-logo){display:flex;align-items:center;gap:12px}
+#dialogTitle .cut-logo{display:block;width:82px;height:auto;flex:none}
+#panelSchedule .cl-files{display:flex;gap:8px}
+#panelSchedule .cl-files button{flex:auto;white-space:nowrap}
+#panelSchedule .cl-pdf,#panelSchedule .cl-export:only-child{color:#082840;background:#68d9fa;font-weight:700}
+@media(max-width:520px){
+ #dialogTitle:has(.cut-logo){font-size:18px;gap:7px}
+ #dialogTitle .cut-logo{width:58px}
+ #panelSchedule .cl-files button{white-space:normal;padding:8px 5px}
+}
 #panelSchedule .cl-title{margin:18px 0 4px;font-size:1.1rem;font-weight:700}
 #panelSchedule h3,#panelSchedule h4{font-size:inherit;margin:0}
 #panelSchedule .cl-title span{color:#89e3ff;white-space:nowrap}
@@ -1039,7 +1048,7 @@ const {panelSchedule,showPanelCutList,cutListCsv}=use("panel-cut-list");
 const {previewWorkshop}=use("preview-workshop");
 const {roofEdgeKey,connectedRoofs,FT,project,unproject,area,distance,validPolygon,planeData,panelLayout,summarize,axes,resizeEdgeEndpoint,junctionReport,vertexJunctionReport,solvePlaneJunctions,gableHouseTemplate}=use("geometry");
 const {createProjectState,snapshotProject,parseProject,REPORT_EDGE_TYPES}=use("project");
-const {REPORT_TYPES,buildReportHtml}=use("report");
+const {REPORT_TYPES,buildReportHtml,reportLogoData,printDocument}=use("report");
 const {setupWallPanelControls}=use("wall-panel-controls");
 const {getPanelProfile,selectedPan}=use("panel-catalog");
 const {setupPanelCatalog}=use("panel-catalog-controls");
@@ -1494,7 +1503,7 @@ if(typeof downloadProjectPDF==='function' && location.protocol.startsWith('http'
  $('#downloadReport').onclick=()=>savePdfFile($('#reportType').value);
  if($('#quickPDF'))$('#quickPDF').onclick=()=>savePdfFile('full');
 }
-$('#createReport').onclick=async()=>{if(!state.faces.length&&!getWalls(state).length)return toast('Add a wall or roof before creating a report.');const reportType=$('#reportType').value,option=REPORT_TYPES[reportType]||REPORT_TYPES.full,reportWindow=window.open('','_blank');if(!reportWindow)return toast('The report window was blocked. Allow pop-ups for this site and try again.');reportWindow.document.write('<!doctype html><title>Preparing roof report…</title><p style="font:16px Arial;padding:30px">Preparing measurements and roof views…</p>');try{let images=[];if(option.views){if(!viewerPromise)viewerPromise=getWebGLViewer().then(module=>module.createViewer($('#three')));viewer=await viewerPromise;viewer.update(state,summary,option.panels,false);images=viewer.captureViews();viewer.update(state,summary,$('#showPanels').checked,false)}const html=buildReportHtml({state,summary,edgeTotals:getEdgeTotals(),cutGroups:cutGroups(),images,reportType});reportWindow.document.open();reportWindow.document.write(html);reportWindow.document.close();reportWindow.focus();reportWindow.addEventListener('load',()=>setTimeout(()=>reportWindow.print(),250),{once:true});toast(`${option.label} prepared. Choose Save as PDF in the print window.`)}catch(err){reportWindow.close();console.error(err);toast('Could not create the report: '+err.message)}};
+$('#createReport').onclick=async()=>{if(!state.faces.length&&!getWalls(state).length)return toast('Add a wall or roof before creating a report.');const reportType=$('#reportType').value,option=REPORT_TYPES[reportType]||REPORT_TYPES.full,reportWindow=window.open('','_blank');if(!reportWindow)return toast('The report window was blocked. Allow pop-ups for this site and try again.');reportWindow.document.write('<!doctype html><title>Preparing roof report…</title><p style="font:16px Arial;padding:30px">Preparing measurements and roof views…</p>');try{let images=[];if(option.views){if(!viewerPromise)viewerPromise=getWebGLViewer().then(module=>module.createViewer($('#three')));viewer=await viewerPromise;viewer.update(state,summary,option.panels,false);images=viewer.captureViews();viewer.update(state,summary,$('#showPanels').checked,false)}const html=buildReportHtml({state,summary,edgeTotals:getEdgeTotals(),cutGroups:cutGroups(),images,reportType,logo:await reportLogoData()});await printDocument(reportWindow,html);toast(`${option.label} prepared. Choose Save as PDF in the print window.`)}catch(err){reportWindow.close();console.error(err);toast('Could not create the report: '+err.message)}};
 function confirmReplacement(message,action){
  if($('#replacementPrompt'))return Promise.resolve(false);
  const prompt=document.createElement('dialog');
@@ -1512,7 +1521,17 @@ function confirmReplacement(message,action){
   prompt.showModal();
  });
 }
-function showDialog(title,html){$('#dialogTitle').textContent=title;$('#dialogContent').innerHTML=html;$('#dialog').showModal()}$('#closeDialog').onclick=()=>$('#dialog').close();
+function showDialog(title,html){
+ const heading=$('#dialogTitle');
+ heading.textContent=title;
+ $('#dialogContent').innerHTML=html;
+ if($('#panelSchedule')||$('#wallCutSheetView')){
+  const building=$('img.brand-mark').cloneNode(false);
+  building.className='cut-logo';
+  heading.prepend(building);
+ }
+ $('#dialog').showModal();
+}$('#closeDialog').onclick=()=>$('#dialog').close();
 function exportCuts(schedule){
  if(!schedule.total)return toast('Add a roof or wall before exporting cuts.');
  download('Get-Your-Sheet-Together-panel-cuts.csv',cutListCsv(schedule),'text/csv;charset=utf-8');
@@ -1522,7 +1541,9 @@ function withPanelSchedule(run){
  try{run(panelSchedule(state,summary))}
  catch(e){toast('Could not prepare panel cuts. '+e.message)}
 }
-$('#cutList').onclick=()=>withPanelSchedule(schedule=>showPanelCutList({state,schedule,showDialog,exportCuts}));
+$('#cutList').onclick=()=>withPanelSchedule(schedule=>showPanelCutList({state,schedule,showDialog,exportCuts,
+ exportCutsPdf:$('#downloadReport').hidden?null:()=>savePdfFile('cuts')
+}));
 $('#exportCSV').onclick=()=>withPanelSchedule(exportCuts);
 $('#exportPlan').onclick=()=>{if(!state.faces.length)return toast('Draw a roof plane first.');const pts=state.faces.flatMap(f=>f.points.map(p=>project(p,state.origin))),minX=Math.min(...pts.map(p=>p.x)),maxX=Math.max(...pts.map(p=>p.x)),minY=Math.min(...pts.map(p=>p.y)),maxY=Math.max(...pts.map(p=>p.y)),scale=Math.min(800/(maxX-minX),570/(maxY-minY)),xy=p=>({x:100+(p.x-minX)*scale,y:100+(maxY-p.y)*scale}),pair=p=>{const q=xy(p);return `${q.x},${q.y}`};let content='';for(const r of summary.rows){content+=`<polygon points="${r.points.map(pair).join(' ')}" fill="${state.settings.color}" fill-opacity=".4" stroke="#156587" stroke-width="2"/>`;if($('#showPanels').checked)for(const p of r.panels)content+=`<polygon points="${p.polygon.map(pair).join(' ')}" fill="none" stroke="#336f87" stroke-width=".7"/>`;const c=xy({x:r.points.reduce((s,p)=>s+p.x,0)/r.points.length,y:r.points.reduce((s,p)=>s+p.y,0)/r.points.length});content+=`<text x="${c.x}" y="${c.y}" text-anchor="middle" font-size="14">${esc(r.face.name)} · ${r.face.pitch}/12 · ${num(r.surface/FT**2)} ft²</text>`}for(const e of edgeRecords()){const a=xy(project(e.a,state.origin)),b=xy(project(e.b,state.origin));content+=`<text x="${(a.x+b.x)/2}" y="${(a.y+b.y)/2-5}" text-anchor="middle" font-size="12" paint-order="stroke" stroke="white" stroke-width="4" fill="#0b263b">${e.type} ${feet(e.length)}</text>`}const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="800" viewBox="0 0 1000 800"><rect width="1000" height="800" fill="#f1f7fa"/><g font-family="Arial" fill="#09273a"><text x="40" y="38" font-size="23" font-weight="bold">Get Your Sheet Together</text><text x="40" y="61" font-size="14">Plan your entire metal exterior in one place</text><text x="960" y="38" text-anchor="end" font-size="18" font-weight="bold">Measured roof plan</text><text x="960" y="61" text-anchor="end" font-size="14">${esc([$('#address').value.trim()||state.quote?.projectName,'North ↑'].filter(Boolean).join(' · '))}</text>${content}<text x="40" y="730" font-size="16">Plan: ${num(summary.flat,1)} ft² · Sloped: ${num(summary.surface,1)} ft² · Panels: ${summary.count}</text><text x="40" y="765" font-size="12">Aerial estimate — verify on site. Geography is preserved in the accompanying saved project JSON.</text></g></svg>`;download('Get-Your-Sheet-Together-roof-plan.svg',svg,'image/svg+xml');toast('Measured plan downloaded with dimensions.')};
 $('#help').onclick=()=>showDialog('Outline a roof, then build its planes','<ol><li><b>Find your roof:</b> start typing an address and choose a suggested match. The imagery is Esri aerial imagery, not Google.</li><li><b>Create the boundary:</b> choose Auto-outline and click the building. This creates an overall snap guide only. It is never counted as a roof plane.</li><li><b>Draw roof planes:</b> choose Draw plane and click each surface inside the outline. Corners snap to nearby outline segments, outline corners, and existing plane geometry.</li><li><b>Refine:</b> select an outline or plane and drag its corners. Click a plane midpoint to add a corner. Right-click a plane corner to remove it. Undo restores edits.</li><li><b>Label and measure:</b> click a roof line first; it highlights immediately. Then choose ridge, hip, valley, rake, eave, or flashing. Enter field-measured feet and inches when available.</li><li><b>Set pitch:</b> enter rise per 12 inches and set downslope direction for every plane. Sloped area is calculated independently.</li><li><b>Validate junctions:</b> choose a small junction tolerance for drawing inaccuracies. Nearby plane corners and edge terminations become shared geometry, then shared edges and multi-plane corners are reconciled from the entered pitch equations. Green seams align; red or amber seams identify the named planes and edges that remain mathematically unresolved.</li><li><b>Plan panels:</b> select profile, gauge, effective coverage, maximum length, color, and total end allowance. View the calculated panel layout, 3D roof, and cut list.</li><li><b>Quote and report:</b> add customer, pricing, accessories, taxes, and notes under Project & quote. Choose a report type, then use Create PDF / print report and select Save as PDF.</li><li><b>Keep your work:</b> Save project downloads the complete editable project. Open project restores geometry, quote data, panel settings, workflow position, map view, and 3D view.</li></ol><p>Automatic reconciliation never changes entered pitch. Constraints that require an unsafe move or cannot share one valid XYZ junction remain warnings. Automatic outlines come from public mapped footprints, not roof-image detection. All aerial measurements and material outputs require field verification and fabricator review before ordering.</p>');
@@ -4168,7 +4189,7 @@ function cutTable(s,surface){
  return '<table aria-label="'+escapeText(surface?.name||s.label)+'"><thead><tr><th>'+(wall?'Strip':'Plane')+'</th><th>Order length</th><th>Qty</th><th>'+(wall?'Field cuts':'Check')+'</th></tr></thead><tbody>'+body+'</tbody></table>';
 }
 
-function showPanelCutList({state,schedule,showDialog,exportCuts}){
+function showPanelCutList({state,schedule,showDialog,exportCuts,exportCutsPdf}){
  const {roof,wall,total,layout}=schedule;
  const dialog=document.getElementById('dialog');
  if(!total&&!layout.masonryArea){showDialog('Panel cut list','<p>Add a roof or wall to calculate cuts.</p>');return;}
@@ -4185,7 +4206,8 @@ function showPanelCutList({state,schedule,showDialog,exportCuts}){
    wall.surfaces.map((w,i)=>w.qty||w.masonryArea?'<option value="'+i+'">'+escapeText(w.name)+' ('+w.qty+')</option>':'').join('')+'</select></label>':'';
  const markup='<div id="panelSchedule"><div class="cl-bar"><div class="cl-filters" role="group" aria-label="Panel sections">'+
   filters.map(([key,label,qty])=>'<button data-section="'+key+'" aria-pressed="'+(key==='all')+'">'+label+' <b>'+qty+'</b></button>').join('')+
-  '</div><button class="cl-export">Export all CSV</button></div>'+
+  '</div><div class="cl-files"><button class="cl-export">Export all CSV</button>'+
+  (exportCutsPdf&&total?'<button class="cl-pdf">All cuts PDF</button>':'')+'</div></div>'+
   (roof.qty?'<section class="cl-roof">'+tableHead(roof)+cutTable(roof)+'</section>':'')+
   (wall.qty||layout.masonryArea?'<section class="cl-walls">'+tableHead(wall)+
    (layout.masonryArea?'<p class="cl-spec">'+layout.area.toFixed(1)+' ft² net siding · '+layout.masonryArea.toFixed(1)+' ft² masonry excluded</p>':'')+
@@ -4213,6 +4235,8 @@ function showPanelCutList({state,schedule,showDialog,exportCuts}){
   if(picker)picker.onchange=()=>{applySection('wall');applyWall(picker.value)};
   root.querySelector('.cl-export').hidden=!total;
   root.querySelector('.cl-export').onclick=()=>exportCuts(schedule);
+  const pdf=root.querySelector('.cl-pdf');
+  if(pdf)pdf.onclick=exportCutsPdf;
   for(const button of root.querySelectorAll('[data-sheets]'))button.onclick=()=>{
    const index=button.dataset.sheets,wallId=wall.surfaces[index].id,scroll=dialog.scrollTop,chosen=picker.value;
    showWallCutSheets({state,layout,showDialog,wallId});
@@ -6259,6 +6283,50 @@ const {wallPanelLayout}=use("wall-panels");
 const REPORT_APP='Get Your Sheet Together';
 const REPORT_TAGLINE='Plan your entire metal exterior in one place';
 
+// Scale the same building that appears in the header to print resolution.
+// A packet is a self-contained document, even when downloaded from a shared URL.
+let logoPng;
+async function reportLogoData(){
+ if(logoPng)return logoPng;
+ const original=document.querySelector('img.brand-mark');
+ if(!original)throw Error('Building logo is unavailable.');
+ await original.decode();
+ const canvas=document.createElement('canvas');
+ canvas.width=320;
+ canvas.height=Math.round(canvas.width*original.naturalHeight/original.naturalWidth);
+ const ctx=canvas.getContext('2d');
+ ctx.imageSmoothingQuality='high';
+ ctx.drawImage(original,0,0,canvas.width,canvas.height);
+ logoPng=canvas.toDataURL('image/png');
+ return logoPng;
+}
+
+// A repeating table header reserves real space on continuation pages. The
+// outer row must be allowed to break, even when individual cut rows cannot.
+const REPORT_HEADER_CSS=`
+.report-head{box-sizing:border-box;display:flex;gap:12px;align-items:center;padding-bottom:8px;border-bottom:2px solid #006d77;margin-bottom:16px}
+.report-head .report-logo{display:block;flex:none;width:76px;height:auto}
+.report-head strong{font:700 18px/1.25 Arial,sans-serif;color:#006d77}
+.report-head small{display:block;font:400 12px/1.4 Arial,sans-serif;color:#466276}
+table.report-frame{width:100%;table-layout:fixed;margin:0;border-spacing:0;border-collapse:collapse}
+table.report-frame>thead>tr>td,table.report-frame>tbody>tr>td{padding:0;border:none;vertical-align:top}
+table.report-frame>tbody>tr{break-inside:auto}
+table.report-frame>thead{display:table-header-group;break-inside:avoid}
+@media print{.report-head{margin-bottom:12px;print-color-adjust:exact}}`;
+function reportFrame(logo,content){
+ const image=/^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(logo)?
+  '<img class="report-logo" alt="" width="76" height="48" src="'+logo+'">':'';
+ return '<table class="report-frame" role="presentation"><thead><tr><td><div class="report-head">'+image+'<strong>'+REPORT_APP+'<small>'+REPORT_TAGLINE+'</small></strong></div></td></tr></thead><tbody><tr><td>'+content+'</td></tr></tbody></table>';
+}
+async function printDocument(win,html){
+ const doc=win.document;
+ doc.open();
+ doc.write(html);
+ doc.close();
+ await Promise.all(Array.from(doc.images,img=>img.decode()));
+ if(!win.closed){win.focus();win.print();}
+}
+
 function isPlannerReport(lines){
   const header=lines.slice(0,3).map(item=>item.text);
   if(!header.includes('PROJECT REPORT'))return false;
@@ -6314,17 +6382,17 @@ function trimMaterials(state){
   (warnings?'<h3>Trim locations to review</h3><ul>'+warnings+'</ul>':'')+'</section>';
 }
 
-function buildReportHtml({state,summary,edgeTotals,cutGroups,images=[],reportType='full'}){
+function buildReportHtml({state,summary,edgeTotals,cutGroups,images=[],reportType='full',logo=''}){
  const option=REPORT_TYPES[reportType]||REPORT_TYPES.full,totals=quoteTotals(state,summary,edgeTotals),edgeTypes=['Ridge','Hip','Valley','Rake','Eave'];
  const address=state.address||'Address not entered',title=state.quote.projectName||'Roofing project',date=state.quote.date||new Date().toISOString().slice(0,10);
  const estimateRows=totals.rows.length?totals.rows.map(row=>`<tr><td>${escape(row.description)}</td><td>${escape(row.detail)}</td><td class="money">${money(row.amount)}</td></tr>`).join(''):'<tr><td colspan="3">Pricing has not been entered. Quantities remain available for estimating.</td></tr>';
  const measurements=option.measurements?`<section><h2>Roof measurements</h2><div class="cards"><div><span>Plan area</span><b>${number(summary.flat)} ft²</b></div><div><span>Sloped area</span><b>${number(summary.surface)} ft²</b></div><div><span>Roof squares</span><b>${number(summary.surface/100,2)}</b></div><div><span>Roof planes</span><b>${state.faces.length}</b></div></div><h3>Roof-edge totals</h3><table><thead><tr>${edgeTypes.map(type=>`<th>${type}</th>`).join('')}</tr></thead><tbody><tr>${edgeTypes.map(type=>`<td>${feet(edgeTotals[type]||0)}</td>`).join('')}</tr></tbody></table></section>`:'';
  const materials=option.material?`<section><h2>Roof material and cut summary</h2><p><b>${escape(materialName(getPanelProfile(state.settings.profileId,'roof'),state.settings,state.materials.panelType))}</b> · ${escape(state.materials.gauge)} · ${escape(state.settings.width)}″ effective coverage · ${escape(state.settings.allowance)}″ total end allowance · ${state.settings.groupPanelLengths?'Lengths matched within 1″ on each surface':'Individual lengths rounded up to 1″'}</p><div class="cards"><div><span>Panels</span><b>${summary.count}</b></div><div><span>Longest cut</span><b>${feet(summary.longest)}</b></div><div><span>Blank material</span><b>${number(summary.orderArea)} ft²</b></div><div><span>Overlength</span><b>${summary.oversize}</b></div></div><table><thead><tr><th>Roof plane</th><th>Panel length</th><th>Quantity</th><th>Status</th></tr></thead><tbody>${cutGroups.map(row=>`<tr><td>${escape(row.name)}</td><td>${feet(row.length)}</td><td>${row.qty}</td><td>${row.oversize?'Exceeds entered maximum':'Field verify'}</td></tr>`).join('')||'<tr><td colspan="4">No panel cuts calculated.</td></tr>'}</tbody></table></section>`:'';
  const renders=option.views&&images.length?`<section class="page-break"><h2>${option.panels?'3D roof and calculated panel layout':'3D roof views'}</h2><div class="renders">${images.map(image=>`<figure><img src="${image.data}" alt="${escape(image.label)}"><figcaption>${escape(image.label)}</figcaption></figure>`).join('')}</div></section>`:'';
- return `<!doctype html><html><head><meta charset="utf-8"><title>${escape(title)} — ${REPORT_APP}</title><style>@page{size:letter;margin:.55in}*{box-sizing:border-box}body{font:12px/1.45 Arial,sans-serif;color:#173043;margin:0}header{display:flex;justify-content:space-between;border-bottom:5px solid #1aaed9;padding-bottom:16px;margin-bottom:22px}.brand{font-size:24px;font-weight:800;color:#09273a}.brand small{display:block;font-size:12px;font-weight:400;color:#39728c}.meta{text-align:right}h1{font-size:25px;margin:0 0 4px}h2{font-size:17px;color:#0b6688;border-bottom:1px solid #acd6e5;padding-bottom:5px;margin:22px 0 10px}h3{font-size:13px;margin:16px 0 6px}.customer{display:grid;grid-template-columns:1fr 1fr;gap:20px}.customer p{margin:3px 0}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.cards div{border:1px solid #b8d2dd;background:#f2f8fa;padding:9px}.cards span{display:block;color:#587587;font-size:10px;text-transform:uppercase}.cards b{font-size:14px}table{width:100%;border-collapse:collapse;margin-top:8px}th,td{padding:7px;border-bottom:1px solid #c9dce4;text-align:left}th{background:#e7f4f8;color:#164e67}.money{text-align:right}.totals{width:290px;margin:10px 0 0 auto}.totals div{display:flex;justify-content:space-between;padding:5px}.totals .grand{font-size:16px;font-weight:bold;border-top:2px solid #1aaed9}.renders{display:grid;grid-template-columns:1fr 1fr;gap:12px}.renders figure{margin:0;border:1px solid #b7cfda;padding:6px;break-inside:avoid}.renders img{display:block;width:100%;background:#0a2032}.renders figcaption{text-align:center;font-weight:bold;padding:5px}.notice{margin-top:25px;padding:10px;border-left:4px solid #d49a1f;background:#fff7df;font-size:10px}.notes{white-space:pre-wrap}.page-break{break-before:page}@media print{.page-break{break-before:page}}</style></head><body><header><div class="brand">${REPORT_APP}<small>${REPORT_TAGLINE}</small></div><div class="meta"><b>${escape(state.quote.number?'Quote '+state.quote.number:'Customer estimate')}</b><br>${escape(date)}${state.quote.validUntil?`<br>Valid through ${escape(state.quote.validUntil)}`:''}</div></header><h1>${escape(title)}</h1><p>${escape(address)}</p><div class="customer"><div><h2>Prepared for</h2><p><b>${escape(state.customer.name||'Customer')}</b></p><p>${escape(state.customer.company)}</p><p>${escape(state.customer.phone)}</p><p>${escape(state.customer.email)}</p></div><div><h2>Roof system</h2><p><b>${escape(materialName(getPanelProfile(state.settings.profileId,'roof'),state.settings,state.materials.panelType))}</b></p><p>${escape(state.materials.gauge)} · ${escape(state.settings.width)}″ coverage</p><p>Selected color: <span style="display:inline-block;width:10px;height:10px;background:${escape(state.settings.color)};border:1px solid #666"></span> ${escape(state.settings.color)}</p></div></div>${measurements}<section><h2>Estimate</h2><table><thead><tr><th>Item</th><th>Quantity / basis</th><th class="money">Amount</th></tr></thead><tbody>${estimateRows}</tbody></table><div class="totals"><div><span>Subtotal</span><b>${money(totals.subtotal)}</b></div><div><span>Tax (${number(state.quote.taxRate,2)}%)</span><b>${money(totals.tax)}</b></div><div class="grand"><span>Total</span><b>${money(totals.total)}</b></div></div></section>${materials}${option.material?wallMaterials(state)+trimMaterials(state):''}${renders}${state.quote.notes?`<section><h2>Notes</h2><div class="notes">${escape(state.quote.notes)}</div></section>`:''}<p class="notice"><b>Estimate notice:</b> Aerial measurements, panel quantities, cut lengths, trim totals, and pricing must be verified against field measurements, manufacturer requirements, and fabricator review before ordering. Panel blanks are conservative estimates; offcut nesting and engineered laps are not included.</p></body></html>`;
+ return `<!doctype html><html><head><meta charset="utf-8"><title>${escape(title)} — ${REPORT_APP}</title><style>@page{size:letter;margin:.55in}*{box-sizing:border-box}body{font:12px/1.45 Arial,sans-serif;color:#173043;margin:0}${REPORT_HEADER_CSS}.meta{float:right;text-align:right;margin-left:12px;max-width:40%;overflow-wrap:anywhere}.customer{clear:both}tr{break-inside:avoid}h2,h3{break-after:avoid}h1{font-size:25px;margin:0 0 4px}h2{font-size:17px;color:#0b6688;border-bottom:1px solid #acd6e5;padding-bottom:5px;margin:22px 0 10px}h3{font-size:13px;margin:16px 0 6px}.customer{display:grid;grid-template-columns:1fr 1fr;gap:20px}.customer p{margin:3px 0}.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.cards div{border:1px solid #b8d2dd;background:#f2f8fa;padding:9px}.cards span{display:block;color:#587587;font-size:10px;text-transform:uppercase}.cards b{font-size:14px}table{width:100%;border-collapse:collapse;margin-top:8px}th,td{padding:7px;border-bottom:1px solid #c9dce4;text-align:left}th{background:#e7f4f8;color:#164e67}.money{text-align:right}.totals{width:290px;margin:10px 0 0 auto}.totals div{display:flex;justify-content:space-between;padding:5px}.totals .grand{font-size:16px;font-weight:bold;border-top:2px solid #1aaed9}.renders{display:grid;grid-template-columns:1fr 1fr;gap:12px}.renders figure{margin:0;border:1px solid #b7cfda;padding:6px;break-inside:avoid}.renders img{display:block;width:100%;background:#0a2032}.renders figcaption{text-align:center;font-weight:bold;padding:5px}.notice{margin-top:25px;padding:10px;border-left:4px solid #d49a1f;background:#fff7df;font-size:10px}.notes{white-space:pre-wrap}.page-break{break-before:page}@media print{.page-break{break-before:page}.renders img{max-height:1.92in;object-fit:contain}.notice{break-inside:avoid;margin-top:12px}}</style></head><body>${reportFrame(logo,`<div class="meta"><b>${escape(state.quote.number?'Quote '+state.quote.number:'Customer estimate')}</b><br>${escape(date)}${state.quote.validUntil?`<br>Valid through ${escape(state.quote.validUntil)}`:''}</div><h1>${escape(title)}</h1><p>${escape(address)}</p><div class="customer"><div><h2>Prepared for</h2><p><b>${escape(state.customer.name||'Customer')}</b></p><p>${escape(state.customer.company)}</p><p>${escape(state.customer.phone)}</p><p>${escape(state.customer.email)}</p></div><div><h2>Roof system</h2><p><b>${escape(materialName(getPanelProfile(state.settings.profileId,'roof'),state.settings,state.materials.panelType))}</b></p><p>${escape(state.materials.gauge)} · ${escape(state.settings.width)}″ coverage</p><p>Selected color: <span style="display:inline-block;width:10px;height:10px;background:${escape(state.settings.color)};border:1px solid #666"></span> ${escape(state.settings.color)}</p></div></div>${measurements}<section><h2>Estimate</h2><table><thead><tr><th>Item</th><th>Quantity / basis</th><th class="money">Amount</th></tr></thead><tbody>${estimateRows}</tbody></table><div class="totals"><div><span>Subtotal</span><b>${money(totals.subtotal)}</b></div><div><span>Tax (${number(state.quote.taxRate,2)}%)</span><b>${money(totals.tax)}</b></div><div class="grand"><span>Total</span><b>${money(totals.total)}</b></div></div></section>${materials}${option.material?wallMaterials(state)+trimMaterials(state):''}${renders}${state.quote.notes?`<section><h2>Notes</h2><div class="notes">${escape(state.quote.notes)}</div></section>`:''}<p class="notice"><b>Estimate notice:</b> Aerial measurements, panel quantities, cut lengths, trim totals, and pricing must be verified against field measurements, manufacturer requirements, and fabricator review before ordering. Panel blanks are conservative estimates; offcut nesting and engineered laps are not included.</p>`)}</body></html>`;
 }
 
-return {REPORT_APP,REPORT_TAGLINE,isPlannerReport,REPORT_TYPES,quoteTotals,buildReportHtml};
+return {REPORT_APP,REPORT_TAGLINE,reportLogoData,REPORT_HEADER_CSS,reportFrame,printDocument,isPlannerReport,REPORT_TYPES,quoteTotals,buildReportHtml};
 };
 factories["reviewed-plans"]=function(){
 const {drawingEvidence,evidenceV1}=use("drawing-content");
@@ -8142,7 +8210,7 @@ function setupWallClickTools({getState,checkpoint,render,showDialog,map,setView,
 return {setupWallClickTools};
 };
 factories["wall-cut-sheet"]=function(){
-const {REPORT_APP,REPORT_TAGLINE}=use("report");
+const {REPORT_APP,REPORT_HEADER_CSS,reportFrame,reportLogoData,printDocument}=use("report");
 const {wallCellCorners,wallPanelSeams}=use("walls");
 const xml = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const measure = value => Number.isFinite(value) ? String(Number(value.toFixed(3))) : '—';
@@ -8317,7 +8385,7 @@ function wallCutsCsv(state,layout,row,panels=row.panels) {
   return '\uFEFF'+lines.map(row=>row.map(csvCell).join(',')).join('\r\n')+'\r\n';
 }
 
-function printCutSheets(state,layout,row,panels) {
+function printCutSheets(state,layout,row,panels,logo='') {
   const title=(state.quote?.projectName||'Exterior project')+' · '+row.name+' wall cut sheets';
   const notes=sourceNotes(state,row);
   const drawingNotes=notes.length?'<details open><summary>Drawing references for review</summary><ul>'+notes.map(note=>'<li>'+xml(note)+'</li>').join('')+'</ul></details>':'';
@@ -8326,8 +8394,8 @@ function printCutSheets(state,layout,row,panels) {
   const info=xml(row.name)+' · '+panels.length+' panels'+(panels.length?' · '+inches(layout.settings.width)+' effective coverage · '+inches(layout.settings.allowance)+' total end allowance.':'');
   const table=groups?'<table><thead><tr><th>Order length in this packet</th><th>Qty</th></tr></thead><tbody>'+groups+'</tbody></table>':'';
   return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+xml(title)+' | '+REPORT_APP+'</title><style>'+css+
-    'body{color:#172e3b;margin:0 auto;max-width:740px;padding:20px}.wall-sheet .ws-figure{max-height:290px}main>section{break-before:page;page-break-before:always}p,li{orphans:3;widows:3}.ws-cut,.ws-data>div,svg{break-inside:avoid}.ws-cut{break-inside:auto}@page{margin:0.5in}@media print{body{padding:0;font-size:10pt}.wall-sheet{font-size:10pt}.wall-sheet .ws-figure{max-height:2.55in;print-color-adjust:exact}.ws-cut{font-size:9pt}.wall-sheet h3,.wall-sheet h4{break-after:avoid}}</style></head><body class="wall-sheet"><header><p><strong>'+REPORT_APP+'</strong><br>'+REPORT_TAGLINE+'</p><h1>Wall panel cut sheets</h1><h2>'+xml(title)+'</h2><p>'+context+'</p><p>'+info+'</p><p>'+xml(wallBasis(row,state,layout.settings))+'</p>'+finishDiagram(row)+drawingNotes+table+'</header><main>'+
-    panels.map(p=>'<section><p>'+xml(state.quote?.projectName||REPORT_APP)+' · wall panel cut sheet</p>'+panelDetails(row,p,layout.settings)+'<p class="ws-note">'+xml(basis)+'</p></section>').join('')+'</main></body></html>';
+    'body{color:#172e3b;margin:0 auto;max-width:740px;padding:20px}.wall-sheet .ws-figure{max-height:290px}main>section{break-before:page;page-break-before:always}p,li{orphans:3;widows:3}.ws-cut,.ws-data>div,svg{break-inside:avoid}.ws-cut{break-inside:auto}@page{margin:0.5in}@media print{body{padding:0;font-size:10pt}.wall-sheet{font-size:10pt}.wall-sheet .ws-figure{max-height:2.55in;print-color-adjust:exact}.ws-cut{font-size:9pt}.wall-sheet h3,.wall-sheet h4{break-after:avoid}}'+REPORT_HEADER_CSS+'</style></head><body class="wall-sheet">'+reportFrame(logo,'<header><h1>Wall panel cut sheets</h1><h2>'+xml(title)+'</h2><p>'+context+'</p><p>'+info+'</p><p>'+xml(wallBasis(row,state,layout.settings))+'</p>'+finishDiagram(row)+drawingNotes+table+'</header><main>'+
+    panels.map(p=>'<section><p>'+xml(state.quote?.projectName||REPORT_APP)+' · wall panel cut sheet</p>'+panelDetails(row,p,layout.settings)+'<p class="ws-note">'+xml(basis)+'</p></section>').join('')+'</main>')+'</body></html>';
 }
 function downloadCutFile(text,type,name) {
   const url=URL.createObjectURL(new Blob([text],{type}));
@@ -8396,18 +8464,21 @@ function showWallCutSheets({state,layout,showDialog,wallId,offsetFeet}) {
     downloadCutFile(wallCutsCsv(state,layout,row,panels),'text/csv;charset=utf-8',currentName(panels)+'.csv');
     status.textContent='CSV prepared for '+panels.length+' panels on '+row.name+'.';
   }
-  function printOrSave(panels,print) {
+  async function printOrSave(panels,print) {
     if(!panels.length)return;
-    const html=printCutSheets(state,layout,row,panels);
-    if(!print){
-      downloadCutFile(html,'text/html;charset=utf-8',currentName(panels)+'.html');
-      status.textContent='Printable packet downloaded. Open it to print or save a PDF.';return;
+    const selected=row,filename=currentName(panels)+'.html';
+    const printWindow=print?window.open('','_blank'):null;
+    if(print&&!printWindow){status.textContent='The print window was blocked. Download the printable packet to print or save a PDF.';return;}
+    if(printWindow)printWindow.opener=null;
+    try{
+      const html=printCutSheets(state,layout,selected,panels,await reportLogoData());
+      if(printWindow){await printDocument(printWindow,html);return;}
+      downloadCutFile(html,'text/html;charset=utf-8',filename);
+      status.textContent='Printable packet downloaded. Open it to print or save a PDF.';
+    }catch{
+      printWindow?.close();
+      status.textContent='Could not prepare the wall cut sheets. Please try again.';
     }
-    const printWindow=window.open('','_blank');
-    if(!printWindow){status.textContent='The print window was blocked. Download the printable packet to print or save a PDF.';return;}
-    printWindow.opener=null;
-    printWindow.document.open();printWindow.document.write(html);printWindow.document.close();printWindow.focus();
-    printWindow.setTimeout(()=>printWindow.print(),150);
   }
   function selectPanel(index){
     if(index<0||index>=row.panels.length)return;
@@ -9362,9 +9433,9 @@ async function loadWriter(){
 async function buildProjectFile(input,mode,includePlans,progress){
  const {state,edges}=input;
  const {summarize,FT}=use('geometry');
- const {quoteTotals,REPORT_TYPES,REPORT_APP,REPORT_TAGLINE}=use('report');
+ const {quoteTotals,REPORT_TYPES,REPORT_APP,REPORT_TAGLINE,reportLogoData}=use('report');
  const {panelSchedule}=use('panel-cut-list');
- const opt=REPORT_TYPES[mode]||REPORT_TYPES.full;
+ const opt=mode==='cuts'?REPORT_TYPES.material:REPORT_TYPES[mode]||REPORT_TYPES.full;
  const summary=summarize(state.faces,state.origin,state.settings);
  const schedule=panelSchedule(state,summary);
  const {roof,wall,layout,total}=schedule;
@@ -9375,6 +9446,9 @@ async function buildProjectFile(input,mode,includePlans,progress){
  progress('Preparing the report…');
  const lib=await loadWriter();
  const doc=await lib.PDFDocument.create();
+ // One image resource for every generated page. Appended drawings stay untouched.
+ const logo=await doc.embedPng(await reportLogoData());
+ const mark=logo.scaleToFit(50,31);
  let editable=false;
  if(mode==='full'){
   // A sanitized copy keeps the report useful without publishing the workspace.
@@ -9446,9 +9520,10 @@ async function buildProjectFile(input,mode,includePlans,progress){
  function page(category,name){
   sheet=doc.addPage([612,792]);labels.push(category);
   rect(0,0,612,5,C.teal);
-  txt(REPORT_APP,40,12,13,{color:C.teal,bold:true});
+  sheet.drawImage(logo,{x:40,y:792-9-mark.height,...mark});
+  txt(REPORT_APP,98,12,13,{color:C.teal,bold:true});
   txt(String(category).toUpperCase(),572,15.28,9,{bold:true,color:C.muted,align:'right',maxWidth:300});
-  txt(REPORT_TAGLINE,40,29,8.6,{color:C.muted});
+  txt(REPORT_TAGLINE,98,29,8.6,{color:C.muted});
   line(40,44,572,44);
   txt(name,40,58,25,{bold:true,maxWidth:530});
   return sheet;
@@ -9751,7 +9826,11 @@ async function buildProjectFile(input,mode,includePlans,progress){
   const start=doc.getPageCount()+1;draw();
   const end=doc.getPageCount();if(end>=start)index.push([name,start,end]);
  }
- if(mode!=='quote'){
+ if(mode==='cuts'){
+  drawOrders();
+  if(wall.qty||layout.masonryArea)drawWallPages(ctx,schedule);
+  if(wall.qty)drawStripDetails();
+ }else if(mode!=='quote'){
   section('Overview',()=>{coverPage();if(images.length)viewPage();});
   if(opt.measurements)section('Roof plan',roofPlan);
   if(opt.material){
@@ -9813,7 +9892,7 @@ async function downloadProjectPDF(input,mode,includePlans){
   const {bytes,n,editable}=await buildProjectFile(input,mode,includePlans,update);
   const {REPORT_APP}=use('report');
   const name=(input.state.quote.projectName||REPORT_APP).replace(/[\\/:*?"<>|\x00-\x1f]/g,' ').trim().slice(0,90)||REPORT_APP;
-  const suffix={quote:'Quote',views:'Model Views',panels:'Panel Layout',material:'Material List',full:'Complete Project'}[mode]||'Report';
+  const suffix={cuts:'Panel Cut List',quote:'Quote',views:'Model Views',panels:'Panel Layout',material:'Material List',full:'Complete Project'}[mode]||'Report';
   const fileName=name+' - '+suffix+'.pdf';
   const file=new File([bytes],fileName,{type:'application/pdf'});
   objectURL=URL.createObjectURL(file);

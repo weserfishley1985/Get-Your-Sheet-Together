@@ -14,7 +14,11 @@ const p={id:'wall-X:panel-3',stripNumber:3,startFeet:6,endFeet:8,installedWidthI
   ]};
 const second={...p,id:'wall-X:panel-4',stripNumber:4,length:138/12,cutouts:[],profilePoints:[{x:0,y:126},{x:24,y:133}],cutReview:true};
 const row={name:'East <b>wall</b>',cutReview:true,panels:[p,second]};
-const html=printCutSheets(state,layout,row,row.panels);
+const stamp='data:image/png;base64,iVBORw0KGgo=';
+const html=printCutSheets(state,layout,row,row.panels,stamp);
+assert.equal(html.split(stamp).length,2,'The packet should reuse one embedded image');
+assert.match(html,/<thead><tr><td><div class="report-head"><img class="report-logo"/);
+assert.ok(!printCutSheets(state,layout,row,row.panels,'https://example.org/logo.png').includes('example.org'));
 assert.ok(html.includes('Get Your Sheet Together'));
 assert.ok(html.includes('Plan your entire metal exterior in one place'));
 assert.ok(html.includes('East &lt;b&gt;wall&lt;/b&gt;'));

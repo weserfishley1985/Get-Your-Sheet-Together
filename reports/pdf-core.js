@@ -17,9 +17,9 @@ async function loadWriter(){
 async function buildProjectFile(input,mode,includePlans,progress){
  const {state,edges}=input;
  const {summarize,FT}=use('geometry');
- const {quoteTotals,REPORT_TYPES,REPORT_APP,REPORT_TAGLINE}=use('report');
+ const {quoteTotals,REPORT_TYPES,REPORT_APP,REPORT_TAGLINE,reportLogoData}=use('report');
  const {panelSchedule}=use('panel-cut-list');
- const opt=REPORT_TYPES[mode]||REPORT_TYPES.full;
+ const opt=mode==='cuts'?REPORT_TYPES.material:REPORT_TYPES[mode]||REPORT_TYPES.full;
  const summary=summarize(state.faces,state.origin,state.settings);
  const schedule=panelSchedule(state,summary);
  const {roof,wall,layout,total}=schedule;
@@ -30,6 +30,9 @@ async function buildProjectFile(input,mode,includePlans,progress){
  progress('Preparing the report…');
  const lib=await loadWriter();
  const doc=await lib.PDFDocument.create();
+ // One image resource for every generated page. Appended drawings stay untouched.
+ const logo=await doc.embedPng(await reportLogoData());
+ const mark=logo.scaleToFit(50,31);
  let editable=false;
  if(mode==='full'){
   // A sanitized copy keeps the report useful without publishing the workspace.
@@ -101,9 +104,10 @@ async function buildProjectFile(input,mode,includePlans,progress){
  function page(category,name){
   sheet=doc.addPage([612,792]);labels.push(category);
   rect(0,0,612,5,C.teal);
-  txt(REPORT_APP,40,12,13,{color:C.teal,bold:true});
+  sheet.drawImage(logo,{x:40,y:792-9-mark.height,...mark});
+  txt(REPORT_APP,98,12,13,{color:C.teal,bold:true});
   txt(String(category).toUpperCase(),572,15.28,9,{bold:true,color:C.muted,align:'right',maxWidth:300});
-  txt(REPORT_TAGLINE,40,29,8.6,{color:C.muted});
+  txt(REPORT_TAGLINE,98,29,8.6,{color:C.muted});
   line(40,44,572,44);
   txt(name,40,58,25,{bold:true,maxWidth:530});
   return sheet;
@@ -406,7 +410,11 @@ async function buildProjectFile(input,mode,includePlans,progress){
   const start=doc.getPageCount()+1;draw();
   const end=doc.getPageCount();if(end>=start)index.push([name,start,end]);
  }
- if(mode!=='quote'){
+ if(mode==='cuts'){
+  drawOrders();
+  if(wall.qty||layout.masonryArea)drawWallPages(ctx,schedule);
+  if(wall.qty)drawStripDetails();
+ }else if(mode!=='quote'){
   section('Overview',()=>{coverPage();if(images.length)viewPage();});
   if(opt.measurements)section('Roof plan',roofPlan);
   if(opt.material){

@@ -22,7 +22,7 @@ async function downloadProjectPDF(input,mode,includePlans){
   const {bytes,n,editable}=await buildProjectFile(input,mode,includePlans,update);
   const {REPORT_APP}=use('report');
   const name=(input.state.quote.projectName||REPORT_APP).replace(/[\\/:*?"<>|\x00-\x1f]/g,' ').trim().slice(0,90)||REPORT_APP;
-  const suffix={quote:'Quote',views:'Model Views',panels:'Panel Layout',material:'Material List',full:'Complete Project'}[mode]||'Report';
+  const suffix={cuts:'Panel Cut List',quote:'Quote',views:'Model Views',panels:'Panel Layout',material:'Material List',full:'Complete Project'}[mode]||'Report';
   const fileName=name+' - '+suffix+'.pdf';
   const file=new File([bytes],fileName,{type:'application/pdf'});
   objectURL=URL.createObjectURL(file);

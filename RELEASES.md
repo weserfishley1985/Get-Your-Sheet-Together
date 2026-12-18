@@ -1,5 +1,11 @@
 # Release record
 
+## Building logo on reports and panel cut lists — December 18, 2026
+
+R3. A single embedded copy of the building appears on every generated PDF page, with a repeating header in browser prints and printable strip packets. Both cut list dialogs display the logo. All cuts PDF exports complete roof and canopy orders, wall elevations and strip details independently of the active display filter. CSV formats, original drawings, public routes, panel math, editable models and file version 13 are unchanged. Roll back to cde4d6aab578a059e9f52e44a06f0ad8bd1cf8a7.
+
+PASS locally. All 40 automated suites, both PDF script syntax checks and original bookmark tests passed. Chrome checks covered five PDF modes, browser printing, a single strip, a packet and an offline packet. The 109 pages all contained the logo in the header. Two additional projects matched previous report text and panel counts, with the original attached drawing streams unchanged. The 51 separate cut pages matched their report counterparts. Hosted checks follow deployment.
+
 ## Building logo — December 18, 2026
 
 R1. The user-supplied building replaces the previous symbol in the planner header, shared viewer and browser tab. The standalone HTML includes the original PNG for offline use. Shared views reference the same image from the assets directory. No change to projects, estimates, reports or URL handling.

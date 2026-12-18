@@ -85,7 +85,16 @@
 #panelSchedule .cl-filters button{border-color:transparent;background:transparent}
 #panelSchedule .cl-filters b{margin-left:4px;font-weight:700;color:#84defc}
 #panelSchedule button[aria-pressed=true],#panelSchedule .cl-filters button:hover{background:#143f55;border-color:#53c9f0}
-#panelSchedule .cl-export{color:#082840;background:#68d9fa;font-weight:700}
+#dialogTitle:has(.cut-logo){display:flex;align-items:center;gap:12px}
+#dialogTitle .cut-logo{display:block;width:82px;height:auto;flex:none}
+#panelSchedule .cl-files{display:flex;gap:8px}
+#panelSchedule .cl-files button{flex:auto;white-space:nowrap}
+#panelSchedule .cl-pdf,#panelSchedule .cl-export:only-child{color:#082840;background:#68d9fa;font-weight:700}
+@media(max-width:520px){
+ #dialogTitle:has(.cut-logo){font-size:18px;gap:7px}
+ #dialogTitle .cut-logo{width:58px}
+ #panelSchedule .cl-files button{white-space:normal;padding:8px 5px}
+}
 #panelSchedule .cl-title{margin:18px 0 4px;font-size:1.1rem;font-weight:700}
 #panelSchedule h3,#panelSchedule h4{font-size:inherit;margin:0}
 #panelSchedule .cl-title span{color:#89e3ff;white-space:nowrap}
