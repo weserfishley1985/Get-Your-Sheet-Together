@@ -4,13 +4,19 @@ const byId=id=>document.getElementById(id);
 const origin=location.origin;
 const send=(action,data={})=>parent.postMessage({channel:'sheet-maps-test',action,...data},origin);
 const status=message=>{byId('hint').textContent=message;};
-let initial,provider,polygon,search,loading,failed=false,id=0,place=null;
+let initial,provider,search,loading,failed=false,id=0,place=null,previewId=null;
+const polygons=[];
 
+function clearShapes(){
+ for(const shape of polygons)shape.setMap(null);
+ polygons.length=0;
+}
 function clearPreview(){
- polygon?.setMap(null);
- polygon=null;
+ clearShapes();
+ previewId=null;
  byId('match').hidden=true;
  byId('accept').disabled=false;
+ byId('variant').disabled=false;
 }
 function resetSelection(){
  ++id;
@@ -53,19 +59,35 @@ function choose(event){
  send('lookup',{point,id,place});
 }
 function draw(data){
- clearPreview();
+ if(!Number.isSafeInteger(data.previewId)||data.previewId<=previewId)return;
+ const first=previewId===null,enhanced=data.sections.length>0;
+ clearShapes();
+ previewId=data.previewId;
  byId('area').textContent=data.area;
  byId('advice').textContent=data.advice;
  byId('source').textContent=data.credit;
  byId('source').href=data.info;
+ const variant=byId('variant');
+ variant.hidden=!data.canSwitch;
+ variant.textContent=enhanced?'Original':'With sections';
+ variant.disabled=false;
+ byId('accept').disabled=false;
  byId('accept').textContent=data.button;
  byId('match').hidden=false;
- polygon=new google.maps.Polygon({map:provider,paths:data.points,clickable:false,editable:false,
-  strokeColor:'#ffe57d',strokeWeight:4,fillColor:'#ffe57d',fillOpacity:0.16});
- const bounds=new google.maps.LatLngBounds();
- for(const p of data.points)bounds.extend(p);
- provider.fitBounds(bounds,40);
- status(data.inside?'Check the highlighted footprint. Verify roof edges and measurements separately.':'Nearby building. Check carefully before using this outline.');
+ polygons.push(new google.maps.Polygon({map:provider,paths:data.points,clickable:false,editable:false,
+  strokeColor:'#ffe57d',strokeWeight:4,fillColor:'#ffe57d',fillOpacity:0.16}));
+ for(const points of data.sections){
+  polygons.push(new google.maps.Polygon({map:provider,paths:points,clickable:false,editable:false,
+   strokeColor:'#5cd8f4',strokeWeight:2,fillColor:'#5cd8f4',fillOpacity:0.5,zIndex:1}));
+ }
+ if(first){
+  const bounds=new google.maps.LatLngBounds();
+  for(const p of data.points)bounds.extend(p);
+  provider.fitBounds(bounds,40);
+ }
+ status(!data.inside?'Nearby building. Check carefully before using this outline.':
+  enhanced?'Cyan marks possible roof sections. Check the edges and verify dimensions.':
+  'Check the highlighted footprint. Verify roof edges and measurements separately.');
 }
 window.addEventListener('message',event=>{
  if(event.source!==parent||event.origin!==origin||event.data?.channel!=='sheet-maps-test')return;
@@ -82,7 +104,13 @@ window.addEventListener('message',event=>{
 byId('cancel').onclick=byId('exit').onclick=shutdown;
 byId('again').onclick=()=>location.reload();
 byId('retry').onclick=()=>{resetSelection();status('Click inside another roof.');};
-byId('accept').onclick=()=>{byId('accept').disabled=true;send('accept',{id});};
+function choosePreview(action){
+ if(previewId===null||byId('accept').disabled)return;
+ byId('accept').disabled=byId('variant').disabled=true;
+ send(action,{id,previewId});
+}
+byId('variant').onclick=()=>choosePreview('switch');
+byId('accept').onclick=()=>choosePreview('accept');
 document.addEventListener('keydown',event=>{
  if(event.key==='Escape'&&!byId('match').hidden){
   event.preventDefault();

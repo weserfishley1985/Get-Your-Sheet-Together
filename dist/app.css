@@ -168,6 +168,11 @@
 #outlineReview:not([hidden]){display:flex;position:absolute;left:50%;transform:translateX(-50%);bottom:32px;width:min(535px,calc(100% - 24px));z-index:810;flex-wrap:wrap;gap:10px 14px;align-items:center;padding:12px 14px;background:#091e30fa;border:1px solid #5d9ab3;border-radius:10px;box-shadow:0 4px 22px #00121e55;font-size:12px;line-height:1.45}
 #outlineReview>div:first-child{flex:1 1 218px}#outlineArea{display:block;color:#ffe57d;font-size:14px}#outlineAdvice{margin:4px 0 0;color:#d4e3ee}
 .outline-actions{display:flex;align-items:center;flex:1 0 auto;gap:8px}.outline-actions button{flex:auto;font-size:13px;min-height:42px;padding:8px 10px}
+#outlineReview:has(#toggleSections:not([hidden])){max-height:calc(100% - 48px);overflow:auto}
+.outline-actions:has(#toggleSections:not([hidden])){flex:1 1 268px;flex-wrap:wrap;gap:6px;align-items:stretch}
+.outline-actions:has(#toggleSections:not([hidden])) button{flex:1 1 70px;min-height:44px;padding:6px;font-size:12px}
+#toggleSections{color:#96edff;border-color:#57bfdb;background:#10394b}#toggleSections:hover{background:#1d5268}
+#toggleSections[hidden]{display:none}.outline-actions button:focus-visible{outline:2px solid #ffe57d;outline-offset:2px}
 #useOutline{background:#5cd8f4;color:#061c2e;border-color:#8ce9ff;font-weight:700}#useOutline:hover{background:#98ebff}
 #outlineReview:not([hidden])~.map-bottom{display:none}#autoOutline[aria-busy=true]{cursor:progress;border-color:#ffe57d}
 

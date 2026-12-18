@@ -1,5 +1,14 @@
 # Release record
 
+## Attached roof sections in Auto-outline — December 18, 2026
+
+R3. The default map and Google satellite test now preview likely roof projections in cyan with an Original / With sections comparison. Only the displayed version enters Plan when accepted. The saved outline remains an editable guide. Project version 13, roof calculations, panel schedules, reports and share URLs are unchanged. Roll back by restoring the site tree at 63e6ad16f0f7811c65df49e426f3e0221d0d690b.
+
+- Use the same public footprint selection, then request a bounded local extent from Oregon DOGAMI and OSIP or USGS NAIP within approximate coverage. No project files, credentials or typed address go to the detail services. There is no Google image processing. The height and photo checks have a shared 3.3 second deadline. A missing or inconclusive result preserves the footprint. Stale selections are discarded.
+- Sample outward perpendicular to each wall in metres, check connected heights in feet and aerial color continuity, and reject uniform offsets, isolated objects, large area changes and invalid polygons. Right-angle projections can meet inside corners or adjoin other projections. A single usable layer can still produce a suggestion. Shadows, vegetation, gaps below the raster resolution and outdated surveys can give incorrect results. Verify with measured dimensions.
+- PASS — 48 offline suites including raster decoding, request limits, cancellation, rotation, reversed winding, adjacent and recessed sections, trees, pavement and detached structures. Desktop and mobile browser emulation covered original and enhanced map previews, comparison, confirmation, save, undo and key isolation with intercepted services. Checked legacy and current shared routes and five PDF exports. A local real-data check recovered one missing projection using independent elevation and imagery.
+- Hosted verification is recorded separately. No field survey or guarantee of coverage on other properties.
+
 ## Google satellite test for Auto-outline — December 18, 2026
 
 R3. The hosted planner adds an opt-in Google Maps JavaScript API evaluation at `?google-test=1`. The default Esri experience, separate satellite shortcut, saved project version 13, pricing, panel math, reports and shared routes are unchanged. The downloadable copy links to the hosted test. Rollback source 8eed39c93cbe42f749416248b50489fdf3062305.

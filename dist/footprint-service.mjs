@@ -1,3 +1,5 @@
+import {loadRoofEvidence} from './roof-evidence.mjs';
+import {detectRoofSections} from './roof-sections.mjs';
 import {readBuildingTile} from './footprint-pmtiles.mjs';
 import {buildingsFromTile} from './footprint-vector.mjs';
 // Query building records only on an explicit map click. Keep the project, address,
@@ -180,6 +182,30 @@ export async function findFootprint(click,pick,{signal,progress=()=>{},request=r
  }
 }
 
+
+// A verified map hit is always usable on its own. Detail requests have a
+// separate time budget and never change which building was selected.
+export async function findRoofOutline(click,pick,options={}){
+ const result=await findFootprint(click,pick,options);
+ const {signal,progress,evidence=loadRoofEvidence}=options;
+ const originalPoints=result.hit?.points;
+ if(!originalPoints||originalPoints.length>180)return result;
+ signal?.throwIfAborted();
+ progress?.('Checking for attached roof sections…');
+ try{
+  const grid=await evidence(originalPoints,signal);
+  signal?.throwIfAborted();
+  const detail=detectRoofSections(originalPoints,grid);
+  if(detail){
+   const layers=[grid.heightGrid&&'DOGAMI lidar',grid.imagery==='osip'?'OSIP':grid.imagery==='naip'?'USGS NAIP':null].filter(Boolean);
+   const hit={...result.hit,...detail,originalPoints,detailSource:layers.join(' + ')};
+   return {...result,hit};
+  }
+ }catch{
+  signal?.throwIfAborted();
+ }
+ return result;
+}
 
 export function googleSatelliteURL({lat,lng},zoom){
  const query=new URLSearchParams({api:'1',map_action:'map',center:lat.toFixed(6)+','+lng.toFixed(6),

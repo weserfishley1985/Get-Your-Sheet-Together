@@ -1,6 +1,6 @@
 import {setupGoogleTest} from './google-test.mjs';
 import {pickFootprint,hasSameFootprint,rectangularGuide} from './footprint-geometry.mjs';
-import {findFootprint,googleSatelliteURL} from './footprint-service.mjs';
+import {findRoofOutline,googleSatelliteURL} from './footprint-service.mjs';
 import {createAerialTiles} from './aerial-tiles.mjs';
 import {panelSchedule,showPanelCutList,cutListCsv} from './panel-cut-list.mjs';
 import {previewWorkshop} from './preview-workshop.mjs';
@@ -83,6 +83,7 @@ function cancelOutline(message=''){
  previewLayer=null;
  review=null;
  $('#outlineReview').hidden=true;
+ $('#toggleSections').hidden=true;
  $('#autoOutline').removeAttribute('aria-busy');
  if(pending)autoStatus(message||state.address||'Ready to trace');
 }
@@ -158,7 +159,7 @@ async function autoOutline(location){
  $('#autoOutline').setAttribute('aria-busy','true');
  footprintTip('Click another roof to retry or press Esc to cancel.');
  try{
-  const {hit,source,reason}=await findFootprint(click,pickFootprint,{signal:controller.signal,progress:autoStatus});
+  const {hit,source,reason}=await findRoofOutline(click,pickFootprint,{signal:controller.signal,progress:autoStatus});
   if(controller.signal.aborted||base!==state||tool!=='auto'||view!=='map')return;
   if(!hit){
    autoStatus(reason==='unavailable'?'Building maps are unavailable. Try again.':reason==='partial'?'No match · some sources unavailable':'No single mapped building at this point');
@@ -188,37 +189,58 @@ function describeFootprint(hit,source,click){
  if(!dupe&&!replace&&state.outlines.length>=20)return {error:'This project already contains 20 outlines'};
  const size=area(hit.points.map(p=>project(p,click)))/(FT*FT);
  const label=source.id==='trace'?'Traced rectangle':hit.inside?'Mapped footprint':'Nearby building · check selection';
- const advice=dupe?'This guide is already in the project.':replace?(sample?'Replaces the sample and its edits. Undo is available.':'Far from your work. Start a new project or cancel. Undo is available.'):'Check the shape and overhangs before tracing.';
+ const count=hit.sections?.length||0;
+ const added=count?' · '+count+' added section'+(count===1?'':'s'):'';
+ const detailCredit=count&&hit.detailSource?' · '+hit.detailSource:'';
+ const notice=dupe?'This guide is already in the project.':replace?(sample?'Replaces the sample and its edits. Undo is available.':'Far from your work. Start a new project or cancel. Undo is available.'):'';
+ const advice=count?('Verify the suggested sections and overhangs. '+notice).trim():notice||'Check the shape and overhangs before tracing.';
  const button=dupe?'Show in Plan':replace&&!sample?'Start new project':'Use outline';
- return {base,hit,source,click,dupe,replace,area:label+' · '+num(size)+' ft²',advice,button};
+ return {base,hit,source,click,dupe,replace,area:label+' · '+num(size)+' ft²'+added,advice,button,detailCredit};
 }
 function selectExistingOutline(dupe){
  selectedOutline=dupe.id;selected=selectedEdge=null;
  setTool('pan');updateEditor();focusOutline(dupe.points,false);
  autoStatus('This outline is already in your project');
 }
-function showFootprint(hit,source,click){
+function showFootprint(hit,source,click,enhanced=hit.originalPoints&&hit.sections?.length?hit:null){
   const info=describeFootprint(hit,source,click);
-  if(info.dupe)return selectExistingOutline(info.dupe);
+  if(info.dupe&&!enhanced)return selectExistingOutline(info.dupe);
   if(info.error){
    autoStatus(info.error);
    footprintTip('Remove an outline or start a blank project.');
    return;
   }
-  review=info;
-  previewLayer=L.polygon(hit.points.map(lat),{interactive:false,color:'#ffe57d',weight:4,fillColor:'#ffe57d',fillOpacity:.12,dashArray:'9 4'}).addTo(map);
+  const firstPreview=!review,withSections=Boolean(hit.sections?.length);
+  review={...info,enhanced};
+  previewLayer?.remove();
+  previewLayer=L.layerGroup().addTo(map);
+  for(const section of hit.sections||[]){
+   L.polygon(section.points.map(lat),{interactive:false,color:'#67edff',weight:2,fillColor:'#00d9ff',fillOpacity:.42}).addTo(previewLayer);
+  }
+  L.polygon(hit.points.map(lat),{interactive:false,color:'#ffe57d',weight:4,fillColor:'#ffe57d',fillOpacity:.12,dashArray:'9 4'}).addTo(previewLayer);
+  const toggle=$('#toggleSections');
+  toggle.hidden=!enhanced;
+  toggle.textContent=withSections?'Original':'With sections';
+  toggle.title=withSections?'Show the original mapped footprint':'Show the outline with suggested roof sections';
   $('#outlineArea').textContent=info.area;
   $('#outlineSource').hidden=!source.info;
   if(source.info){
-   $('#outlineSource').textContent=source.credit;
+   $('#outlineSource').textContent=source.credit+info.detailCredit;
    $('#outlineSource').href=source.info;
   }
   $('#outlineAdvice').textContent=info.advice;
   $('#useOutline').textContent=info.button;
   $('#outlineReview').hidden=false;
-  autoStatus(source.id==='trace'?'Check your rectangle':hit.inside?'Check the highlighted building':'Nearest edge is '+feet(hit.distance/FT)+' away');
-  focusOutline(hit.points,true);
+  autoStatus(source.id==='trace'?'Check your rectangle':!hit.inside?'Nearest edge is '+feet(hit.distance/FT)+' away':withSections?'Check the cyan roof sections':enhanced?'Original mapped footprint':'Check the highlighted building');
+  // Preserve zoom and position while comparing the two outlines.
+  if(firstPreview)focusOutline(hit.points,true);
 }
+$('#toggleSections').onclick=()=>{
+ if(!review?.enhanced||review.base!==state||view!=='map'||tool!=='auto')return;
+ const {enhanced,hit,source,click}=review;
+ const next=hit===enhanced?{...hit,points:hit.originalPoints,originalPoints:null,sections:[]}:enhanced;
+ showFootprint(next,source,click,enhanced);
+};
 $('#retryOutline').onclick=()=>{cancelOutline('Click inside another roof');footprintTip('Click a building to preview its outline.');};
 $('#useOutline').onclick=()=>{
  if(!review||review.base!==state||view!=='map'||tool!=='auto')return;
@@ -255,7 +277,11 @@ function acceptFootprint(info,fromTest=false,place=null){
  }
  located=null;
  if(!state.faces.length&&!state.outlines.length&&!state.walls.length)state.origin={...hit.points[0]};
- const outline={id:crypto.randomUUID(),name:'Roof outline '+(state.outlines.length+1)+' · '+source.label,points:hit.points};
+ const n=state.outlines.length+1;
+ const fullName='Roof outline '+n+' · '+source.label+info.detailCredit;
+ // Project files retain 60 characters. Keep both credits when shortening.
+ const name=fullName.length<=60?fullName:'Outline '+n+' · '+source.label.split(' via ')[0]+info.detailCredit;
+ const outline={id:crypto.randomUUID(),name,points:hit.points};
  state.outlines.push(outline);
  selected=selectedEdge=null;selectedOutline=outline.id;
  setTool('pan');updateEditor();

@@ -29,7 +29,8 @@ header,footer{padding:12px 16px;display:flex;align-items:center;gap:8px 18px;fle
 #hint{color:#bcdeeb;padding:0 16px 10px;font-size:14px}#findError{color:#ffe298}
 #match{max-height:38dvh;overflow:auto;justify-content:space-between}#summary{flex:1;min-width:210px}
 #area{color:#ffe57d;font-size:16px}#source,#advice{display:block;font-size:13px}#advice{color:#c7dbe7}
-#retry,#accept{flex:auto}#matches{margin:0 16px 8px;max-height:24dvh;overflow:auto}
+#match .row{flex-wrap:wrap}#match button{flex:auto;padding:9px 11px}#match button:disabled{cursor:progress;opacity:.65}
+#matches{margin:0 16px 8px;max-height:24dvh;overflow:auto}
 #matches button{display:block;text-align:left;width:100%;margin:2px 0}
 @media(max-width:650px){header,footer{padding:9px 12px}#locate{order:3;min-width:100%}header strong{font-size:14px}#hint{padding:0 12px 8px}#match .row{width:100%}#setup{padding:10px}.brand img{width:64px}.brand{font-size:14px;gap:8px}}
 </style>
@@ -40,20 +41,21 @@ header,footer{padding:12px 16px;display:flex;align-items:center;gap:8px 18px;fle
 <div class="brand"><img src="assets/building.png" alt="">Get Your Sheet Together<button type="button" id="cancel">Close</button></div>
 <div class="kicker">Auto-outline · Test mode</div>
 <h1>Test Google Maps satellite</h1>
-<p>Click a roof to preview its public building footprint on Google Maps. Check the shape, then bring the guide into Plan.</p>
+<p>Click a roof to preview its public building footprint. Compare any extra roof sections the planner finds, then bring your choice into Plan.</p>
 <a href="https://console.cloud.google.com/google/maps-hosted/tos" target="_blank" rel="noopener noreferrer">Get a free Google Maps demo key ↗</a>
 <p class="note">Use a personal Google account. No billing is needed for the demo. Testing only. Daily limits apply.</p>
 <form id="connect" autocomplete="off">
 <label for="key">Google Maps demo key</label>
 <input id="key" type="password" autocomplete="off" required autocapitalize="off" spellcheck="false" maxlength="256" placeholder="Paste your key here" aria-describedby="keyHelp">
 <p id="keyHelp" class="note">The key goes directly to Google. The planner keeps it only while this test is open and leaves it out of saves and shared links.</p>
+<p class="note">Starting the test lets the planner send the area you click to public mapping services. Roof sections come from independent elevation data and aerial photos.</p>
 <button class="primary" id="go" type="submit" disabled>Start satellite test</button>
 </form>
 <p id="problem" role="alert" hidden></p>
 <button id="again" hidden>Try a different key</button>
 <details id="policy"><summary>Test terms and privacy</summary>
 <p>Use this preview for evaluation under the <a href="https://cloud.google.com/terms/maps-platform/demo-project-terms" target="_blank" rel="noreferrer">Maps Demo Project Terms</a>. These test terms incorporate <a href="https://policies.google.com/terms" target="_blank" rel="noreferrer">Google’s Terms of Service</a> and <a href="https://www.google.com/help/terms_maps/" target="_blank" rel="noreferrer">Maps terms</a>. Use public records for the outline. Do not trace or extract geometry from Google imagery. Always verify dimensions independently.</p>
-<p>This preview’s privacy policy incorporates the <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">Google Privacy Policy</a>. Google receives your key, map location, browser and usage data when the test starts. Searches send the typed location to Esri. The planner sends the clicked area to public footprint providers listed under Map sources. Providers can see your IP address. The test does not upload your project or drawings. Ending the test removes the map and its key from this page.</p>
+<p>This preview’s privacy policy incorporates the <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">Google Privacy Policy</a>. Google receives your key, map location, browser and usage data when the test starts. Searches send the typed location to Esri. The planner sends the clicked area to public footprint providers listed under Map sources. It may also request elevation data and imagery for that area from Oregon DOGAMI and OSIP, or NAIP imagery from the U.S. Geological Survey, National Geospatial Program. Providers can see your IP address. The test does not upload your project or drawings. Ending the test removes the map and its key from this page.</p>
 </details>
 </section>
 </main>
@@ -64,8 +66,12 @@ header,footer{padding:12px 16px;display:flex;align-items:center;gap:8px 18px;fle
 <div id="hint" role="status">Loading satellite view…</div>
 <div id="matches" hidden></div>
 <div id="map" aria-label="Google satellite map"></div>
-<footer id="match" hidden><div id="summary"><strong id="area"></strong><a target="_blank" id="source" rel="noreferrer"></a><span id="advice"></span></div><div class="row"><button id="retry">Try again</button><button class="primary" id="accept">Use outline</button></div></footer>
+<footer id="match" hidden>
+<div id="summary"><strong id="area"></strong><a target="_blank" id="source" rel="noreferrer"></a>
+<span id="advice"></span></div>
+<div class="row"><button id="retry">Try again</button><button id="variant" hidden>Original</button><button class="primary" id="accept">Use outline</button></div>
+</footer>
 </section>
-<script type="module" src="maps-test.js"></script>
+<script type="module" src="maps-test.js?sections=1"></script>
 </body>
 </html>
