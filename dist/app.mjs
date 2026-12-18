@@ -18,6 +18,7 @@ import {setupWallClickTools} from './wall-click-tools.mjs';
 import {getWalls} from './walls.mjs';
 import {setupRoofTrimControls} from './roof-trim-controls.mjs';
 import {addRoofOverhang} from './roof-trim.mjs';
+import {cameraForViewer} from './facade-geometry.mjs';
 import {setupPhotoBuilder} from './photo-builder.mjs';
 import {setupPlanImport} from './plan-import-ui.mjs';
 import {lookupReviewedPlan} from './reviewed-plans.mjs';
@@ -550,6 +551,7 @@ async function render3D(reset=false){
   }
   $('#threeFirstFrame')?.remove();
   $('#threeActions').hidden=!viewer.setFocus;
+  if(pendingCamera)pendingCamera=cameraForViewer(pendingCamera,viewer.getViewState());
   if(pendingCamera){viewer.setViewState(pendingCamera);pendingCamera=null;}
   if(!state.faces.length&&!state.walls?.length)toast('Add a wall or roof plane to build a 3D model.');
  }catch(error){
@@ -738,7 +740,7 @@ setupPhotoBuilder({
   settingsToUI();quoteToUI();goStep(5);fit();render();updateEditor();
   void setView('three').then(()=>{
    const camera=viewer?.getViewState?.();
-   if(camera&&state===candidate&&view==='three')viewer.setViewState({...camera,theta:Math.PI-bearing*Math.PI/180+.15,phi:1.24});
+   if(camera&&state===candidate&&view==='three')viewer.setViewState(cameraForViewer({theta:Math.PI-bearing*Math.PI/180+.15,phi:1.24},camera));
   });
   $('#saveStatus').textContent='Photo estimate';
   toast((isNew?'Built house with ':'Added ')+count+' opening'+(count===1?'':'s')+'. Verify before ordering. Undo restores the previous model.');

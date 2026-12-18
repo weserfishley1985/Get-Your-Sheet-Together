@@ -94,6 +94,18 @@ export function wallChoices(state){
  });
 }
 
+// SVG projects into the screen, WebGL looks outward from the orbit center.
+// Both store their native angle. Convert at the boundary on cross-viewer
+// restores so the photographed side stays visible on either device.
+export function cameraForViewer(saved,current){
+ const svg=c=>Number.isFinite(c.zoom)&&Number.isFinite(c.tilt);
+ if(svg(current)===svg(saved))return {...current,...saved};
+ const theta=saved.theta+(svg(current)?Math.PI:-Math.PI);
+ return svg(current)
+  ?{...current,theta,zoom:1,tilt:Math.cos(saved.phi)}
+  :{...current,theta,phi:Math.acos(saved.tilt)};
+}
+
 // Build a view-only link. The planner never requests a panorama here.
 export function streetViewURL(choice){
  const {mid,bearing}=choice||{};

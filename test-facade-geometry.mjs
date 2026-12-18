@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {rectifyWall,wallChoices,streetViewURL} from './dist/facade-geometry.mjs';
+import {rectifyWall,wallChoices,streetViewURL,cameraForViewer} from './dist/facade-geometry.mjs';
 import {FT,project,rad,unproject} from './dist/geometry.mjs';
 import {getWalls} from './dist/walls.mjs';
 
@@ -112,4 +112,15 @@ assert.ok(Number(meridian.searchParams.get('viewpoint').split(',')[1])<0);
 for(const bad of [null,{mid:origin,bearing:NaN},{mid:{lat:91,lng:0},bearing:0},{mid:origin,bearing:'0&key=bad'}]){
  assert.throws(()=>streetViewURL(bad),/location/);
 }
+const photoOrbit={theta:.15,phi:1.24},gl={theta:1,phi:.9,radius:85},svg={theta:3,zoom:2,tilt:.56};
+const front=cameraForViewer(photoOrbit,svg);
+near(front.theta,Math.PI+.15);
+near(front.tilt,Math.cos(1.24));
+assert.equal(front.zoom,1);
+assert.deepEqual(cameraForViewer(front,svg),front);
+const sameSide=cameraForViewer(front,gl);
+near(sameSide.theta,photoOrbit.theta);
+near(sameSide.phi,photoOrbit.phi);
+assert.equal(sameSide.radius,85);
+assert.deepEqual(cameraForViewer(gl,gl),gl);
 console.log('PASS photo rectification, perspective limits, wall orientation, reversed offsets and private link fields');

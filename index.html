@@ -1650,6 +1650,7 @@ const {setupWallClickTools}=use("wall-click-tools");
 const {getWalls}=use("walls");
 const {setupRoofTrimControls}=use("roof-trim-controls");
 const {addRoofOverhang}=use("roof-trim");
+const {cameraForViewer}=use("facade-geometry");
 const {setupPhotoBuilder}=use("photo-builder");
 const {setupPlanImport}=use("plan-import-ui");
 const {lookupReviewedPlan}=use("reviewed-plans");
@@ -2182,6 +2183,7 @@ async function render3D(reset=false){
   }
   $('#threeFirstFrame')?.remove();
   $('#threeActions').hidden=!viewer.setFocus;
+  if(pendingCamera)pendingCamera=cameraForViewer(pendingCamera,viewer.getViewState());
   if(pendingCamera){viewer.setViewState(pendingCamera);pendingCamera=null;}
   if(!state.faces.length&&!state.walls?.length)toast('Add a wall or roof plane to build a 3D model.');
  }catch(error){
@@ -2370,7 +2372,7 @@ setupPhotoBuilder({
   settingsToUI();quoteToUI();goStep(5);fit();render();updateEditor();
   void setView('three').then(()=>{
    const camera=viewer?.getViewState?.();
-   if(camera&&state===candidate&&view==='three')viewer.setViewState({...camera,theta:Math.PI-bearing*Math.PI/180+.15,phi:1.24});
+   if(camera&&state===candidate&&view==='three')viewer.setViewState(cameraForViewer({theta:Math.PI-bearing*Math.PI/180+.15,phi:1.24},camera));
   });
   $('#saveStatus').textContent='Photo estimate';
   toast((isNew?'Built house with ':'Added ')+count+' opening'+(count===1?'':'s')+'. Verify before ordering. Undo restores the previous model.');
@@ -4664,6 +4666,18 @@ function wallChoices(state){
  });
 }
 
+// SVG projects into the screen, WebGL looks outward from the orbit center.
+// Both store their native angle. Convert at the boundary on cross-viewer
+// restores so the photographed side stays visible on either device.
+function cameraForViewer(saved,current){
+ const svg=c=>Number.isFinite(c.zoom)&&Number.isFinite(c.tilt);
+ if(svg(current)===svg(saved))return {...current,...saved};
+ const theta=saved.theta+(svg(current)?Math.PI:-Math.PI);
+ return svg(current)
+  ?{...current,theta,zoom:1,tilt:Math.cos(saved.phi)}
+  :{...current,theta,phi:Math.acos(saved.tilt)};
+}
+
 // Build a view-only link. The planner never requests a panorama here.
 function streetViewURL(choice){
  const {mid,bearing}=choice||{};
@@ -4677,7 +4691,7 @@ function streetViewURL(choice){
  return 'https://www.google.com/maps/@?'+query;
 }
 
-return {wallTransform,rectifyWall,wallChoices,streetViewURL};
+return {wallTransform,rectifyWall,wallChoices,cameraForViewer,streetViewURL};
 };
 factories["file-import"]=function(){
 // Read just the header to route local files without trusting the filename or MIME type.

@@ -1,5 +1,9 @@
 # Release record
 
+## Photo camera alignment — December 18, 2026
+
+The compatibility viewer now opens on the photographed wall. Switching between SVG and WebGL also translates the saved orbit angle so the same side stays in view. Verified with a local simulated example in Chrome with and without WebGL. Rollback checkpoint 4500e8a24ed9c0cda0aa2706b3862c50261fe94a.
+
 ## Build from photos — December 18, 2026
 
 R3. Adds client-side wall photography to the planner and the shared full planner. Standard project format 13, URL routes, shared content and report format are unchanged. The rollback checkpoint is d1078f4f9442bdd073a672d4c44c283e993fbea1.
