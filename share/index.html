@@ -715,14 +715,12 @@ svg.leaflet-image-layer.leaflet-interactive path {
 .workspace.three-mode .map-bottom,.workspace.three-mode #mapStatus,.workspace.three-mode #mapError{display:none!important}
 .workspace.three-mode .map-top{justify-content:flex-end}
 .workspace.three-mode #threeTip{bottom:10px}
-#three>canvas,#three>svg,#threeFirstFrame{display:block;width:100%;height:100%;touch-action:none}
-#threeFirstFrame{position:absolute;inset:0;z-index:1;pointer-events:none;background:#0a2032}
-.workspace:not(.three-mode) #threeFirstFrame{display:none}
+#three>canvas,#three>svg{display:block;width:100%;height:100%;touch-action:none}
 @media(min-width:601px) and (max-width:880px){
- body[data-start-scene="workshop"] main{display:flex;flex-direction:column}
- body[data-start-scene="workshop"] .workspace{order:-1;min-height:340px;height:clamp(340px,60dvh,520px)}
+ body[data-start-scene] main{display:flex;flex-direction:column}
+ body[data-start-scene] .workspace{order:-1;min-height:340px;height:clamp(340px,60dvh,520px)}
 }
-@media(min-width:881px){body[data-start-scene="workshop"] main{min-height:320px}}
+@media(min-width:881px){body[data-start-scene] main{min-height:320px}}
 
 @media(min-width:1120px) and (max-width:1399px){
  .header-actions{gap:6px}
@@ -1141,7 +1139,7 @@ body:has(#sheetDialog[open]){overflow:hidden}
 }
 
 
-</style></head><body data-start-scene="workshop" class="overview shareLocked"><div id="shareGate" role="status">
+</style></head><body data-start-scene="shared" class="overview shareLocked"><div id="shareGate" role="status">
   <div><div class="brand"><img class="brand-mark" alt="" width="108" height="56" src="../assets/building.png"><div><strong>Get Your Sheet Together</strong><small>Plan your entire metal exterior in one place</small></div></div><h1>Shared roof project</h1>
     <p id="gateStatus">Opening project…</p><noscript>Turn on JavaScript to open this project.</noscript>
     <button type="button" id="shareRetry" hidden>Try again</button>
@@ -1184,7 +1182,7 @@ body:has(#sheetDialog[open]){overflow:hidden}
 <div class="tools"><button id="pan" class="active">✥ Pan / select</button><button id="autoOutline">◎ Auto-outline</button><button id="draw">＋ Draw plane</button><button id="buildHouse">⌂ Build by dimensions</button><button id="addPart">＋ Add building section</button><button id="undo">↶ Undo</button><button id="fit">⊡ Fit roof</button></div><div id="drawControls" hidden><p class="hint" id="drawHint">Click each roof corner. Click the first point or Finish to close.</p><div class="two"><button id="finish" class="primary">Finish plane</button><button id="cancel">Cancel</button></div></div>
 <div id="stepContent"></div><div class="section-head"><h2>Overall outline</h2><span id="outlineCount">0</span></div><div id="outlines"><p class="empty">Select a roof with Auto-outline. Choose Build 3D when available or keep the outline as a drawing guide.</p></div><section id="edgeEditor" hidden><h2>Selected roof line</h2><p id="edgeEditorName" class="source">Click a line on the roof to edit it.</p><label for="edgeLabel">Line type</label><select id="edgeLabel"><option>Unlabeled</option><option>Ridge</option><option>Hip</option><option>Valley</option><option>Rake</option><option>Eave</option><option>Flashing</option></select><div class="two"><div><label for="edgeFeet">Length (feet)</label><input id="edgeFeet" type="number" min="0" max="1000" step="1"></div><div><label for="edgeInches">Plus inches</label><input id="edgeInches" type="number" min="0" max="11.875" step="0.125"></div></div><button id="applyEdgeMeasurement" class="primary full">Apply label & measurement</button><p class="source">The first endpoint stays fixed. The other endpoint moves along the same line; you can still drag either corner afterward.</p></section><div class="section-head"><h2>Roof planes</h2><span id="planeCount">0</span></div><div id="planes"><p class="empty">Build a 3D roof from an outline or draw individual planes.</p></div>
 <div id="faceEditor" hidden><label for="faceName">Selected plane name</label><input id="faceName" maxlength="60"><div class="two"><div><label for="faceType">Type</label><select id="faceType"><option>Main roof</option><option>Dormer</option><option>Porch</option><option>Garage</option></select></div><div><label for="pitch">Pitch / 12</label><input id="pitch" type="number" min="0" max="24" step="0.25" value="6"></div></div><label for="bearing">Downslope direction <output id="bearingValue">180° S</output></label><input id="bearing" type="range" min="0" max="359" step="0.01"><div class="compass"><button data-bearing="0">N ↑</button><button data-bearing="90">E →</button><button data-bearing="180">S ↓</button><button data-bearing="270">W ←</button></div><label for="eaveHeight">Low edge height (ft, for 3D)</label><input id="eaveHeight" type="number" min="0" max="200" step="0.5" value="10"><p class="source">Enter pitch from a site measurement. Set heights to align adjoining planes in 3D.</p><button id="deletePlane" class="danger">Delete selected plane</button></div><button id="next" class="primary full next">Next: label edges →</button></aside>
-<section class="workspace three-mode" aria-label="Roof planning workspace"><div id="map" aria-label="Interactive aerial map"></div><div id="three" aria-label="Interactive 3D roof and wall model"></div><div class="map-top"><span id="mapStatus" class="pill" role="status">Loading aerial imagery…</span><div class="segmented"><button id="mapView">Aerial</button><button id="planView">Plan</button><button id="threeView" class="active">3D</button></div></div><div id="outlineReview" hidden>
+<section class="workspace" aria-label="Roof planning workspace"><div id="map" aria-label="Interactive aerial map"></div><div id="three" hidden aria-label="Interactive 3D roof and wall model"></div><div class="map-top"><span id="mapStatus" class="pill" role="status">Loading aerial imagery…</span><div class="segmented"><button id="mapView" class="active">Aerial</button><button id="planView">Plan</button><button id="threeView">3D</button></div></div><div id="outlineReview" hidden>
 <div aria-live="polite"><strong id="outlineArea"></strong><a id="outlineSource" target="_blank" rel="noreferrer"></a><p id="roofEstimate" hidden></p><p id="outlineAdvice"></p></div>
 <div class="outline-actions"><button id="toggleSections" type="button" aria-controls="outlineArea roofEstimate outlineAdvice map" hidden>Original</button><button id="tuneOutline" type="button">Fine-tune</button><button id="retryOutline" type="button">Try again</button><button id="useOutline" type="button">Use outline</button><button id="buildOutline3D" type="button" class="primary" aria-describedby="roofEstimate outlineAdvice" hidden>Build 3D</button></div></div>
 <div class="map-bottom"><div id="mapTip">Drag to pan · scroll to zoom · click Draw plane to trace</div><button id="rectangleGuide" type="button" hidden>Trace rectangle</button><button id="lock">Lock map</button></div><div id="threeTip" hidden><div id="threeActions" hidden><button id="trim3d" type="button">Building trim</button><button id="focus3d" type="button" aria-pressed="false">Inspect surface</button><button id="zoomIn3d" type="button" aria-label="Zoom in">+</button><button id="zoomOut3d" type="button" aria-label="Zoom out">−</button><button id="reset3d" type="button">Full model</button></div><span id="threeHint">Drag to orbit · scroll to zoom</span></div><div id="mapError" hidden></div></section>
@@ -1995,7 +1993,6 @@ const {pickFootprint,hasSameFootprint,rectangularGuide}=use("footprint-geometry"
 const {findRoofOutline,googleSatelliteURL}=use("footprint-service");
 const {createAerialTiles}=use("aerial-tiles");
 const {panelSchedule,showPanelCutList,cutListCsv}=use("panel-cut-list");
-const {previewWorkshop}=use("preview-workshop");
 const {roofEdgeKey,connectedRoofs,FT,project,unproject,area,distance,validPolygon,planeData,panelLayout,summarize,axes,resizeEdgeEndpoint,junctionReport,vertexJunctionReport,solvePlaneJunctions,gableHouseTemplate}=use("geometry");
 const {createProjectState,snapshotProject,parseProject,REPORT_EDGE_TYPES}=use("project");
 const {REPORT_TYPES,buildReportHtml,reportLogoData,printDocument}=use("report");
@@ -2566,7 +2563,6 @@ async function render3D(reset=false){
    if(view!=='three')return;
    viewer.update({...state,showOpeningFills:$('#showOpeningFills')?.checked===true},summary,$('#showPanels').checked,true);
   }
-  $('#threeFirstFrame')?.remove();
   $('#threeActions').hidden=!viewer.setFocus;
   if(pendingCamera)pendingCamera=cameraForViewer(pendingCamera,viewer.getViewState());
   if(pendingCamera){
@@ -2876,15 +2872,18 @@ $('#blankPreview')?.addEventListener('click',async()=>{
  $('#mapStatus').textContent='Find your property';
  void setView('map');
 });
-if(document.body.dataset.startScene==='workshop'){
- state=parseProject(sharedProject);
+// Only the shared page supplies a project at startup.
+const initialProject=sharedProject;
+if(initialProject){
+ state=parseProject(initialProject);
  selected=state.ui.selectedFaceId;
  settingsToUI();
  goStep(5);fit();updateEditor();
  $('#saveStatus').textContent='Local copy';
  void setView('three');
 }else{
- render();updateEditor();void setView('map');
+ $('#address').value='';
+ settingsToUI();goStep(1);updateEditor();void setView('map');
 }
 
 // The share page and project downloads carry no Google session state.

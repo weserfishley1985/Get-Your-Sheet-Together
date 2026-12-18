@@ -4,17 +4,16 @@ const read=file=>readFileSync(new URL(file,import.meta.url),'utf8');
 
 // Reuse the main application's complete module registry. Only the initial
 // state, encrypted content loader and controls differ on the share page.
-export function sharedPage(src,poster){
+export function sharedPage(src){
 function sub(a,b){ const next=src.replace(a,()=>b); assert.notEqual(next===src,true,String(a).slice(0,100));src=next; }
-sub(poster,'');
 sub('<title>Get Your Sheet Together</title>','<title>Shared project | Get Your Sheet Together</title><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow,noarchive,nosnippet">');
 const brand=src.match(/<div class="brand">.*?<\/div><\/div>/)?.[0];
 assert.ok(brand);
 sub(/<div class="preview-files">[\s\S]*?<\/div><\/header>/,'</header>');
 
 sub('</style>',read('share.css')+'\n'+read('sheets.css')+'\n'+'\n</style>');
-sub(/<body data-start-scene="workshop">[\s\S]*?<header>/, '<body data-start-scene="workshop" class="overview shareLocked">'+read('share.html').replaceAll('<!--brand-->',brand)+'<header>');
-sub('state=previewWorkshop();','state=parseProject(sharedProject);');
+sub(/<body data-start-scene="blank">[\s\S]*?<header>/, '<body data-start-scene="shared" class="overview shareLocked">'+read('share.html').replaceAll('<!--brand-->',brand)+'<header>');
+sub('const initialProject=null;','const initialProject=sharedProject;');
 sub('function updateMetrics(){',`function updateMetrics(){
  refreshShareContext(state);
  try{
@@ -44,7 +43,6 @@ sub('if(pendingCamera){viewer.setViewState(pendingCamera);pendingCamera=null;}',
    }else viewer.setViewState(pendingCamera);
    pendingCamera=null;
   }`);
-sub("$('#saveStatus').textContent='Sample workshop';","$('#saveStatus').textContent='Local copy';");
 sub("if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;","if(e.target.closest('dialog') || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;");
 sub("The interactive 3D view could not start. Download the planner and open it in Chrome.","3D could not start. Open the full planner and select Plan, or try a current browser.");
 sub(/async function pdfLibrary\(\) \{[\s\S]*?\n\}/,'async function pdfLibrary(){return sharedReader()}');

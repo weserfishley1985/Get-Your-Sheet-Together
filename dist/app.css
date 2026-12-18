@@ -40,14 +40,12 @@
 .workspace.three-mode .map-bottom,.workspace.three-mode #mapStatus,.workspace.three-mode #mapError{display:none!important}
 .workspace.three-mode .map-top{justify-content:flex-end}
 .workspace.three-mode #threeTip{bottom:10px}
-#three>canvas,#three>svg,#threeFirstFrame{display:block;width:100%;height:100%;touch-action:none}
-#threeFirstFrame{position:absolute;inset:0;z-index:1;pointer-events:none;background:#0a2032}
-.workspace:not(.three-mode) #threeFirstFrame{display:none}
+#three>canvas,#three>svg{display:block;width:100%;height:100%;touch-action:none}
 @media(min-width:601px) and (max-width:880px){
- body[data-start-scene="workshop"] main{display:flex;flex-direction:column}
- body[data-start-scene="workshop"] .workspace{order:-1;min-height:340px;height:clamp(340px,60dvh,520px)}
+ body[data-start-scene] main{display:flex;flex-direction:column}
+ body[data-start-scene] .workspace{order:-1;min-height:340px;height:clamp(340px,60dvh,520px)}
 }
-@media(min-width:881px){body[data-start-scene="workshop"] main{min-height:320px}}
+@media(min-width:881px){body[data-start-scene] main{min-height:320px}}
 
 @media(min-width:1120px) and (max-width:1399px){
  .header-actions{gap:6px}

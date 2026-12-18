@@ -1,5 +1,11 @@
 # Release record
 
+## Blank planner startup — December 18, 2026
+
+R2. The main page and downloadable planner open on the aerial map at step one with a blank address, no building and zero quantities. Removed the workshop image shown during loading. The shared viewer initializes from the shared project. Project format 13 and saved files are unchanged. Rollback checkpoint d3f75b5538782500b5854919a60490a6bf293e58.
+
+Verified cold starts, reloads, empty project downloads, opening an existing project, creating a new building and reset at desktop, tablet and phone widths. The standalone file and source startup test passed. All 57 Node suites, desktop and mobile simulated Google workflows, and current and legacy shared routes passed.
+
 ## Auto-outline alignment and editing — December 18, 2026
 
 R3. Main and satellite-test previews now offer **Fine-tune**. Existing project format 13, public URLs, sharing and product defaults are unchanged. Recovery checkpoint a77b4887244b399ea63786fb4eb182edfe42c23f. The update requires the standalone planner, shared planner and satellite-test assets together.

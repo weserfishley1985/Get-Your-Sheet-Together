@@ -86,11 +86,19 @@ window.startSatellite();
   await page.goto(base+'?google-test=1');
   const f=page.frameLocator('#googleMapTest iframe'),control=id=>f.locator('#'+id);
   const parent=id=>page.locator('#'+id);
+  const assertBlank=async()=>{
+   for(const id of ['count','outlineCount','panelCount'])assert.equal(await parent(id).textContent(),'0',id);
+   assert.equal(await parent('address').inputValue(),'');
+   assert.match(await parent('mapView').getAttribute('class'),/\bactive\b/);
+   assert.equal(await parent('three').isVisible(),false);
+  };
   const click=async el=>mobile?el.tap():el.click();
   const connect=async value=>{
    await control('key').fill(value);
    await click(control('go'));
   };
+  await control('key').waitFor();
+  await assertBlank();
   await connect('bad');
   await control('problem').filter({hasText:'Paste only'}).waitFor();
   assert.equal(loads,0);
@@ -144,8 +152,7 @@ window.startSatellite();
   assert.equal(JSON.parse(saved).outlines[0].points.length,8);
   assert.match(JSON.parse(saved).outlines[0].name,/OSIP/);
   await click(parent('undo'));
-  assert.equal(await parent('count').textContent(),'2');
-  assert.equal(await parent('outlineCount').textContent(),'0');
+  await assertBlank();
   await click(parent('tryGoogleMaps'));
   await control('key').waitFor();
   assert.equal(await control('key').inputValue(),'');
@@ -220,9 +227,15 @@ window.startSatellite();
   assert.ok(model.faces.some(face=>face.edges.includes('Hip')));
   assert.deepEqual(model.building.parts[0].roofFaceIds,model.faces.map(face=>face.id));
   await click(parent('undo'));
-  assert.equal(await parent('count').textContent(),'2');
-  assert.equal(await parent('outlineCount').textContent(),'0');
+  await assertBlank();
 
+  // An empty planner opens the guide directly. Replacing that guide with
+  // the complete model still requires the original confirmation step.
+  await parent('fileInput').setInputFiles({name:'mock-guide.json',mimeType:'application/json',buffer:Buffer.from(saved)});
+  await parent('saveStatus').filter({hasText:'Project opened'}).waitFor({state:'attached'});
+  assert.equal(await parent('replacementPrompt').count(),0);
+  assert.equal(await parent('outlineCount').textContent(),'1');
+  assert.equal(await parent('count').textContent(),'0');
   await parent('fileInput').setInputFiles({name:'mock-aerial.json',mimeType:'application/json',buffer:Buffer.from(modelText)});
   await click(parent('replacementPrompt').getByRole('button',{name:'Open project'}));
   await parent('saveStatus').filter({hasText:'Project opened'}).waitFor({state:'attached'});
@@ -234,7 +247,7 @@ window.startSatellite();
   assert.equal(sawKeyElsewhere,false);
   assert.deepEqual(errors,[]);
   await page.close();
-  console.log(mobile?'Mobile':'Desktop','PASS auth, retry, address, section comparison, guide, Build 3D, save, Undo, reopen, disconnect and key isolation.');
+  console.log(mobile?'Mobile':'Desktop','PASS blank startup, auth, retry, address, section comparison, guide, Build 3D, save, Undo, reopen, disconnect and key isolation.');
  }
  }finally{await browser.close()}
 })().catch(e=>{console.error(e.stack.slice(0,750));process.exitCode=1});

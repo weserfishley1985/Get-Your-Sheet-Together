@@ -6,7 +6,6 @@ import {pickFootprint,hasSameFootprint,rectangularGuide} from './footprint-geome
 import {findRoofOutline,googleSatelliteURL} from './footprint-service.mjs';
 import {createAerialTiles} from './aerial-tiles.mjs';
 import {panelSchedule,showPanelCutList,cutListCsv} from './panel-cut-list.mjs';
-import {previewWorkshop} from './preview-workshop.mjs';
 import {roofEdgeKey,connectedRoofs,FT,project,unproject,area,distance,validPolygon,planeData,panelLayout,summarize,axes,resizeEdgeEndpoint,junctionReport,vertexJunctionReport,solvePlaneJunctions,gableHouseTemplate} from './geometry.mjs';
 import {createProjectState,snapshotProject,parseProject,REPORT_EDGE_TYPES} from './project.mjs';
 import {REPORT_TYPES,buildReportHtml,reportLogoData,printDocument} from './report.mjs';
@@ -561,7 +560,6 @@ async function render3D(reset=false){
    if(view!=='three')return;
    viewer.update({...state,showOpeningFills:$('#showOpeningFills')?.checked===true},summary,$('#showPanels').checked,true);
   }
-  $('#threeFirstFrame')?.remove();
   $('#threeActions').hidden=!viewer.setFocus;
   if(pendingCamera)pendingCamera=cameraForViewer(pendingCamera,viewer.getViewState());
   if(pendingCamera){viewer.setViewState(pendingCamera);pendingCamera=null;}
@@ -863,15 +861,18 @@ $('#blankPreview')?.addEventListener('click',async()=>{
  $('#mapStatus').textContent='Find your property';
  void setView('map');
 });
-if(document.body.dataset.startScene==='workshop'){
- state=previewWorkshop();
+// Only the shared page supplies a project at startup.
+const initialProject=null;
+if(initialProject){
+ state=parseProject(initialProject);
  selected=state.ui.selectedFaceId;
  settingsToUI();
  goStep(5);fit();updateEditor();
- $('#saveStatus').textContent='Sample workshop';
+ $('#saveStatus').textContent='Local copy';
  void setView('three');
 }else{
- render();updateEditor();void setView('map');
+ $('#address').value='';
+ settingsToUI();goStep(1);updateEditor();void setView('map');
 }
 
 // The share page and project downloads carry no Google session state.

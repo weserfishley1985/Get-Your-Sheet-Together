@@ -12,12 +12,16 @@ async function until(fn){
 frame.onload=async()=>{
  try{
   const doc=frame.contentDocument,find=s=>doc.querySelector(s);
+  requireValue(find('#stepLabel').textContent==='STEP 01'&&!find('#map').hidden&&find('#three').hidden,'Expected an empty map on step one');
+  requireValue(!find('#threeFirstFrame')&&!find('#address').value,'Unexpected initial picture or address');
+  for(const id of ['planeCount','outlineCount','panelCount','count','flatArea','slopeArea']){
+   requireValue(Number(find('#'+id).textContent)===0,'Unexpected project data in '+id);
+  }
   for(const button of doc.querySelectorAll('#steps button')){
    button.click();requireValue(find('#stepLabel').textContent==='STEP 0'+button.dataset.step,'Workflow did not bind step '+button.dataset.step);
   }
   find('#blankPreview').click();
-  await until(()=>find('#replacementPrompt[open]'));
-  find('#replacementPrompt button.primary').click();
+  requireValue(!find('#replacementPrompt[open]'),'An empty project should not require replacement');
   await until(()=>find('#planeCount').textContent==='0');
   find('#planView').click();find('#buildHouse').click();find('#generateHouse').click();
   requireValue(find('#planeCount').textContent==='2','Generated house is missing');
@@ -33,7 +37,12 @@ frame.onload=async()=>{
   find('#applyRoofTrim').click();
   await until(()=>!find('#dialog').open);
   find('#trim3d').click();requireValue(find('#enableRidgeCap').checked,'Ridge cap choice was lost.');
-  result.textContent='PASS · Workflow navigation, generated house, 3D controls, Easy-Lock and building trim.';
+  find('#dialog').close();
+  find('#blankPreview').click();
+  await until(()=>find('#replacementPrompt[open]'));
+  find('#replacementPrompt button.primary').click();
+  await until(()=>find('#planeCount').textContent==='0'&&!find('#map').hidden);
+  result.textContent='PASS · Blank startup, workflow navigation, generated house, 3D controls, Easy-Lock, building trim and reset.';
  }catch(error){result.textContent='FAIL · '+error.message;throw error;}
 };
 frame.src='../dist/index.html';

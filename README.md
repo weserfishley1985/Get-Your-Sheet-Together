@@ -4,6 +4,8 @@ Plan your entire metal exterior in one place
 
 Build a 3D exterior from blueprints or house photos, or trace the roof over aerial imagery. Choose roof and wall panels, review openings and masonry, then download cut lists and project reports.
 
+The main planner starts with an empty project on the **Locate & trace** map every time it loads. Use **Open project or plans** to resume a saved project. Save your work before refreshing. Links to shared projects open the project they were created for.
+
 ## Fine-tune an automatic outline
 
 Find the address, choose **Auto-outline** and click inside the roof. Check the selected property before accepting it. Use **Original** to compare the mapped footprint with the suggested outline. **Fine-tune** opens a temporary editor in either map workflow.

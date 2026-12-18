@@ -36,13 +36,11 @@ const scripts=script(await read('dist/vendor/leaflet.js'))+
   '\n<script type="application/octet-stream" id="three-source">'+three+'</script>\n'+script(app);
 const css=await read('reports/pdf-ui.css')+'\n'+await read('dist/vendor/leaflet.css')+'\n'+await read('dist/app.css');
 const template=await read('dist/index.html');
-const poster=await read('assets/workshop-first-frame.svg');
 const output=template.replace("<link rel=\"stylesheet\" href=\"vendor/leaflet.css\"><link rel=\"stylesheet\" href=\"app.css\">",()=>'<style>'+css+'</style>')
   .replace('</header>',()=>'<div class="preview-files"><button id="savePreview" type="button" aria-label="Download planner" title="Download planner"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg><span>Download planner</span></button><span id="preview-error" role="alert"></span></div></header>')
-  .replace('<div id="three" aria-label="Interactive 3D roof and wall model"></div>',match=>match+poster)
   .replace("<script src=\"vendor/leaflet.js\"></script><script type=\"module\" src=\"app.mjs\"></script>",()=>scripts);
 if(!output.includes('id="three-source"')||!output.includes('id="savePreview"'))throw Error('Planner template is missing its entry points.');
-const shared=sharedPage(output,poster);
+const shared=sharedPage(output);
 await mkdir(new URL('share/',root),{recursive:true});
 // Keep the planner download self-contained. The shared page uses one
 // cacheable asset for the gate, overview and full planner.
