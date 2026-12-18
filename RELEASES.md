@@ -1,5 +1,15 @@
 # Release record
 
+## Build from photos — December 18, 2026
+
+R3. Adds client-side wall photography to the planner and the shared full planner. Standard project format 13, URL routes, shared content and report format are unchanged. The rollback checkpoint is d1078f4f9442bdd073a672d4c44c283e993fbea1.
+
+- Use one to eight exterior photos to estimate a rectangular house with user-supplied scale, roof and pitch, or map openings to existing walls. The default new model faces south at the map center. Verify every estimate before use.
+- The browser suggests a wall frame, rectifies its perspective and detects rectangular windows, entry doors and garage doors. Review each wall and edit or exclude suggestions before applying. Accepted openings use the existing fit, overlap and panel rules. 3D includes optional glass, entry and garage faces. Report views retain conventional opening outlines.
+- The external Street View link uses the selected wall position and orientation. No map imagery is analyzed by the photo workflow. The supplied photos are neither sent to a server nor written into projects or reports.
+- All 55 suites passed, including generated wall fixtures, geometry, crop, wall winding, exclusions, overlap handling, roof alternatives, save and reopen, and both 3D renderers. Desktop and mobile browser checks covered new and existing models, invalid files, rescan, multiple photos, mirroring, replacement cancellation, Undo and reopening. A generated facade with three known openings was recognized at 20 test scales. A private simulated example retained its original roof and wall geometry and deducted the selected areas from wall coverage. Existing map and Google test workflows, legacy links, shared routes and all five PDF exports passed.
+- Tests use generated images. Real-house accuracy remains unverified. Detection relies on contrast and geometry and can be wrong or incomplete. No private photos, example projects, map keys or addresses are included in this change.
+
 ## Auto-outline to 3D roof model — December 18, 2026
 
 R3. Standard and Google satellite previews now offer **Build 3D** with estimated roof lines. **Use outline** keeps the tracing-only workflow. The model is an editable project with a retained guide, linked stepped walls, labelled planes and panel estimates. No change to project format 13, share URLs or purchasing functions. Pre-aerial-model checkpoint and rollback tree at 4ff3eb6e219dc7fb72bd6b537b0cf5aefd7a9b8e.

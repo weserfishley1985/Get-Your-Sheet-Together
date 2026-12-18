@@ -18,6 +18,7 @@ import {setupWallClickTools} from './wall-click-tools.mjs';
 import {getWalls} from './walls.mjs';
 import {setupRoofTrimControls} from './roof-trim-controls.mjs';
 import {addRoofOverhang} from './roof-trim.mjs';
+import {setupPhotoBuilder} from './photo-builder.mjs';
 import {setupPlanImport} from './plan-import-ui.mjs';
 import {lookupReviewedPlan} from './reviewed-plans.mjs';
 import {plannerFileKind} from './file-import.mjs';
@@ -386,7 +387,7 @@ map.on('zoomend',()=>{
 updateGoogleLink();
 
 
-$('#finish').onclick=finish;$('#undo').onclick=()=>{cancelOutline();if(draft.length){draft.pop();draftTargets.pop();drawDraft();return}if(!history.length)return toast('Nothing to undo.');const previous=JSON.parse(history.pop());if(previous.outlineUndo){restoreBeforePlanImport(previous.project,'Outline undone.');quoteToUI();autoStatus(state.address||'Outline undone');return}if(previous.planImportUndo){restoreBeforePlanImport(previous.project);return}state=previous;$('#address').value=state.address;state.outlines||=[];if(!face())selected=state.faces.at(-1)?.id||null;settingsToUI();render();updateEditor();toast('Last edit undone')};
+$('#finish').onclick=finish;$('#undo').onclick=()=>{cancelOutline();if(draft.length){draft.pop();draftTargets.pop();drawDraft();return}if(!history.length)return toast('Nothing to undo.');const previous=JSON.parse(history.pop());if(previous.photoUndo){restoreBeforePlanImport(previous.project,'Photo changes undone.');quoteToUI();autoStatus(state.address||'Photo changes undone');return}if(previous.outlineUndo){restoreBeforePlanImport(previous.project,'Outline undone.');quoteToUI();autoStatus(state.address||'Outline undone');return}if(previous.planImportUndo){restoreBeforePlanImport(previous.project);return}state=previous;$('#address').value=state.address;state.outlines||=[];if(!face())selected=state.faces.at(-1)?.id||null;settingsToUI();render();updateEditor();toast('Last edit undone')};
 document.addEventListener('keydown',e=>{if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;if(e.key==='Escape'){draft=[];draftTargets=[];clearSnapPreview();setTool('pan')}if(e.key==='Enter'&&tool==='draw')finish();if((e.ctrlKey||e.metaKey)&&e.key==='z'){e.preventDefault();$('#undo').click()}});
 function select(id){selected=id;selectedOutline=null;render();updateEditor()}
 function edgeRecords(){const result=new Map();for(const f of state.faces){const d=planeData(f,state.origin);f.points.forEach((a,i)=>{const b=f.points[(i+1)%f.points.length],key=roofEdgeKey(a,b,f),p=d.points[i],q=d.points[(i+1)%f.points.length],length=Math.hypot(distance(p,q),d.height(p)-d.height(q))/FT;const old=result.get(key);if(!old||length>old.length)result.set(key,{a,b,key,length,type:f.edges[i],face:f,index:i})})}return [...result.values()]}
@@ -398,6 +399,7 @@ function chooseEdge(edge){selected=edge.face.id;selectedOutline=null;selectedEdg
 $('#applyEdgeMeasurement').onclick=()=>{const edge=currentEdge(),feetValue=Number($('#edgeFeet').value),inchesValue=Number($('#edgeInches').value),type=$('#edgeLabel').value;if(!edge)return toast('Click a roof line first.');if(!Number.isFinite(feetValue)||!Number.isFinite(inchesValue)||feetValue<0||inchesValue<0||inchesValue>=12)return toast('Enter feet and 0 to 11.875 inches.');const target=feetValue+inchesValue/12;if(target<.25||target>1000)return toast('Enter a roof-line length from 3 inches to 1,000 feet.');const before=structuredClone(state),oldKey=edge.key,oldEnd={...edge.b};checkpoint();try{const moved=resizeEdgeEndpoint(edge.face,edge.index,target,state.origin);for(const f of state.faces)f.points.forEach((p,i)=>{if(roofEdgeKey(p,f.points[(i+1)%f.points.length],f)===oldKey)f.edges[i]=type});for(const f of connectedRoofs(state.faces,edge.face))f.points.forEach((p,i)=>{if(distance(project(p,state.origin),project(oldEnd,state.origin))<.025)f.points[i]={...moved}});if(state.faces.some(f=>!validPolygon(f.points.map(p=>project(p,state.origin)))))throw Error('That length would cross another roof line');selectedEdge=roofEdgeKey(edge.a,moved,edge.face);render();updateEditor();updateEdgeEditor();toast(`Roof line set to ${feet(target)}. Dragging the corners is still available.`)}catch(err){state=before;history.pop();render();updateEditor();updateEdgeEditor();toast(err.message)}};
 const commitSelectedEdgeLabel=e=>{const edge=currentEdge();if(edge)applyEdge(edge.key,e.target.value)};$('#edgeLabel').oninput=commitSelectedEdgeLabel;$('#edgeLabel').onchange=commitSelectedEdgeLabel;
 function render(){
+ if($('#photoFills'))$('#photoFills').hidden=!state.wallOpenings?.length;
  wallPanelControls?.sync();
  if($('#focus3d').getAttribute('aria-pressed')!=='true'){
   $('#threeHint').textContent=step===5&&state.wallPanels?.show?'Drag to orbit · click a wall panel for its cut sheet':'Drag to orbit · scroll to zoom';
@@ -536,7 +538,7 @@ async function render3D(reset=false){
   viewer=await viewerPromise;
   if(view!=='three')return;
   try{
-   viewer.update(state,summary,$('#showPanels').checked,reset);
+   viewer.update({...state,showOpeningFills:$('#showOpeningFills')?.checked===true},summary,$('#showPanels').checked,reset);
   }catch(error){
    if(usingCompatibility)throw error;
    console.warn('Switching to the compatibility 3D viewer.',error);
@@ -544,7 +546,7 @@ async function render3D(reset=false){
    viewerPromise=compatibilityViewer();
    viewer=await viewerPromise;
    if(view!=='three')return;
-   viewer.update(state,summary,$('#showPanels').checked,true);
+   viewer.update({...state,showOpeningFills:$('#showOpeningFills')?.checked===true},summary,$('#showPanels').checked,true);
   }
   $('#threeFirstFrame')?.remove();
   $('#threeActions').hidden=!viewer.setFocus;
@@ -715,6 +717,33 @@ function canImportDrawing() {
  return true;
 }
 const planImporter = setupPlanImport({onBuild:addReviewedDrawing,canStart:canImportDrawing,toast,routeFile:openPlannerFile,findReviewed:lookupReviewedPlan,onOpenExample:openReviewedExample});
+$('#wallEditor').insertAdjacentHTML('afterend','<label class="check" id="photoFills" hidden><input id="showOpeningFills" type="checkbox" checked> Show doors and windows in 3D</label>');
+$('#showOpeningFills').onchange=()=>{if(view==='three')void render3D();};
+setupPhotoBuilder({
+ getState:()=>state,canStart:canImportDrawing,showDialog,isSample:isSampleProject,confirmReplace:confirmReplacement,
+ center:()=>{const {lat,lng}=map.getCenter().wrap();return {lat,lng};},
+ commit:(candidate,count,bearing,isNew)=>{
+  const {lat,lng}=map.getCenter();
+  const previous=snapshotProject(state,{step,view,selectedFaceId:selected,selectedOutlineId:selectedOutline,
+   selectedEdge,showPanels:$('#showPanels').checked,map:{center:{lat,lng},zoom:map.getZoom()},
+   camera:viewer?.getViewState?.()||null});
+  checkpoint();
+  history[history.length-1]=JSON.stringify({photoUndo:true,project:previous});
+  state=candidate;
+  selected=state.faces[0]?.id||null;
+  selectedOutline=selectedEdge=pendingCamera=located=null;
+  $('#address').value=state.address;
+  $('#showOpeningFills').checked=true;
+  state.ui.showPanels=true;
+  settingsToUI();quoteToUI();goStep(5);fit();render();updateEditor();
+  void setView('three').then(()=>{
+   const camera=viewer?.getViewState?.();
+   if(camera&&state===candidate&&view==='three')viewer.setViewState({...camera,theta:Math.PI-bearing*Math.PI/180+.15,phi:1.24});
+  });
+  $('#saveStatus').textContent='Photo estimate';
+  toast((isNew?'Built house with ':'Added ')+count+' opening'+(count===1?'':'s')+'. Verify before ordering. Undo restores the previous model.');
+ }
+});
 const drawingReferences = document.createElement('button');
 drawingReferences.textContent = 'Drawing references';
 drawingReferences.className = 'full';

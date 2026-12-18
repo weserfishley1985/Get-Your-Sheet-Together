@@ -3,6 +3,7 @@ import {panelSection,roofPanelSurface,wallPanelSurface,triangulatePanelFace} fro
 import {FT,planeData,project} from './geometry.mjs';
 import {wallPanelLayout} from './wall-panels.mjs';
 import {wallPoint,wallPanelSeams,wallCellCorners,openingCorners} from './walls.mjs';
+import {openingFills} from './opening-fills.mjs';
 import {masonryTile} from './masonry-pattern.mjs';
 import {porchPostSides} from './porch-posts.mjs';
 import {roofTrimLayout} from './roof-trim.mjs';
@@ -45,7 +46,14 @@ export function createViewer(host){
    if(!owners.has(id))owners.set(id,[]);
    owners.get(id).push({kind:member.kind,points:surface.points});
   }
-  cached={faces,walls,winding,trims,wallTrim,roofTrim,roof:sections(state.settings,'roof'),wall:sections(walls.settings,'wall'),mesh:new Map()};
+  const fills=new Map();
+  if(state.showOpeningFills===true)for(const row of walls.rows){
+   for(const opening of row.openings){
+    const facets=openingFills(row,opening,row.outward||winding.get(row.id)||1);
+    if(facets.length)fills.set(opening,facets);
+   }
+  }
+  cached={faces,walls,winding,trims,wallTrim,roofTrim,fills,roof:sections(state.settings,'roof'),wall:sections(walls.settings,'wall'),mesh:new Map()};
   return cached;
  }
  function update(nextState,nextSummary,nextPanels,reset=false){cached=null;state=nextState;summary=nextSummary;showPanels=nextPanels;redraw(reset);}
@@ -126,7 +134,24 @@ export function createViewer(host){
    }
   }
   const wallLayout=model.walls;
-  let tileDefs,wallNumber=0;
+  let tileDefs,wallNumber=0,openingDefs,openingNumber=0;
+  function drawOpening(opening,outline,facets){
+   // Recessed surfaces behind an oblique jamb must stay inside the visible
+   // aperture. Keep them in the wall's depth-sorted job, below exterior trim.
+   const id=tileId+'-opening-'+(++openingNumber);
+   const clip=make('clipPath',{id});
+   clip.append(make('polygon',{points:outline}));
+   if(!openingDefs){openingDefs=make('defs');svg.append(openingDefs);}
+   openingDefs.append(clip);
+   const layers=make('g',{'data-opening-fill':opening.kind,'pointer-events':'none','clip-path':'url(#'+id+')'});
+   layers.append(make('polygon',{points:outline,fill:'#385765'}));
+   const faces=facets.map(({points,color})=>({
+    z:points.reduce((sum,p)=>sum+depth(p.x,p.y,p.z),0)/points.length,
+    points:points.map(p=>screen(point(p.x,p.y,p.z))).join(' '),fill:color
+   }));
+   for(const {points,fill} of faces.sort((a,b)=>b.z-a.z))layers.append(make('polygon',{points,fill}));
+   svg.append(layers);
+  }
   function masonryFill(row){
    // Project wall-local inches through the same camera as the wall cells.
    // A flat tint avoids aliasing for tiny and edge-on walls.
@@ -187,7 +212,9 @@ export function createViewer(host){
      const p=wallPoint(row,x,z);
      return screen(point(p.x,p.y,p.z));
     });
-    svg.append(make('polyline',{'data-opening':opening.kind,'pointer-events':'none',points:points.join(' '),fill:'none',stroke:opening.kind==='Window'?'#78d6ed':'#edc383','stroke-width':2}));
+    const facets=model.fills.get(opening);
+    if(facets)drawOpening(opening,points.join(' '),facets);
+    else svg.append(make('polyline',{'data-opening':opening.kind,'pointer-events':'none',points:points.join(' '),fill:'none',stroke:opening.kind==='Window'?'#78d6ed':'#edc383','stroke-width':2}));
    }
    drawTrim(model.wallTrim.get(row.id));
   }});}

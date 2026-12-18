@@ -734,7 +734,9 @@ svg.leaflet-image-layer.leaflet-interactive path {
  .header-actions button{padding:8px 10px;font-size:13px}
 }
 @media(max-width:880px){
- .header-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch}
+ .header-actions{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));align-items:stretch}
+ .header-actions>button{grid-column:span 2}
+ .header-actions>#buildFromPdf,.header-actions>#buildFromPhotos{grid-column:span 3}
  .header-actions button{padding:7px 4px;line-height:1.25}
  #buildFromPdf{width:100%}
 }
@@ -869,6 +871,81 @@ svg.leaflet-image-layer.leaflet-interactive path {
 #tryGoogleMaps:hover{background:#174d63}#tryGoogleMaps[hidden]{display:none}
 #googleMapTest[open]{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:none;border-radius:0;background:#071826;overflow:hidden}
 #googleMapTest::backdrop{background:#071826}#googleMapTest iframe{display:block;width:100%;height:100%;border:none}
+
+/* Local wall-photo importer */
+#buildFromPhotos{grid-column:1/-1;color:#95ebff;border-color:#278da9;background:#103849;min-height:42px;font-weight:650}
+#buildFromPhotos:hover{background:#185169}
+#photoFills{grid-column:1/-1;line-height:1.4;margin:2px 0}
+#photoFills[hidden],#photoBuilder [hidden]{display:none!important}
+#dialog:has(#photoBuilder){width:min(1020px,96vw);max-width:96vw;max-height:94dvh;padding:0 20px;scrollbar-color:#365d76 #0b2236}
+#dialog:has(#photoBuilder) .dialog-head{padding:12px 0 8px}
+#dialog:has(#photoBuilder) .dialog-head h2{margin:0}
+#photoBuilder{font-size:14px;line-height:1.45}
+#photoBuilder button,#photoBuilder select,#photoBuilder input{font-size:14px;min-height:37px;padding:7px 10px;margin:0;line-height:1.25}
+#photoBuilder label{display:block;margin:0;font-size:13px;color:#bfd7e6;min-width:0}
+#photoBuilder select,#photoBuilder input:not([type=checkbox]){width:100%;min-width:0;display:block;margin-top:3px}
+#photoBuilder input[type=checkbox]{width:18px;height:18px;min-height:0;accent-color:#5edcf5;vertical-align:middle}
+#photoBuilder :focus-visible{outline:2px solid #69e2fa;outline-offset:2px}
+.ph-note,#phNotice{font-size:13px;color:#abc7da;line-height:1.45;margin:6px 0}
+.ph-top,.ph-row,#phTools,#phBottom{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.ph-top{align-items:end;padding-bottom:10px}
+.ph-top .ph-note{max-width:320px;margin:0 0 1px}
+.ph-fields{display:grid;grid-template-columns:1fr 1fr 1fr 1.3fr 1fr;gap:8px}
+#phTabs{display:flex;gap:6px;overflow-x:auto;padding:8px 1px}
+#phTabs:empty{display:none}
+#phTabs button{white-space:nowrap}
+#phTabs [aria-pressed=true]{color:#7de7ff;border-color:#34bded;background:#0b4057}
+.ph-body{display:grid;grid-template-columns:222px minmax(0,1fr);gap:14px;align-items:start}
+.ph-location,.ph-main{min-width:0}
+.ph-location{padding:10px;border:1px solid #2b4e65;border-radius:8px;background:#0d263a}
+#phPlan svg{display:block;width:100%;max-height:160px;margin:4px auto;background:#091c2c;border-radius:6px}
+#phSize{font-size:13px;font-weight:600;color:#80d9ef}
+#phStreet{display:inline-block;margin-top:10px;font-size:13px;color:#82defa}
+#photoBuilder #phReverseLabel{padding:7px 0}
+#phEmpty{color:#c4dfef;padding:24px 14px;text-align:center;border:1px dashed #43809b;border-radius:9px;background:#0a1f31}
+#phEmpty svg{display:block;max-width:100%;margin:4px auto 16px;color:#65cde6}
+#phEmpty p{max-width:370px;margin:7px auto 14px}
+#phEmpty strong{font-size:18px;color:#edf9ff}
+#phPicture{display:block;width:auto;height:auto;max-height:38dvh;max-width:100%;margin:auto;border-radius:6px;cursor:crosshair;touch-action:manipulation}
+#phTools{justify-content:center;gap:6px;margin-top:8px}
+#phNotice{color:#d0e8f4;text-align:center}
+#phReview{margin:12px 0}
+.ph-row{border-bottom:1px solid #345469;padding-bottom:6px}
+#phAdd{margin-left:auto!important}
+.ph-entry{display:grid;grid-template-columns:50px 1.4fr repeat(4,1fr);align-items:end;gap:8px;padding:6px 0}
+.ph-entry label:first-child{padding-bottom:10px}
+.ph-entry.unused label:not(:first-child){opacity:.58}
+#phBottom{position:sticky;bottom:0;z-index:1;margin-top:10px;border-top:1px solid #3b6076;background:#0b2236;justify-content:space-between;padding:10px 0}
+#phBottom>div{flex:1;min-width:140px}
+#phBottom .ph-note{margin:2px 0}
+#phError{color:#ffd595}
+#photoBuilder #phApply{font-weight:700;min-height:42px;padding:9px 18px}
+@media(max-width:760px){
+ #dialog:has(#photoBuilder){padding:0 10px;max-height:96dvh}
+ #photoBuilder{font-size:13px}
+ .ph-top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px}
+ .ph-top .ph-note{grid-column:1/-1;max-width:none}
+ .ph-fields{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .ph-fields label:nth-child(4){grid-column:span 2}
+ .ph-body{grid-template-columns:minmax(0,1fr);gap:8px}
+ .ph-location{padding:7px}
+ #phPlan svg{max-height:102px}
+ .ph-location:has(#phStreet[hidden]) #phPlan{display:none}
+ #phPlan{float:right;width:36%;margin:0 0 3px 6px}
+ #phStreet{margin-top:3px}
+ #phSize{margin:4px 0}
+ #phEmpty{padding:12px}
+ #phEmpty svg{max-height:75px}
+ #phPicture{max-height:34dvh}
+ #phTools{display:grid;grid-template-columns:1fr 1fr}
+ .ph-entry{grid-template-columns:repeat(4,minmax(0,1fr));border-bottom:1px solid #28485e;gap:6px}
+ .ph-entry label:nth-child(2){grid-column:span 3}
+ #photoBuilder input,#photoBuilder select,#photoBuilder button{padding-inline:5px;min-height:39px}
+ #photoBuilder #phApply{padding:8px}
+ #phBottom{gap:4px}
+ #phBottom .ph-note{font-size:11px}
+ .ph-row{gap:4px}
+}
 #shareGate{position:fixed;inset:0;display:grid;place-items:center;padding:clamp(12px,4vw,24px);background:#0b2031;z-index:9999}
 #shareGate>div{max-width:31rem}#shareBar .shareProject small{font-size:.75rem;letter-spacing:.12em;color:#5adaff;font-weight:650}
 #shareGate h1{font-size:1.75rem;margin:.7rem 0}#shareGate p{color:#bfd3e1;line-height:1.55}
@@ -1716,6 +1793,7 @@ const {setupWallClickTools}=use("wall-click-tools");
 const {getWalls}=use("walls");
 const {setupRoofTrimControls}=use("roof-trim-controls");
 const {addRoofOverhang}=use("roof-trim");
+const {setupPhotoBuilder}=use("photo-builder");
 const {setupPlanImport}=use("plan-import-ui");
 const {lookupReviewedPlan}=use("reviewed-plans");
 const {plannerFileKind}=use("file-import");
@@ -2088,7 +2166,7 @@ map.on('zoomend',()=>{
 updateGoogleLink();
 
 
-$('#finish').onclick=finish;$('#undo').onclick=()=>{cancelOutline();if(draft.length){draft.pop();draftTargets.pop();drawDraft();return}if(!history.length)return toast('Nothing to undo.');const previous=JSON.parse(history.pop());if(previous.outlineUndo){restoreBeforePlanImport(previous.project,'Outline undone.');quoteToUI();autoStatus(state.address||'Outline undone');return}if(previous.planImportUndo){restoreBeforePlanImport(previous.project);return}state=previous;$('#address').value=state.address;state.outlines||=[];if(!face())selected=state.faces.at(-1)?.id||null;settingsToUI();render();updateEditor();toast('Last edit undone')};
+$('#finish').onclick=finish;$('#undo').onclick=()=>{cancelOutline();if(draft.length){draft.pop();draftTargets.pop();drawDraft();return}if(!history.length)return toast('Nothing to undo.');const previous=JSON.parse(history.pop());if(previous.photoUndo){restoreBeforePlanImport(previous.project,'Photo changes undone.');quoteToUI();autoStatus(state.address||'Photo changes undone');return}if(previous.outlineUndo){restoreBeforePlanImport(previous.project,'Outline undone.');quoteToUI();autoStatus(state.address||'Outline undone');return}if(previous.planImportUndo){restoreBeforePlanImport(previous.project);return}state=previous;$('#address').value=state.address;state.outlines||=[];if(!face())selected=state.faces.at(-1)?.id||null;settingsToUI();render();updateEditor();toast('Last edit undone')};
 document.addEventListener('keydown',e=>{if(e.target.closest('dialog') || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;if(e.key==='Escape'){draft=[];draftTargets=[];clearSnapPreview();setTool('pan')}if(e.key==='Enter'&&tool==='draw')finish();if((e.ctrlKey||e.metaKey)&&e.key==='z'){e.preventDefault();$('#undo').click()}});
 function select(id){selected=id;selectedOutline=null;render();updateEditor()}
 function edgeRecords(){const result=new Map();for(const f of state.faces){const d=planeData(f,state.origin);f.points.forEach((a,i)=>{const b=f.points[(i+1)%f.points.length],key=roofEdgeKey(a,b,f),p=d.points[i],q=d.points[(i+1)%f.points.length],length=Math.hypot(distance(p,q),d.height(p)-d.height(q))/FT;const old=result.get(key);if(!old||length>old.length)result.set(key,{a,b,key,length,type:f.edges[i],face:f,index:i})})}return [...result.values()]}
@@ -2100,6 +2178,7 @@ function chooseEdge(edge){selected=edge.face.id;selectedOutline=null;selectedEdg
 $('#applyEdgeMeasurement').onclick=()=>{const edge=currentEdge(),feetValue=Number($('#edgeFeet').value),inchesValue=Number($('#edgeInches').value),type=$('#edgeLabel').value;if(!edge)return toast('Click a roof line first.');if(!Number.isFinite(feetValue)||!Number.isFinite(inchesValue)||feetValue<0||inchesValue<0||inchesValue>=12)return toast('Enter feet and 0 to 11.875 inches.');const target=feetValue+inchesValue/12;if(target<.25||target>1000)return toast('Enter a roof-line length from 3 inches to 1,000 feet.');const before=structuredClone(state),oldKey=edge.key,oldEnd={...edge.b};checkpoint();try{const moved=resizeEdgeEndpoint(edge.face,edge.index,target,state.origin);for(const f of state.faces)f.points.forEach((p,i)=>{if(roofEdgeKey(p,f.points[(i+1)%f.points.length],f)===oldKey)f.edges[i]=type});for(const f of connectedRoofs(state.faces,edge.face))f.points.forEach((p,i)=>{if(distance(project(p,state.origin),project(oldEnd,state.origin))<.025)f.points[i]={...moved}});if(state.faces.some(f=>!validPolygon(f.points.map(p=>project(p,state.origin)))))throw Error('That length would cross another roof line');selectedEdge=roofEdgeKey(edge.a,moved,edge.face);render();updateEditor();updateEdgeEditor();toast(`Roof line set to ${feet(target)}. Dragging the corners is still available.`)}catch(err){state=before;history.pop();render();updateEditor();updateEdgeEditor();toast(err.message)}};
 const commitSelectedEdgeLabel=e=>{const edge=currentEdge();if(edge)applyEdge(edge.key,e.target.value)};$('#edgeLabel').oninput=commitSelectedEdgeLabel;$('#edgeLabel').onchange=commitSelectedEdgeLabel;
 function render(){
+ if($('#photoFills'))$('#photoFills').hidden=!state.wallOpenings?.length;
  wallPanelControls?.sync();
  if($('#focus3d').getAttribute('aria-pressed')!=='true'){
   $('#threeHint').textContent=step===5&&state.wallPanels?.show?'Drag to orbit · click a wall panel for its cut sheet':'Drag to orbit · scroll to zoom';
@@ -2250,7 +2329,7 @@ async function render3D(reset=false){
   viewer=await viewerPromise;
   if(view!=='three')return;
   try{
-   viewer.update(state,summary,$('#showPanels').checked,reset);
+   viewer.update({...state,showOpeningFills:$('#showOpeningFills')?.checked===true},summary,$('#showPanels').checked,reset);
   }catch(error){
    if(usingCompatibility)throw error;
    console.warn('Switching to the compatibility 3D viewer.',error);
@@ -2258,7 +2337,7 @@ async function render3D(reset=false){
    viewerPromise=compatibilityViewer();
    viewer=await viewerPromise;
    if(view!=='three')return;
-   viewer.update(state,summary,$('#showPanels').checked,true);
+   viewer.update({...state,showOpeningFills:$('#showOpeningFills')?.checked===true},summary,$('#showPanels').checked,true);
   }
   $('#threeFirstFrame')?.remove();
   $('#threeActions').hidden=!viewer.setFocus;
@@ -2437,6 +2516,33 @@ function canImportDrawing() {
  return true;
 }
 const planImporter = setupPlanImport({onBuild:addReviewedDrawing,canStart:canImportDrawing,toast,routeFile:openPlannerFile,findReviewed:lookupReviewedPlan,onOpenExample:openReviewedExample});
+$('#wallEditor').insertAdjacentHTML('afterend','<label class="check" id="photoFills" hidden><input id="showOpeningFills" type="checkbox" checked> Show doors and windows in 3D</label>');
+$('#showOpeningFills').onchange=()=>{if(view==='three')void render3D();};
+setupPhotoBuilder({
+ getState:()=>state,canStart:canImportDrawing,showDialog,isSample:isSampleProject,confirmReplace:confirmReplacement,
+ center:()=>{const {lat,lng}=map.getCenter().wrap();return {lat,lng};},
+ commit:(candidate,count,bearing,isNew)=>{
+  const {lat,lng}=map.getCenter();
+  const previous=snapshotProject(state,{step,view,selectedFaceId:selected,selectedOutlineId:selectedOutline,
+   selectedEdge,showPanels:$('#showPanels').checked,map:{center:{lat,lng},zoom:map.getZoom()},
+   camera:viewer?.getViewState?.()||null});
+  checkpoint();
+  history[history.length-1]=JSON.stringify({photoUndo:true,project:previous});
+  state=candidate;
+  selected=state.faces[0]?.id||null;
+  selectedOutline=selectedEdge=pendingCamera=located=null;
+  $('#address').value=state.address;
+  $('#showOpeningFills').checked=true;
+  state.ui.showPanels=true;
+  settingsToUI();quoteToUI();goStep(5);fit();render();updateEditor();
+  void setView('three').then(()=>{
+   const camera=viewer?.getViewState?.();
+   if(camera&&state===candidate&&view==='three')viewer.setViewState({...camera,theta:Math.PI-bearing*Math.PI/180+.15,phi:1.24});
+  });
+  $('#saveStatus').textContent='Photo estimate';
+  toast((isNew?'Built house with ':'Added ')+count+' opening'+(count===1?'':'s')+'. Verify before ordering. Undo restores the previous model.');
+ }
+});
 const drawingReferences = document.createElement('button');
 drawingReferences.textContent = 'Drawing references';
 drawingReferences.className = 'full';
@@ -4386,6 +4492,360 @@ async function drawingEvidence(file,pages,lib){
 
 return {evidenceV1,drawingEvidence};
 };
+factories["facade-detector"]=function(){
+// A rectified, straight-on wall only. The full image spans left to right
+// and eave to grade. The caller supplies the two real dimensions in feet.
+// No map coordinates, network requests or edits to the project are needed.
+const clamp=(x,a,b)=>Math.max(a,Math.min(x,b));
+
+// Average small blocks so that siding texture and compression artifacts do
+// not dominate long edges. Retain color differences even at equal luminance.
+function sampleWall(image,widthFeet,heightFeet){
+ const {width,height,data}=image;
+ const w=Math.min(width,Math.round(14*widthFeet),3000);
+ const h=Math.min(height,Math.round(14*heightFeet),1100);
+ const sx=w/widthFeet,sy=h/heightFeet;
+ if(sx<5||sy<5||w<12||h<12||w*h>1800000)return null;
+ const rgb=new Uint8ClampedArray(w*h*4);
+ for(let y=0;y<h;y++){
+  const top=Math.floor(y*height/h),end=Math.floor((y+1)*height/h);
+  for(let x=0;x<w;x++){
+   const left=Math.floor(x*width/w),right=Math.floor((x+1)*width/w);
+   let r=0,g=0,b=0,n=0;
+   for(let row=top;row<end;row++){
+    let i=(row*width+left)*4;
+    for(let col=left;col<right;col++,i+=4)if(data[i+3]>=192){
+     r+=data[i];g+=data[i+1];b+=data[i+2];n++;
+    }
+   }
+   if(n*2<(end-top)*(right-left))continue;
+   const i=(y*w+x)*4;
+   rgb[i]=r/n;rgb[i+1]=g/n;rgb[i+2]=b/n;rgb[i+3]=255;
+  }
+ }
+ return {w,h,sx,sy,rgb};
+}
+
+// Store a prefix sum along every potential jamb (or lintel). Comparing
+// evidence inside AND beyond the corners rejects uninterrupted siding lines.
+function field({w,h,rgb},vertical){
+ const lines=vertical?w:h,length=vertical?h:w;
+ const across=vertical?4:w*4,along=vertical?w*4:4;
+ const edge=new Uint8ClampedArray(lines*length),histogram=new Uint32Array(256);
+ for(let l=1;l<lines;l++){
+  let i=l*across+along;
+  for(let j=1;j<length-1;j++,i+=along){
+   if(!rgb[i+3]||!rgb[i-across+3])continue;
+   let sum=0,largest=0;
+   for(let c=0;c<3;c++){
+    const k=i+c,p=k-across;
+    const d=Math.abs(2*(rgb[k]-rgb[p])+rgb[k-along]-rgb[p-along]+rgb[k+along]-rgb[p+along])/4;
+    sum+=d;largest=Math.max(largest,d);
+   }
+   const value=Math.round((sum+largest)/4);
+   edge[l*length+j]=value;
+   histogram[value]++;
+  }
+ }
+ let median=0,count=histogram[0];
+ while(median<32&&count<edge.length/2)count+=histogram[++median];
+ const threshold=clamp(3*median+3,9,43);
+ const stride=length+1,integral=new Float32Array(lines*stride);
+ for(let l=1;l<lines;l++){
+  let score=0;
+  for(let j=0;j<length;j++){
+   const k=l*length+j;
+   // A small allowance for blur or a one-pixel registration error.
+   const main=edge[k],near=Math.max(edge[k-length],edge[k+length]||0);
+   if(main>=threshold)score+=.63+.37*Math.min(main/62,1);
+   else if(near>=threshold)score+=.51+.30*Math.min(near/62,1);
+   integral[l*stride+j+1]=score;
+  }
+ }
+ function support(l,a,b){
+  if(l<1||l>=lines)return 0;
+  a=Math.max(0,a);b=Math.min(length,b);
+  if(b<=a)return 0;
+  return (integral[l*stride+b]-integral[l*stride+a])/(b-a);
+ }
+ return {support,integral,stride};
+}
+
+function jambs({w,h,sx,sy},{support,integral,stride}){
+ const candidates=[],gap=Math.round(.24*sy),minHeight=1.3*sy;
+ for(let x=1;x<w;x++){
+  const start=x*stride;
+  let first=-1,last=-1;
+  for(let y=0;y<=h;y++){
+   if(y<h&&integral[start+y+1]>integral[start+y]){
+    if(first<0)first=y;
+    last=y;
+   }else if(first>=0&&(y-last>gap||y===h)){
+    const end=last+1;
+    if(end-first>=minHeight){
+     const strength=support(x,first,end);
+     if(strength>=.58&&strength>=support(x-1,first,end)-.002&&strength>=support(x+1,first,end)-.002)
+      candidates.push({x,first,end,strength});
+    }
+    first=-1;
+   }
+  }
+ }
+ candidates.sort((a,b)=>b.strength-a.strength||(b.end-b.first)-(a.end-a.first));
+ const keep=[];
+ for(const a of candidates){
+  if(keep.some(b=>Math.abs(a.x-b.x)<=Math.max(1,.13*sx)&&
+     Math.min(a.end,b.end)-Math.max(a.first,b.first)>.65*Math.min(a.end-a.first,b.end-b.first)))continue;
+  keep.push(a);
+  if(keep.length>=280)break;
+ }
+ return keep.sort((a,b)=>a.x-b.x);
+}
+
+function beyond(support,l,a,b,scale){
+ const gap=Math.round(.16*scale),reach=Math.round(.95*scale);
+ return (support(l,a-reach,a-gap)+support(l,b+gap,b+reach))/2;
+}
+function crossbar(support,left,right,near,{sx,sy,h}){
+ const limit=Math.round(.48*sy);
+ let best=null;
+ for(let y=Math.max(1,near-limit);y<=Math.min(near+limit,h-1);y++){
+  const strength=support(y,left,right);
+  if(strength<.56)continue;
+  // Never bridge a significant blank strip between two separate headers.
+  // A high average alone can otherwise join adjacent doors or windows.
+  const step=Math.max(1,Math.round(.23*sx));
+  let gap=false;
+  for(let x=left+step;x+3*step<=right-step;x+=step){
+   const end=x+3*step;
+   if(support(y,x,end)<.16&&support(y-2,x,end)<.2&&support(y+2,x,end)<.2){gap=true;break;}
+  }
+  if(gap)continue;
+  const outside=beyond(support,y,left,right,sx);
+  const rank=strength-.46*outside-.1*Math.abs(y-near)/sy;
+  if(!best||rank>best.rank)best={y,strength,outside,rank};
+ }
+ return best;
+}
+
+// Sample colors at several distances on either side of the frame. This
+// distinguishes a change of material from a lattice of intersecting seams.
+function contrast({rgb,w,h,sx,sy},left,right,top,bottom,grade){
+ const inside=[0,0,0],outside=[0,0,0];
+ let n=0;
+ function pair(x,y,u,v){
+  x=Math.round(x);y=Math.round(y);u=Math.round(u);v=Math.round(v);
+  if(u<0||u>=w||v<0||v>=h)return;
+  const a=(y*w+x)*4,b=(v*w+u)*4;
+  if(!rgb[a+3]||!rgb[b+3])return;
+  for(let i=0;i<3;i++){inside[i]+=rgb[a+i];outside[i]+=rgb[b+i];}
+  n++;
+ }
+ for(let i=1;i<=13;i++){
+  const x=left+(right-left-1)*i/14,y=top+(bottom-top-1)*i/14;
+  for(let j=0;j<4;j++){
+   const d=.27+.155*j,dx=Math.min(sx*d,(right-left)/3),dy=Math.min(sy*d,(bottom-top)/3);
+   pair(left+dx,y,left-sx*d,y);
+   pair(right-1-dx,y,right+sx*d,y);
+   pair(x,top+dy,x,top-sy*d);
+   if(!grade)pair(x,bottom-1-dy,x,bottom+sy*d);
+  }
+ }
+ return n?Math.max(...inside.map((value,i)=>Math.abs(value-outside[i])/n)):0;
+}
+
+function inspect(wall,vertical,horizontal,a,b){
+ const {sx,sy,h}=wall,left=a.x,right=b.x,width=(right-left)/sx;
+ const first=Math.max(a.first,b.first),last=Math.min(a.end,b.end);
+ if(last-first<1.25*sy)return null;
+ let head=crossbar(horizontal,left,right,first,wall);
+ // One jamb may disappear in a reflection or shadow close to the head.
+ if(!head&&Math.abs(a.first-b.first)<=1.3*sy)
+  head=crossbar(horizontal,left,right,Math.min(a.first,b.first),wall);
+ if(!head||head.y<.1*sy)return null;
+ // A long fascia across the top can connect unrelated battens to the
+ // building corner. A header there should end at the opening's jambs.
+ if(head.y<=.82*sy&&(head.outside>=.44||right-left>.95*wall.w))return null;
+ const grade=h-last<=.66*sy;
+ const foot=grade?null:crossbar(horizontal,left,right,last,wall);
+ if(!grade&&!foot)return null;
+ const top=head.y,bottom=grade?h:foot.y,height=(bottom-top)/sy;
+ const ratio=width/height;
+ let kind='Window';
+ if(grade){
+  if(width<2||height<5.45||height>16||ratio<.22||ratio>3.75)return null;
+  kind=width>=6.75?'Garage door':'Door';
+  if(kind==='Door'&&height>10.5)return null;
+ }else if(width>15||height<1.3||height>9||ratio<.23||ratio>5)return null;
+ const lo=vertical(left,top,bottom),hi=vertical(right,top,bottom);
+ if(Math.min(lo,hi)<.55)return null;
+ const jamb=(lo+hi)/2,bar=grade?head.strength:(head.strength+foot.strength)/2;
+ const outside=grade?head.outside:(head.outside+foot.outside)/2;
+ const overrun=(beyond(vertical,left,top,bottom,sy)+beyond(vertical,right,top,bottom,sy))/(grade?1:2);
+ const stops=((jamb-overrun)+(bar-outside))/2;
+ if(stops<.23||head.strength-head.outside<-.12)return null;
+ if(head.outside>.72&&overrun>.45)return null; // e.g. fascia crossing vertical battens
+ const tone=contrast(wall,left,right,top,bottom,grade);
+ const frame=(jamb+bar)/2;
+ if(tone<12&&(stops<.58||frame<.81))return null;
+ const score=.45*frame+.32*Math.max(0,stops)+.23*Math.min(1,tone/55);
+ if(score<.64)return null;
+ return {left,top,right,bottom,kind,score,area:(right-left)*(bottom-top)};
+}
+
+// Keep the full casing instead of each pane, inset door panel or reflection.
+function select(candidates,{sx,sy,h}){
+ const keep=[];
+ const rank=r=>r.score+.07*Math.log(r.area);
+ candidates.sort((a,b)=>rank(b)-rank(a));
+ for(const a of candidates){
+  // A jamb may otherwise get reused as the start of a spurious opening
+  // across the siding between two adjacent windows.
+  if(keep.some(b=>Math.min(a.right,b.right)+.12*sx>Math.max(a.left,b.left)&&
+     Math.min(a.bottom,b.bottom)+.12*sy>Math.max(a.top,b.top)))continue;
+  keep.push(a);
+  if(keep.length===64)break;
+ }
+ return keep.sort((a,b)=>a.left-b.left||a.top-b.top).map(a=>({
+  kind:a.kind,offset:a.left/sx,width:(a.right-a.left)/sx,height:(a.bottom-a.top)/sy,
+  sill:(h-a.bottom)/sy,score:clamp(a.score,0,1)
+ }));
+}
+
+function detectOpenings(image,widthFeet,heightFeet){
+ const {width,height,data}=image||{};
+ if(!Number.isSafeInteger(width)||!Number.isSafeInteger(height)||width<12||height<12||
+    width*height>16000000||!(data instanceof Uint8ClampedArray)||data.length!==4*width*height||
+    !Number.isFinite(widthFeet)||!Number.isFinite(heightFeet)||widthFeet<1.5||heightFeet<1.5)return [];
+ const wall=sampleWall(image,widthFeet,heightFeet);
+ if(!wall)return [];
+ const vertical=field(wall,true),sides=jambs(wall,vertical);
+ if(sides.length<2)return [];
+ const horizontal=field(wall,false),candidates=[];
+ for(let i=0;i<sides.length;i++)for(let j=i+1;j<sides.length;j++){
+  const a=sides[i],b=sides[j],width=(b.x-a.x)/wall.sx;
+  if(width>24)break;
+  if(width<1.2)continue;
+  const item=inspect(wall,vertical.support,horizontal.support,a,b);
+  if(item)candidates.push(item);
+ }
+ return select(candidates,wall);
+}
+
+return {detectOpenings};
+};
+factories["facade-geometry"]=function(){
+const {project,rad,unproject}=use("geometry");
+const {getWalls}=use("walls");
+
+// A photo uses canvas coordinates, from (0,0) to (width,height). Marks are
+// the two eave corners followed by the two floor corners, clockwise on screen.
+// Solve the unit square -> photo transform so every output pixel has a source.
+function wallTransform(corners,width,height){
+ if(!Array.isArray(corners)||corners.length!==4)throw Error('Mark all four wall corners.');
+ const points=Array.from(corners,p=>{
+  const x=Array.isArray(p)?p[0]:p?.x,y=Array.isArray(p)?p[1]:p?.y;
+  if(!Number.isFinite(x)||!Number.isFinite(y)||x<0||x>width||y<0||y>height){
+   throw Error('Keep all four wall corners inside the photo.');
+  }
+  return {x,y};
+ });
+ const [tl,tr,br,bl]=points;
+ const edges=points.map(({x,y},i)=>{
+  const q=points[(i+1)%4],dx=q.x-x,dy=q.y-y;
+  return {x:dx,y:dy,length:Math.hypot(dx,dy)};
+ });
+ const cross=(p,q)=>p.x*q.y-p.y*q.x;
+ // Positive turns reject folds, crossings and reversed order. Avoid corners
+ // within about 6° of collinear and edges smaller than two source pixels.
+ if(tl.x+bl.x>=tr.x+br.x||tl.y+tr.y>=bl.y+br.y||edges.some((p,i)=>{
+  const q=edges[(i+1)%4];
+  return p.length<2||cross(p,q)<.1*p.length*q.length;
+ }))throw Error('Mark the eave from left to right, then the floor from right to left. Use a clearer front view if needed.');
+
+ const r={x:tr.x-br.x,y:tr.y-br.y},s={x:bl.x-br.x,y:bl.y-br.y};
+ const delta={x:tl.x-tr.x+br.x-bl.x,y:tl.y-tr.y+br.y-bl.y};
+ const det=cross(r,s),g=cross(delta,s)/det,h=cross(r,delta)/det;
+ // The projective denominator is linear. Its extrema occur at the corners.
+ // A near horizon makes small marking errors dominate the far end.
+ const weights=[1,1+g,1+g+h,1+h];
+ if(Math.min(...weights)*6<Math.max(...weights)){
+  throw Error('The viewing angle is too steep. Choose a photo closer to straight on.');
+ }
+ return {ax:tr.x*(1+g)-tl.x,bx:bl.x*(1+h)-tl.x,cx:tl.x,
+  ay:tr.y*(1+g)-tl.y,by:bl.y*(1+h)-tl.y,cy:tl.y,g,h};
+}
+
+function rectifyWall(image,corners,widthFeet,heightFeet){
+ const {width:w,height:h,data:src}=image||{};
+ if(!Number.isInteger(w)||!Number.isInteger(h)||w<2||h<2||w>16384||h>16384||w*h>32*1024*1024||
+    !(src instanceof Uint8ClampedArray)||src.length!==4*w*h)throw Error('Choose a valid wall photo up to 32 megapixels.');
+ if(![widthFeet,heightFeet].every(v=>Number.isFinite(v)&&v>0))throw Error('Check the wall width and height in feet.');
+ const scale=Math.min(30,1200/widthFeet,800/heightFeet);
+ const width=Math.round(scale*widthFeet),height=Math.round(scale*heightFeet);
+ if(width<2||height<2)throw Error('The wall is too narrow or short to read at this scale.');
+ const t=wallTransform(corners,w,h);
+ const data=new Uint8ClampedArray(4*width*height);
+ const dx=t.ax/width,dy=t.ay/width,dz=t.g/width;
+ // Sample pixel centers with bilinear interpolation. Step the homogeneous
+ // coordinates horizontally to avoid allocating work buffers per pixel.
+ let out=0;
+ for(let j=0;j<height;j++){
+  const v=(j+.5)/height;
+  let x=t.cx+t.bx*v+.5*dx,y=t.cy+t.by*v+.5*dy,z=1+t.h*v+.5*dz;
+  for(let i=0;i<width;i++,x+=dx,y+=dy,z+=dz){
+   const px=Math.max(0,Math.min(w-1,x/z-.5)),py=Math.max(0,Math.min(h-1,y/z-.5));
+   const ix=Math.floor(px),iy=Math.floor(py),fx=px-ix,fy=py-iy;
+   const a=4*(iy*w+ix),b=ix<w-1?a+4:a,c=iy<h-1?a+4*w:a,d=c+(b-a);
+   for(let k=0;k<4;k++){
+    const top=src[a+k]+fx*(src[b+k]-src[a+k]);
+    const bottom=src[c+k]+fx*(src[d+k]-src[c+k]);
+    data[out++]=top+fy*(bottom-top);
+   }
+  }
+ }
+ return {width,height,data};
+}
+
+const compass=['North','Northeast','East','Southeast','South','Southwest','West','Northwest'];
+function wallChoices(state){
+ const {building,origin}=state;
+ const parts=building?.parts||(building?.footprint?[building]:[]);
+ const reversed=[];
+ // Match getWalls' part and edge order. A counterclockwise footprint has
+ // its exterior to the right of a→b. A standalone wall uses that convention.
+ for(const part of parts){
+  const pts=part.footprint.map(p=>project(p,origin));
+  const signed=pts.reduce((sum,p,i)=>{
+   const q=pts[(i+1)%pts.length];
+   return sum+p.x*q.y-p.y*q.x;
+  },0);
+  for(const _ of pts)reversed.push(signed<0);
+ }
+ return getWalls(state).map((wall,i)=>{
+  const {a,b}=wall,reverse=reversed[i]??false;
+  const bearing=(Math.atan2(b.y-a.y,a.x-b.x)*180/Math.PI+(reverse?540:360))%360;
+  const label=compass[Math.round(bearing/45)%8]+' · Wall '+(i+1)+' · '+wall.widthFeet.toFixed(1)+' ft';
+  const mid=unproject({x:(a.x+b.x)/2,y:(a.y+b.y)/2},origin);
+  return {wall,label,bearing,reverse,mid};
+ });
+}
+
+// Build a view-only link. The planner never requests a panorama here.
+function streetViewURL(choice){
+ const {mid,bearing}=choice||{};
+ if(!Number.isFinite(mid?.lat)||Math.abs(mid.lat)>85||!Number.isFinite(mid.lng)||Math.abs(mid.lng)>180||
+    !Number.isFinite(bearing)||bearing<0||bearing>=360)throw Error('Choose a wall with a valid map location.');
+ const angle=rad(bearing);
+ const p=unproject({x:14*Math.sin(angle),y:14*Math.cos(angle)},mid);
+ const lng=(p.lng+540)%360-180;
+ const query=new URLSearchParams({api:'1',map_action:'pano',viewpoint:p.lat.toFixed(6)+','+lng.toFixed(6),
+  heading:String(Math.round((bearing+180)*10)%3600/10),pitch:'0',fov:'90'});
+ return 'https://www.google.com/maps/@?'+query;
+}
+
+return {wallTransform,rectifyWall,wallChoices,streetViewURL};
+};
 factories["file-import"]=function(){
 // Read just the header to route local files without trusting the filename or MIME type.
 function plannerFileKind(header, size, name, mime) {
@@ -5650,6 +6110,103 @@ async function readNetworkDraft(doc,filename,step){
 
 return {buildNetworkProject,readNetworkDraft};
 };
+factories["opening-fills"]=function(){
+const {validateOpening,wallPoint}=use("walls");
+
+// Display geometry only. A box is [left,right,bottom,left head,right head]
+// in feet from the sill. Follow the sloping head as each frame is inset.
+const corners=([l,r,b,h,k])=>[[l,b],[r,b],[r,k],[l,h]];
+function inset([l,r,b,h,k],width){
+ const slope=(k-h)*width/(r-l);
+ return [l+width,r-width,b+width,h+slope-width,k-slope-width];
+}
+function grid([l,r,b,h,k],cols,rows,draw){
+ const dx=(r-l)/cols,dy=(Math.min(h,k)-b)/rows;
+ for(let i=0;i<rows;i++)for(let j=0;j<cols;j++){
+  const top=x=>i===rows-1?h+(k-h)*x/cols:b+(i+1)*dy;
+  draw([l+j*dx,l+(j+1)*dx,b+i*dy,top(j),top(j+1)]);
+ }
+}
+
+function openingFills(wall,opening,outward=1){
+ // An edited roof may now cut through an opening. Leave its review outline
+ // visible instead of adding a fictitious surface above the roof.
+ try{validateOpening(wall,opening);}catch{return [];}
+ const {width:w,height:h,endHeight:k=h,offset,sill,kind}=opening;
+ const low=Math.min(h,k),facets=[];
+ const nx=outward*(wall.b.y-wall.a.y)/wall.widthFeet;
+ const nz=outward*(wall.b.x-wall.a.x)/wall.widthFeet;
+ // Depth is in feet along the exterior normal. The perimeter meets the
+ // wall exactly. Returns step back into the opening, keeping the glass inset.
+ function point([x,y],depth){
+  const p=wallPoint(wall,offset+x,sill+y);
+  return {x:p.x+nx*depth,y:p.y,z:p.z+nz*depth};
+ }
+ function face(color,points){facets.push({color,points});}
+ function plate(q,depth,color){face(color,corners(q).map(p=>point(p,depth)));}
+ function border(q,size,front,back,light,dark=light){
+  const inner=inset(q,size);
+  const a=corners(q).map(p=>point(p,front)),b=corners(inner).map(p=>point(p,back));
+  for(let i=0;i<4;i++){
+   const j=(i+1)%4;
+   face(i===0||i===3?light:dark,[a[i],a[j],b[j],b[i]]);
+  }
+  return inner;
+ }
+ const trim=Math.min(.18,w*.06,low*.06),recess=-trim*.65;
+ const rim=border([0,w,0,h,k],trim*.76,0,0,'#dae6df');
+ const inner=border(rim,trim*.24,0,recess,'#88a2a8','#385765');
+ if(kind==='Window'){
+  const cols=Math.min(4,Math.max(1,Math.round(w/2.4))),rows=low>=3?2:1;
+  const bar=Math.min(.055,trim*.34);
+  grid(inner,cols,rows,cell=>{
+   const sash=border(cell,bar,recess,recess,'#cde1e4');
+   const pane=border(sash,bar*.5,recess,recess-bar,'#789ba4','#365563');
+   const [l,r,b,hl,hr]=pane;
+   const left=t=>[l,b+(hl-b)*t],right=t=>[r,b+(hr-b)*t];
+   // Opaque sky reflections keep the opposite wall from showing through.
+   function band(a,c,color){
+    face(color,[left(a),right(a===0?0:a+.16),right(c===1?1:c+.16),left(c)]
+     .map(p=>point(p,recess-bar)));
+   }
+   band(0,.35,'#39637b');band(.35,.43,'#9bc7d8');band(.43,1,'#699ab6');
+  });
+ }else if(kind==='Garage door'){
+  const rows=Math.min(8,Math.max(2,Math.round(low/1.8)));
+  const cols=Math.min(6,Math.max(2,Math.round(w/3.2)));
+  const lip=Math.min(.045,trim*.3);
+  grid(inner,1,rows,section=>{
+   const rail=border(section,lip,recess,recess+lip,'#334e58','#c6d4d6');
+   grid(rail,cols,1,panel=>{
+    const edge=border(panel,lip*2,recess+lip,recess+lip,'#97adb2');
+    const center=border(edge,lip,recess+lip,recess,'#d3dfe0','#536e78');
+    plate(center,recess,'#819aa1');
+   });
+  });
+ }else{
+  const stile=Math.min(.34,w*.13,low*.08);
+  const panels=border(inner,stile,recess,recess,'#164855');
+  grid(panels,1,2,q=>{
+   const edge=border(q,stile*.25,recess,recess,'#164855');
+   const center=border(edge,stile*.22,recess,recess-trim*.28,'#42717a','#092e3a');
+   plate(center,recess-trim*.28,'#113d49');
+  });
+  // Round, faceted brass knob on the stile, clear of the inset panels.
+  const x=inner[1]-stile/2,y=inner[2]+Math.min(3,(low-2*trim)*.47);
+  const radius=stile*.32;
+  const circle=(i,r,d)=>point([x+r*Math.cos(i*Math.PI/6),y+r*Math.sin(i*Math.PI/6)],d);
+  const pole=point([x,y],recess+radius*1.65);
+  for(let i=0;i<12;i++){
+   const a=circle(i,radius,recess+radius),b=circle(i+1,radius,recess+radius);
+   face('#916a3b',[circle(i,radius,recess),circle(i+1,radius,recess),b,a]);
+   face(i<6?'#ffe6a8':'#d4a55e',[a,b,pole]);
+  }
+ }
+ return facets;
+}
+
+return {openingFills};
+};
 factories["panel-catalog-controls"]=function(){
 const {PANEL_CATALOG, PANEL_FINISHES, getPanelProfile, panChoices}=use("panel-catalog");
 const {panelSection}=use("panel-surfaces");
@@ -6468,6 +7025,540 @@ function triangulatePanelFace(points) {
 }
 
 return {panelSection,roofPanelSurface,wallPanelSurface,triangulatePanelFace};
+};
+factories["photo-builder"]=function(){
+const {guessWall,photoRatio,projectOpenings,scanWall}=use("photo-openings");
+const {streetViewURL,wallChoices,wallTransform}=use("facade-geometry");
+const {buildPhotoHouse}=use("photo-house");
+const {parseProject}=use("project");
+
+const id=name=>document.getElementById(name);
+const sides=['Front','Right','Back','Left'];
+const types=['Window','Door','Garage door'];
+const decimal=n=>Math.round(n*100)/100;
+const shell=`<div id="photoBuilder">
+<div class="ph-top">
+ <label>Build on<select id="phMode"><option value="current">Current model</option><option value="new">New rectangular house</option></select></label>
+ <button id="phChoose" type="button" class="primary">Choose photos</button>
+ <input id="phFiles" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
+ <span class="ph-note">Up to 8 JPEG, PNG or WebP photos, 24 MB each. Processed on this device.</span>
+</div>
+<div id="phNew" hidden>
+ <div class="ph-fields">
+  <label>Eaves (ft)<input type="number" id="phHeight" step="any" value="9" min="1" max="200"></label>
+  <label>Front (ft)<input type="number" id="phWidth" placeholder="Width" step="any" min="4" max="500"></label>
+  <label>Side (ft)<input type="number" id="phDepth" placeholder="Depth" step="any" min="4" max="500"></label>
+  <label>Roof shape<select id="phRoof"><option value="hip">Hip</option><option value="front-gable">Gable at front</option><option value="gable">Gable at sides</option><option value="flat">Flat</option></select></label>
+  <label>Rise per 12<input type="number" id="phPitch" min="0" max="24" step="any" value="4"></label>
+ </div>
+ <p class="ph-note" id="phScale"></p>
+</div>
+<div id="phTabs" aria-label="Photo list"></div>
+<div id="phBatch" class="ph-note" hidden>Check the wall for each photo. Changing the wall, frame or scale rescans affected photos and resets their edits.</div>
+<div class="ph-body">
+ <div class="ph-location">
+  <label>Photo shows<select id="phWall"></select></label>
+  <div id="phPlan"></div><div id="phSize"></div>
+  <a id="phStreet" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">View in Google Street View ↗</a>
+  <div id="phStreetHint" class="ph-note">View only. Opens the nearest available panorama for this side. No imagery is imported.</div>
+  <label id="phReverseLabel"><input id="phReverse" type="checkbox"> Mirror placement</label>
+  <p class="ph-note">Use photos you own or may analyze. Do not upload Street View images.</p>
+ </div>
+ <div class="ph-main">
+  <div id="phEmpty"><svg viewBox="0 0 260 98" width="248" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 35 80 7h99l65 28ZM80 7 50 35M179 7l32 28M23 35V90H236V35M39 89V48H114V89M39 59h75M39 70h75M39 81h75M132 90V47h28v43M180 49h40v24h-40zM200 49v24"/></svg>
+   <strong>One photo for each wall</strong>
+   <p>Stand square to the wall. Include both corners, the eaves and the ground. Start with the front, then add the sides you have.</p>
+   <button id="phStart" type="button">Select exterior photos</button>
+  </div>
+  <div id="phViewer" hidden>
+   <canvas id="phPicture" aria-label="Wall photo with numbered corners and estimated openings"></canvas>
+   <div id="phTools"><button id="phMark">Mark corners</button><button id="phFull">Use full photo</button><button id="phAuto">Auto frame</button><button id="phDrop">Remove photo</button></div>
+   <div id="phNotice" role="status"></div>
+  </div>
+ </div>
+</div>
+<div id="phReview" hidden>
+ <div class="ph-row"><strong>Check openings</strong><span class="ph-note">Feet from the left of the photo and above ground</span><button id="phAdd">+ Add missed opening</button></div>
+ <div id="phRows"></div>
+</div>
+<div id="phBottom"><div><strong id="phTotal" aria-live="polite"></strong><div id="phError" role="alert"></div><div class="ph-note">Estimates only. Verify sizes before ordering. Undo restores the prior model.</div></div><button id="phApply" class="primary" disabled>Build 3D</button></div>
+</div>`;
+
+async function readPhoto(file){
+ if(!file||!file.size||file.size>24*1024*1024)throw Error('Choose a photo up to 24 MB.');
+ const header=new Uint8Array(await file.slice(0,12).arrayBuffer());
+ const prefix=String.fromCharCode(...header);
+ if(!(header[0]===255&&header[1]===216||header[0]===137&&prefix.slice(1,4)==='PNG'||prefix.startsWith('RIFF')&&prefix.slice(8)==='WEBP')){
+  throw Error('Choose a JPEG, PNG or WebP photo.');
+ }
+ const bitmap=await createImageBitmap(file,{imageOrientation:'from-image'});
+ try{
+  if(bitmap.width*bitmap.height>56e6||Math.min(bitmap.width,bitmap.height)<80)throw Error('Use a clear photo between 80 pixels across and 56 megapixels.');
+  const canvas=document.createElement('canvas'),s=Math.min(1,1700/Math.max(bitmap.width,bitmap.height));
+  canvas.width=Math.round(bitmap.width*s);canvas.height=Math.round(bitmap.height*s);
+  const g=canvas.getContext('2d',{willReadFrequently:true});
+  g.drawImage(bitmap,0,0,canvas.width,canvas.height);
+  return g.getImageData(0,0,canvas.width,canvas.height);
+ }finally{bitmap.close();}
+}
+
+function planDiagram(choices,index,select){
+ const plan=id('phPlan');plan.replaceChildren();
+ const vertices=choices.flatMap(c=>[c.wall.a,c.wall.b]);
+ if(!vertices.length)return;
+ const xs=vertices.map(v=>v.x),ys=vertices.map(v=>v.y);
+ const x1=Math.min(...xs),y1=Math.min(...ys),dx=Math.max(...xs)-x1,dy=Math.max(...ys)-y1;
+ const s=Math.min(183/(dx||.01),119/(dy||.01));
+ const xy=p=>[110+(p.x-x1-dx/2)*s,83-(p.y-y1-dy/2)*s];
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+ svg.setAttribute('viewBox','0 0 220 168');svg.setAttribute('aria-label','Wall plan, north up');
+ plan.append(svg);
+ const add=(tag,props,text)=>{
+  const el=document.createElementNS(svg.namespaceURI,tag);
+  for(const k in props)el.setAttribute(k,props[k]);
+  if(text)el.textContent=text;
+  svg.append(el);return el;
+ };
+ add('text',{x:8,y:16,fill:'#a2bdd0','font-size':12},'N ↑');
+ const lines=choices.map(({wall},i)=>{
+  const [x1,y1]=xy(wall.a),[x2,y2]=xy(wall.b);
+  const pos={x1,y1,x2,y2};
+  add('line',{...pos,stroke:i===index?'#5de0fc':'#6686a1','stroke-width':i===index?5:2});
+  return pos;
+ });
+ lines.forEach((l,i)=>{
+  const hit=add('line',{...l,stroke:'transparent','stroke-width':12,cursor:'pointer'});
+  hit.onclick=()=>select(i);
+ });
+ const a=lines[index];
+ if(a){
+  const x=(a.x1+a.x2)/2,y=(a.y1+a.y2)/2;
+  add('circle',{cx:x,cy:y,r:11,fill:'#5de0fc'});
+  add('text',{x,y:y+4,fill:'#041926','font-size':11,'text-anchor':'middle','font-weight':700},String(index+1));
+ }
+}
+
+function setupPhotoBuilder({getState,canStart,showDialog,center,confirmReplace,commit,isSample}){
+ const button=document.createElement('button');
+ button.id='buildFromPhotos';button.textContent='Build from photos';
+ button.title='Detect windows and doors from your exterior photos';
+ function place(){
+  const pdf=id('buildFromPdf');
+  if(pdf)pdf.after(button);else id('wallEditor').after(button);
+ }
+ place();matchMedia('(max-width:880px)').addEventListener('change',place);
+ button.onclick=()=>{
+  if(!canStart())return;
+  const original=getState(),current=wallChoices(original);
+  showDialog('Build from photos',shell);
+  const root=id('photoBuilder'),dialog=id('dialog');
+  dialog.scrollTop=0;
+  root.addEventListener('keydown',event=>event.stopPropagation());
+  let photos=[],active=0,selected=0,busy=false,alive=true;
+  const photo=()=>photos[active],fresh=()=>id('phMode').value==='new';
+  const value=k=>Number(id(k).value);
+  const known={phWidth:false,phDepth:false};
+  const error=msg=>{id('phError').textContent=msg;};
+  const full=m=>[{x:0,y:0},{x:m.width,y:0},{x:m.width,y:m.height},{x:0,y:m.height}];
+  const setting=()=>({width:value('phWidth'),depth:value('phDepth'),wallHeight:value('phHeight'),pitch:id('phRoof').value==='flat'?0:value('phPitch'),roof:id('phRoof').value,center:center()});
+  const wallNumber=()=>photo()?.wall??selected;
+  const dimensions=i=>fresh()?{width:value(i%2?'phDepth':'phWidth'),height:value('phHeight')}:{width:current[i].wall.widthFeet,height:current[i].wall.height};
+  const canUse=()=>alive&&root.isConnected&&dialog.open;
+  dialog.addEventListener('close',()=>{
+   alive=false;photos=[];
+   if(root.isConnected){id('phPicture').width=0;root.remove();}
+  },{once:true});
+  if(!current.length)id('phMode').options[0].disabled=true;
+  id('phMode').value=!current.length||isSample()?'new':'current';
+  function scale(){
+   if(!fresh())return;
+   const hints=[];
+   for(const [parity,k] of ['phWidth','phDepth'].entries()){
+    if(known[k])continue;
+    const match=photos.find(p=>p.wall%2===parity&&photoRatio(p.corners));
+    const estimate=match?Math.round(photoRatio(match.corners)*value('phHeight')*10)/10:0;
+    id(k).value=estimate>=4&&estimate<=500?estimate:'';
+    if(id(k).value)hints.push(parity?'side':'front');
+   }
+   id('phScale').textContent=(hints.length?'Estimated '+hints.join(' and ')+' from photo proportions. ':'')+
+    'Set a known eave height for scale and check both lengths. Front faces south at map center. Roof shape and pitch are your inputs.';
+  }
+  function scan(p){
+   p.rows=[];p.scanned=false;p.message='';
+   const {width,height}=dimensions(p.wall);
+   if(p.corners.length!==4)return;
+   if(!(width>0&&height>0)){p.message='Enter the wall length and eave height to scan.';return;}
+   try{
+    p.rows=scanWall(p.image,p.corners,width,height).rows;
+    p.scanned=true;
+   }catch(err){p.message=err.message;}
+  }
+  function refreshScans(force=null){
+   scale();
+   photos.forEach(p=>{
+    const spec=JSON.stringify([fresh(),p.wall,dimensions(p.wall),p.corners]);
+    if(spec!==p.signature||p===force){p.signature=spec;scan(p);}
+   });
+  }
+  function draw(){
+   const p=photo();if(!p)return;
+   const canvas=id('phPicture'),ctx=canvas.getContext('2d'),{width:w,height:h}=p.image;
+   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+   ctx.putImageData(p.image,0,0);
+   const scale=Math.max(1,w/520);
+   ctx.lineWidth=scale*2;ctx.lineJoin='round';
+   function trace(points,color,fill=false){
+    ctx.beginPath();points.forEach(q=>ctx.lineTo(q.x,q.y));
+    if(points.length===4)ctx.closePath();
+    if(fill){ctx.fillStyle=color+'30';ctx.fill();}
+    ctx.strokeStyle=color;ctx.stroke();
+   }
+   function badge(q,n,color){
+    const x=Math.min(w-11*scale,Math.max(11*scale,q.x)),y=Math.min(h-11*scale,Math.max(11*scale,q.y));
+    ctx.beginPath();ctx.arc(x,y,10*scale,0,2*Math.PI);ctx.fillStyle=color;ctx.fill();
+    ctx.fillStyle='#031920';ctx.font='bold '+12*scale+'px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';
+    ctx.fillText(n,x,y);
+   }
+   trace(p.corners,'#ffda6b');
+   p.corners.forEach((q,i)=>badge(q,['A','B','C','D'][i],'#ffda6b'));
+   if(!p.scanned)return;
+   const t=wallTransform(p.corners,w,h),{width,height}=dimensions(p.wall);
+   const toPhoto=(x,y)=>{
+    const u=x/width,v=1-y/height,d=1+t.g*u+t.h*v;
+    return {x:(t.ax*u+t.bx*v+t.cx)/d,y:(t.ay*u+t.by*v+t.cy)/d};
+   };
+   p.rows.forEach((r,i)=>{
+    if(!r.include||![r.offset,r.sill,r.width,r.height].every(Number.isFinite))return;
+    const l=r.offset,a=r.sill,b=l+r.width,c=a+r.height;
+    if(l<0||a<0||b>width+.05||c>height+.05||b<=l||c<=a)return;
+    trace([toPhoto(l,c),toPhoto(b,c),toPhoto(b,a),toPhoto(l,a)],'#4fe4ff',true);
+    badge(toPhoto((l+b)/2,(a+c)/2),i+1,'#4fe4ff');
+   });
+  }
+  function totals(){
+   const n=photos.reduce((sum,p)=>sum+p.rows.filter(r=>r.include).length,0);
+   for(const [i,tab] of Array.from(id('phTabs').children).entries()){
+    if(photos[i]?.scanned)tab.textContent=tab.textContent.split(' · ').slice(0,2).join(' · ')+' · '+photos[i].rows.filter(r=>r.include).length;
+   }
+   id('phTotal').textContent=photos.length?photos.length+' photo'+(photos.length===1?'':'s')+' · '+n+' opening'+(n===1?'':'s')+' selected':'Select a house photo to begin';
+   id('phApply').textContent=fresh()?'Build 3D house':'Add to 3D model';
+   id('phApply').disabled=busy||!photos.length||(fresh()?!(value('phWidth')&&value('phDepth')):!n)||photos.some(p=>!p.scanned);
+   if(!busy){
+    if(fresh()&&photos.length&&!(value('phWidth')&&value('phDepth')))error('Enter the width and depth or add a matching side photo.');
+    else if(photos.some(p=>!p.scanned))error('Check the wall corners for each photo.');
+    else error('');
+   }
+  }
+  function reviewRows(){
+   const p=photo(),target=id('phRows');
+   target.replaceChildren();
+   id('phReview').hidden=!p?.scanned;
+   if(!p?.scanned)return;
+   p.rows.forEach((row,i)=>{
+    const entry=document.createElement('div');entry.className='ph-entry';
+    const check=document.createElement('input');check.type='checkbox';check.checked=row.include;
+    check.setAttribute('aria-label','Include opening '+(i+1));
+    const num=document.createElement('label');num.append(check,' '+(i+1));entry.append(num);
+    const kind=document.createElement('select');
+    for(const type of types)kind.add(new Option(type,type));
+    kind.value=row.kind;
+    const label=document.createElement('label');label.append('Opening',kind);entry.append(label);
+    const update=()=>{entry.classList.toggle('unused',!row.include);draw();totals();};
+    check.onchange=()=>{row.include=check.checked;update();};
+    kind.onchange=()=>{row.kind=kind.value;update();};
+    entry.classList.toggle('unused',!row.include);
+    for(const [key,name] of [['offset','From left'],['width','Width'],['height','Height'],['sill','Sill']]){
+     const label=document.createElement('label'),input=document.createElement('input');
+     input.type='number';input.step='any';input.min=key==='width'||key==='height'?'.01':'0';
+     input.value=Number.isFinite(row[key])?row[key]:'';
+     input.oninput=()=>{row[key]=input.valueAsNumber;update();};
+     label.append(name,input);entry.append(label);
+    }
+    target.append(entry);
+   });
+  }
+  function show(){
+   const p=photo(),n=wallNumber(),isNew=fresh();
+   id('phNew').hidden=!isNew;
+   id('phWall').replaceChildren(...(isNew?sides:current.map(w=>w.label)).map((label,i)=>new Option(label,String(i))));
+   id('phWall').value=String(n);
+   id('phStreet').hidden=id('phStreetHint').hidden=isNew;
+   id('phReverseLabel').hidden=!p;
+   id('phReverse').checked=!!p?.flip;
+   const dim=dimensions(n);
+   id('phSize').textContent=dim.width&&dim.height?decimal(dim.width)+' × '+decimal(dim.height)+' ft to the eave':'Enter dimensions above';
+   const d=value('phDepth')&&value('phWidth')?value('phDepth')/value('phWidth'):.62;
+   const plan=isNew?[[0,0],[1,0],[1,d],[0,d]].map(([x,y],i,arr)=>({
+    wall:{a:{x,y},b:{x:arr[(i+1)%4][0],y:arr[(i+1)%4][1]}}
+   })):current;
+   planDiagram(plan,n,selectWall);
+   if(!isNew)id('phStreet').href=streetViewURL(current[n]);
+   else id('phStreet').removeAttribute('href');
+   id('phBatch').hidden=!p;
+   id('phEmpty').hidden=!!p;
+   id('phViewer').hidden=!p;
+   id('phTabs').replaceChildren(...photos.map((q,i)=>{
+    const b=document.createElement('button');
+    b.textContent=(i+1)+' · '+(isNew?sides[q.wall]:'Wall '+(q.wall+1))+' · '+(q.scanned?q.rows.filter(r=>r.include).length:'Check');
+    b.setAttribute('aria-pressed',String(i===active));
+    b.onclick=()=>{active=i;show();};
+    return b;
+   }));
+   if(p){
+    const next=['upper left at the eave','upper right at the eave','lower right at ground','lower left at ground'][p.corners.length];
+    id('phNotice').textContent=p.message||(next?'Tap the '+next+' corner of this wall.':
+     (p.rows.length?'Check the blue openings. ':'No clear openings found. ')+'Yellow marks the wall. Mark corners to correct it.');
+    draw();
+   }
+   reviewRows();totals();
+  }
+  function selectWall(i){
+   if(busy)return;
+   selected=i;
+   if(photo()){photo().wall=i;photo().flip=false;}
+   refreshScans();show();
+  }
+  id('phWall').onchange=e=>selectWall(Number(e.target.value));
+  id('phReverse').onchange=e=>{if(photo())photo().flip=e.target.checked;};
+  id('phMode').onchange=()=>{
+   selected=0;photos.forEach((p,i)=>{p.wall=i%(fresh()?4:current.length);p.flip=false;});
+   refreshScans();show();
+  };
+  for(const key of ['phHeight','phWidth','phDepth']){
+   id(key).oninput=()=>{if(fresh())totals();};
+   id(key).onchange=()=>{
+    if(key!=='phHeight')known[key]=!!id(key).value;
+    refreshScans();show();
+   };
+  }
+  id('phRoof').onchange=()=>{id('phPitch').disabled=id('phRoof').value==='flat';};
+  const canvas=id('phPicture');
+  canvas.onclick=event=>{
+   const p=photo();if(!p||p.corners.length>=4)return;
+   const bounds=canvas.getBoundingClientRect();
+   p.corners.push({x:(event.clientX-bounds.left)*canvas.width/bounds.width,
+    y:(event.clientY-bounds.top)*canvas.height/bounds.height});
+   refreshScans();show();
+  };
+  const mark=fn=>{if(photo()){photo().corners=fn(photo().image)||[];refreshScans(photo());show();}};
+  id('phMark').onclick=()=>mark(()=>[]);
+  id('phFull').onclick=()=>mark(full);
+  id('phAuto').onclick=()=>mark(guessWall);
+  id('phDrop').onclick=()=>{photos.splice(active,1);active=Math.max(0,active-1);refreshScans();show();};
+  id('phAdd').onclick=()=>{
+   if(!photo()?.scanned||photo().rows.length>=50)return;
+   photo().rows.push({kind:'Window',width:3,height:3,sill:3,offset:0,include:true});
+   reviewRows();draw();totals();id('phRows').lastElementChild.scrollIntoView({block:'nearest'});
+  };
+  async function load(files){
+   if(busy||!files.length)return;
+   if(photos.length+files.length>8){error('Choose up to eight photos in total.');return;}
+   busy=true;totals();id('phChoose').disabled=true;id('phMode').disabled=true;
+   id('phTotal').textContent='Reading wall photos on your device…';
+   const adding=[];
+   try{
+    for(const file of files){
+     const image=await readPhoto(file);
+     if(!canUse())return;
+     const start=photos.length?photos.at(-1).wall+1:selected;
+     const wall=(start+adding.length)%(fresh()?4:current.length);
+     const dim=dimensions(wall);
+     const fit=dim.width&&dim.height&&Math.abs(image.width/image.height/(dim.width/dim.height)-1)<.035;
+     const corners=guessWall(image)||(fit?full(image):[]);
+     adding.push({wall,image,corners,rows:[],flip:false});
+    }
+    active=photos.length;photos.push(...adding);
+    refreshScans();busy=false;show();
+   }catch(err){
+    if(canUse()){busy=false;totals();error('Could not read these photos. '+err.message);}
+   }finally{
+    if(canUse()){busy=false;id('phChoose').disabled=false;id('phMode').disabled=false;}
+   }
+  }
+  id('phChoose').onclick=id('phStart').onclick=()=>id('phFiles').click();
+  id('phFiles').onchange=e=>{const files=[...e.target.files];e.target.value='';void load(files);};
+  root.ondragover=e=>{e.preventDefault();e.stopPropagation();};
+  root.ondrop=e=>{e.preventDefault();e.stopPropagation();void load([...e.dataTransfer.files]);};
+  id('phApply').onclick=async()=>{
+   if(busy||!canUse())return;
+   try{
+    if(getState()!==original)throw Error('The project changed. Reopen the photo builder.');
+    const isNew=fresh();
+    if(isNew&&id('phRoof').value!=='flat'&&!id('phPitch').value)throw Error('Enter a roof pitch.');
+    const target=isNew?buildPhotoHouse(setting()):original;
+    const choices=wallChoices(target);
+    const batch=photos.map(p=>({wallId:choices[p.wall].wall.id,rows:p.rows.map(r=>({...r,mirror:p.flip}))}));
+    const added=projectOpenings(target,batch);
+    if(!isNew&&!added.length)throw Error('Select an opening to add.');
+    const note='Photo openings are estimates. Check locations, dimensions and wall cuts before ordering.';
+    const prev=target.quote.notes||'';
+    const notes=prev.includes(note)||!added.length?prev:(prev+' '+note).trim();
+    if(notes.length>5000)throw Error('Shorten the project notes before adding openings.');
+    const candidate=parseProject({...target,quote:{...target.quote,notes},wallOpenings:[...(target.wallOpenings||[]),...added]});
+    if(isNew&&!isSample()&&(current.length||original.faces.length||original.outlines.length||original.address||original.quote.projectName||original.quote.notes)){
+     if(!await confirmReplace('Start a new photo house? The open model will be replaced. Undo will restore it.','Build new house'))return;
+    }
+    if(!canUse()||getState()!==original)return;
+    const bearing=choices[photos[0].wall].bearing;
+    dialog.close();
+    commit(candidate,added.length,bearing,isNew);
+   }catch(err){error(err.message);}
+  };
+  scale();show();
+ };
+}
+
+
+return {setupPhotoBuilder};
+};
+factories["photo-house"]=function(){
+const {createProjectState,parseProject}=use("project");
+const {buildPlanProject}=use("plan-building");
+const {getPanelProfile}=use("panel-catalog");
+const {FT}=use("geometry");
+
+// Start from the entered dimensions. A photograph alone supplies neither
+// scale nor geographic orientation. The front always runs SW to SE.
+function buildPhotoHouse({width,depth,wallHeight,pitch,roof,center},newId=()=>crypto.randomUUID()){
+ if(!['hip','gable','front-gable','flat'].includes(roof))throw Error('Choose a roof shape for the photo estimate.');
+ // A four-plane hip has a ridge as long as the difference between sides.
+ // Exact squares meet at a point. Other edges must pass validPolygon's 3 cm minimum.
+ if(roof==='hip'&&Number.isFinite(width)&&Number.isFinite(depth)&&width!==depth&&Math.abs(width-depth)*FT<.03){
+  throw Error('The estimated hip ridge is shorter than 1.2 inches. Check the measurements. For a square house, enter equal width and depth.');
+ }
+ const ids=new Set();
+ function id(){
+  const key=newId();
+  if(typeof key!=='string'||!key||key.length>100||key.trim()!==key||/[\u0000-\u001f\u007f]/.test(key)||ids.has(key)){
+   throw Error('Could not assign distinct identifiers to the photo model.');
+  }
+  ids.add(key);
+  return key;
+ }
+ const base=createProjectState();
+ const top=getPanelProfile('versa-span-produced-in-salem','roof');
+ const siding=getPanelProfile('board-batten','wall');
+ Object.assign(base.settings,{profileId:top.id,width:16,panStyle:'striated',maxLength:top.maxLength});
+ Object.assign(base.materials,{panelType:top.name,gauge:'24 ga'});
+ base.wallPanels={profileId:siding.id,width:16,panStyle:'light-striated',maxLength:siding.maxLength,
+  color:'#e8eade',colorName:'Polar White',allowance:0,show:true};
+ base.quote.projectName='Photo house estimate';
+ base.quote.notes='Photo estimate using unverified dimensions. Assumes right angles and no overhang. '+
+  'The model faces south at the map center. East is the right side when viewed from the front. '+
+  'Verify orientation, roof shape, pitch, dimensions and openings on site before ordering.';
+
+ // The plan builder uses the native gable template and computes exact hip
+ // intersections, preserving entered fractional feet and both ridge axes.
+ const frontGable=roof==='front-gable';
+ const model=buildPlanProject(base,{
+  name:'Photo house',width,depth,wallHeight,pitch,openings:[],
+  roof:frontGable?'gable':roof,ridge:frontGable?'NS':'EW'
+ },center,id);
+ const part=model.building.parts[0];
+ part.stepped=true;
+ model.outlines=[{id:id(),name:'Photo house footprint',points:structuredClone(part.footprint)}];
+ if(roof==='flat')model.faces[0].edges.fill('Eave');
+ Object.assign(model.ui,{step:5,view:'three',showPanels:true,selectedFaceId:model.faces[0].id});
+ return parseProject(model);
+}
+
+return {buildPhotoHouse};
+};
+factories["photo-openings"]=function(){
+const {validateOpening}=use("walls");
+const {wallChoices,rectifyWall}=use("facade-geometry");
+const {detectOpenings}=use("facade-detector");
+
+// Suggest the outside of a single, nearly front-facing rectangular wall.
+// Score continuous color transitions between two narrow bands. Isolated
+// high-contrast pixels have a small influence. Keep the crop editable.
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+function guessWall(image){
+ const {width:w,height:h,data}=image;
+ if(w<100||h<80||w*h>4e6||data.length!==4*w*h)return null;
+ const index=(x,y)=>(clamp(Math.round(y),0,h-1)*w+clamp(Math.round(x),0,w-1))*4;
+ function locate(horizontal,start,end,min,max){
+  const length=horizontal?w:h,size=horizontal?h:w;
+  const gap=Math.max(2,Math.round(size/300)),stride=Math.max(1,Math.floor(size/600));
+  const samples=96;
+  let best=null;
+  for(let a=Math.ceil(start*size);a<=end*size;a+=stride){
+   for(let k=-6;k<=6;k++){
+    const slope=k*.012;
+    let sum=0,n=0;
+    for(let i=0;i<samples;i++){
+     const x=length*(min+(max-min)*(i+.5)/samples),y=a+slope*(x-length*.5);
+     const u=horizontal?index(x,y-gap):index(y-gap,x),v=horizontal?index(x,y+gap):index(y+gap,x);
+     const contrast=(Math.abs(data[u]-data[v])+Math.abs(data[u+1]-data[v+1])+Math.abs(data[u+2]-data[v+2]))/3;
+     sum+=Math.min(60,contrast);
+     if(contrast>21)n++;
+    }
+    const coverage=n/samples;
+    const outside=1-Math.min(a,size-a)/size;
+    const score=(sum/samples+36*coverage)*(horizontal?1:outside)*(1-Math.abs(slope));
+    if(coverage>(horizontal?.58:.62)&&(!best||score>best.score))best={a,slope,score};
+   }
+  }
+  return best;
+ }
+ const top=locate(true,.055,.46,.12,.88),floor=locate(true,.57,.977,.12,.88);
+ if(!top||!floor||floor.a-top.a<h*.26)return null;
+ const min=top.a/h+.02,max=floor.a/h-.02;
+ const left=locate(false,.012,.28,min,max),right=locate(false,.72,.988,min,max);
+ if(!left||!right)return null;
+ function point(l,t){
+  const x=(l.a+l.slope*(t.a-h/2-t.slope*w/2))/(1-l.slope*t.slope);
+  return {x:clamp(x,0,w),y:clamp(t.a+t.slope*(x-w/2),0,h)};
+ }
+ return [point(left,top),point(right,top),point(right,floor),point(left,floor)];
+}
+
+function photoRatio(corners){
+ if(corners?.length!==4)return null;
+ const [t,r,b,l]=corners.map((p,i)=>Math.hypot(p.x-corners[(i+1)%4].x,p.y-corners[(i+1)%4].y));
+ if(Math.min(t,r,b,l)<15||Math.max(t/b,b/t,l/r,r/l)>1.25)return null;
+ return (t+b)/(l+r);
+}
+function scanWall(photo,corners,width,height){
+ const view=rectifyWall(photo,corners,width,height);
+ const candidates=detectOpenings(view,width,height).slice(0,50);
+ return {view,rows:candidates.map(({kind,offset,width,height,sill})=>({
+  kind,offset:round(offset),width:round(width),height:round(height),sill:round(sill),include:true
+ }))};
+}
+const round=n=>Math.round(n*100)/100;
+const allowed=['Door','Garage door','Window'];
+// Convert left-to-right dimensions in the corrected photograph to the
+// project's own direction. Validate the whole batch before any change.
+function projectOpenings(state,batch,newId=()=>crypto.randomUUID()){
+ const choices=wallChoices(state),existing=state.wallOpenings||[],added=[];
+ for(const {wallId,rows} of batch){
+  const choice=choices.find(c=>c.wall.id===wallId);
+  if(!choice)throw Error('The selected wall changed. Select a wall and scan again.');
+  const {reverse,wall}=choice;
+  for(const row of rows){
+   if(!row.include)continue;
+   if(existing.length+added.length>=200)throw Error('This project has room for 200 openings total.');
+   const {kind,width,height,sill}=row;
+   if(!Number.isFinite(row.offset)||row.offset<0)throw Error('Check the distance from the left of the photo.');
+   let offset=reverse!==!!row.mirror?wall.widthFeet-row.offset-width:row.offset;
+   // Projection roundoff can leave a flush jamb a fraction of a micron outside.
+   if(offset<0&&offset>=-1e-6)offset=0;
+   if(!allowed.includes(kind)||![offset,width,height,sill].every(Number.isFinite)||
+      width<.01||height<.01||width>500||height>200||sill>200||offset>10000){
+    throw Error('Check all selected dimensions. Width and height must be positive.');
+   }
+   const opening={id:newId(),wallId:wall.id,kind,width,height,sill,offset};
+   try{validateOpening(wall,opening,[...existing,...added]);}
+   catch(err){throw Error(choice.label+' · '+err.message);}
+   added.push(opening);
+  }
+ }
+ return added;
+}
+
+
+return {guessWall,photoRatio,scanWall,projectOpenings};
 };
 factories["plan-building"]=function(){
 const {FT, area, clipX, gableHouseTemplate, project, unproject}=use("geometry");
@@ -9611,6 +10702,7 @@ const {panelSection,roofPanelSurface,wallPanelSurface,triangulatePanelFace}=use(
 const {FT,planeData,project}=use("geometry");
 const {wallPanelLayout}=use("wall-panels");
 const {wallPoint,wallPanelSeams,wallCellCorners,openingCorners}=use("walls");
+const {openingFills}=use("opening-fills");
 const {masonryTile}=use("masonry-pattern");
 const {porchPostSides}=use("porch-posts");
 const {roofTrimLayout}=use("roof-trim");
@@ -9653,7 +10745,14 @@ function createViewer(host){
    if(!owners.has(id))owners.set(id,[]);
    owners.get(id).push({kind:member.kind,points:surface.points});
   }
-  cached={faces,walls,winding,trims,wallTrim,roofTrim,roof:sections(state.settings,'roof'),wall:sections(walls.settings,'wall'),mesh:new Map()};
+  const fills=new Map();
+  if(state.showOpeningFills===true)for(const row of walls.rows){
+   for(const opening of row.openings){
+    const facets=openingFills(row,opening,row.outward||winding.get(row.id)||1);
+    if(facets.length)fills.set(opening,facets);
+   }
+  }
+  cached={faces,walls,winding,trims,wallTrim,roofTrim,fills,roof:sections(state.settings,'roof'),wall:sections(walls.settings,'wall'),mesh:new Map()};
   return cached;
  }
  function update(nextState,nextSummary,nextPanels,reset=false){cached=null;state=nextState;summary=nextSummary;showPanels=nextPanels;redraw(reset);}
@@ -9734,7 +10833,24 @@ function createViewer(host){
    }
   }
   const wallLayout=model.walls;
-  let tileDefs,wallNumber=0;
+  let tileDefs,wallNumber=0,openingDefs,openingNumber=0;
+  function drawOpening(opening,outline,facets){
+   // Recessed surfaces behind an oblique jamb must stay inside the visible
+   // aperture. Keep them in the wall's depth-sorted job, below exterior trim.
+   const id=tileId+'-opening-'+(++openingNumber);
+   const clip=make('clipPath',{id});
+   clip.append(make('polygon',{points:outline}));
+   if(!openingDefs){openingDefs=make('defs');svg.append(openingDefs);}
+   openingDefs.append(clip);
+   const layers=make('g',{'data-opening-fill':opening.kind,'pointer-events':'none','clip-path':'url(#'+id+')'});
+   layers.append(make('polygon',{points:outline,fill:'#385765'}));
+   const faces=facets.map(({points,color})=>({
+    z:points.reduce((sum,p)=>sum+depth(p.x,p.y,p.z),0)/points.length,
+    points:points.map(p=>screen(point(p.x,p.y,p.z))).join(' '),fill:color
+   }));
+   for(const {points,fill} of faces.sort((a,b)=>b.z-a.z))layers.append(make('polygon',{points,fill}));
+   svg.append(layers);
+  }
   function masonryFill(row){
    // Project wall-local inches through the same camera as the wall cells.
    // A flat tint avoids aliasing for tiny and edge-on walls.
@@ -9795,7 +10911,9 @@ function createViewer(host){
      const p=wallPoint(row,x,z);
      return screen(point(p.x,p.y,p.z));
     });
-    svg.append(make('polyline',{'data-opening':opening.kind,'pointer-events':'none',points:points.join(' '),fill:'none',stroke:opening.kind==='Window'?'#78d6ed':'#edc383','stroke-width':2}));
+    const facets=model.fills.get(opening);
+    if(facets)drawOpening(opening,points.join(' '),facets);
+    else svg.append(make('polyline',{'data-opening':opening.kind,'pointer-events':'none',points:points.join(' '),fill:'none',stroke:opening.kind==='Window'?'#78d6ed':'#edc383','stroke-width':2}));
    }
    drawTrim(model.wallTrim.get(row.id));
   }});}
@@ -9879,6 +10997,7 @@ factories["roof3d"]=function(){
 const THREE=threeLibrary;
 const {wallPanelLayout}=use("wall-panels");
 const {wallPoint,wallPanelSeams,wallCellCorners,openingCorners}=use("walls");
+const {openingFills}=use("opening-fills");
 const {masonryTile}=use("masonry-pattern");
 const {porchPostSides}=use("porch-posts");
 const {getPanelProfile}=use("panel-catalog");
@@ -9945,7 +11064,7 @@ function createViewer(host){
   document.dispatchEvent(new CustomEvent('wall-picked',{detail:{wallId:row.id,offset:t*row.widthFeet}}));
  });
  function clear(){group.traverse(x=>{x.geometry?.dispose();if(Array.isArray(x.material))x.material.forEach(m=>m.dispose());else x.material?.dispose()});scene.remove(group);group=new THREE.Group();scene.add(group)}
- function line(points,color,width=1){const g=new THREE.BufferGeometry().setFromPoints(points);const l=new THREE.Line(g,new THREE.LineBasicMaterial({color,linewidth:width}));group.add(l)}
+ function line(points,color,width=1){const g=new THREE.BufferGeometry().setFromPoints(points);const l=new THREE.Line(g,new THREE.LineBasicMaterial({color,linewidth:width}));group.add(l);return l}
  function marker(point,color,radius=.14){const dot=new THREE.Mesh(new THREE.SphereGeometry(radius,18,12),new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:.2,roughness:.5}));dot.position.copy(point);group.add(dot)}
  function mesh(points,data,color,offset=0){const contour=points.map(p=>new THREE.Vector2(p.x,p.y));const indices=THREE.ShapeUtils.triangulateShape(contour,[]).flat();const positions=points.flatMap(p=>[p.x,data.height(p)+offset,-p.y]);const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setIndex(indices);geometry.computeVertexNormals();const roof=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({color,metalness:.48,roughness:.38,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1}));roof.castShadow=true;roof.receiveShadow=true;roof.userData.roof=true;group.add(roof)}
  function formedSurface(positions,color,userdata) {
@@ -10028,6 +11147,7 @@ const faceData=new Map(),joints=junctionReport(state.faces,state.origin),vertexJ
   const signed=points.reduce((sum,p,j)=>{const q=points[(j+1)%points.length];return sum+p.x*q.y-q.x*p.y;},0);
   for(let j=0;j<points.length;j++)exterior.set(`${part.id||'building-'+i}:${j}`,signed<0?-1:1);
  }
+ const openingBatches=new Map();
  for(const row of wallLayout.rows){
  const outward=row.outward||exterior.get(row.id)||1;
  masonrySurface(row,outward);
@@ -10057,7 +11177,20 @@ const faceData=new Map(),joints=junctionReport(state.faces,state.origin),vertexJ
    const p=wallPoint(row,x,z);
    return new THREE.Vector3(p.x,p.y,p.z);
   });
-  line(points,opening.kind==='Window'?0x78d6ed:0xedc383,2);
+  const outline=line(points,opening.kind==='Window'?0x78d6ed:0xedc383,2);
+  if(state.showOpeningFills===true){
+   const facets=openingFills(row,opening,outward);
+   if(!facets.length)continue;
+   outline.userData.openingOutline=true;
+   outline.visible=false;
+   for(const {color,points} of facets){
+    if(!openingBatches.has(color))openingBatches.set(color,[]);
+    const positions=openingBatches.get(color);
+    for(let i=1;i<points.length-1;i++){
+     for(const p of [points[0],points[i],points[i+1]])positions.push(p.x,p.y,p.z);
+    }
+   }
+  }
  }
  }
  // Validate each shared seam against both pitched plane equations. Conflicts
@@ -10065,6 +11198,9 @@ const faceData=new Map(),joints=junctionReport(state.faces,state.origin),vertexJ
  for(const joint of joints){if(joint.status==='aligned'&&cappedSeams.has(seamKey(joint.a,joint.b)))continue;const left=faceData.get(joint.left.face.id),right=faceData.get(joint.right.face.id),color=joint.status==='aligned'?0x58e3a5:joint.status==='offset'?0xffc44d:0xff5573,toAverage=p=>new THREE.Vector3(p.x,(left.height(p)+right.height(p))/2+.06,-p.y);line([toAverage(joint.a),toAverage(joint.b)],color,3);if(joint.status!=='aligned')for(const p of [joint.a,joint.b])line([new THREE.Vector3(p.x,left.height(p),-p.y),new THREE.Vector3(p.x,right.height(p),-p.y)],0xff5573,3)}
  for(const joint of vertexJoints)if(joint.status!=='aligned'){const heights=joint.faces.map(face=>planeEquation(face,state.origin).height(joint.point)),average=heights.reduce((sum,height)=>sum+height,0)/heights.length,center=new THREE.Vector3(joint.point.x,average+.08,-joint.point.y);marker(center,0xff5573,.18);for(const height of heights)line([new THREE.Vector3(joint.point.x,height,-joint.point.y),center],0xff5573,3)}
  const bounds=new THREE.Box3().setFromObject(group);
+ // Group by material, independent of opening count. Keep decorative meshes
+ // out of camera framing, report bounds and the wall and roof pick lists.
+ for(const [color,positions] of openingBatches)formedSurface(positions,color,{openingFill:true});
  const size=new THREE.Vector3();
  if(!bounds.isEmpty()){
   bounds.getSize(size);
@@ -10094,7 +11230,17 @@ const faceData=new Map(),joints=junctionReport(state.faces,state.origin),vertexJ
  function setViewState(saved){if(!saved)return;target.set(saved.target?.x||0,saved.target?.y||0,saved.target?.z||0);radius=boundRadius(Number(saved.radius)||radius);theta=Number.isFinite(Number(saved.theta))?Number(saved.theta):theta;phi=Math.max(.06,Math.min(Math.PI/2-.025,Number(saved.phi)||phi));draw()}
  function captureViews(){const current=getViewState(),presets=[['Front perspective',0,.92],['Rear perspective',Math.PI,.92],['Left-side perspective',-Math.PI/2,.92],['Right-side perspective',Math.PI/2,.92],['Isometric / top perspective',Math.PI/4,.55]],images=[];if(home){target.copy(home.target);radius=home.radius;}for(const [label,nextTheta,nextPhi]of presets){theta=nextTheta;phi=nextPhi;draw(true,900,560);images.push({label,data:renderer.domElement.toDataURL('image/jpeg',.88)})}setViewState(current);return images}
  function dispose(){resizeObserver.disconnect();clear();stoneMap?.dispose();renderer.dispose();renderer.domElement.remove();}
- return {update,getViewState,setViewState,captureViews,setFocus,resetCamera,zoomBy,dispose};
+ function reportViews(){
+  const details=group.children.filter(o=>o.userData.openingFill||o.userData.openingOutline);
+  if(!details.length)return captureViews();
+  for(const item of details)item.visible=Boolean(item.userData.openingOutline);
+  try{return captureViews();}
+  finally{
+   for(const item of details)item.visible=Boolean(item.userData.openingFill);
+   draw();
+  }
+ }
+ return {update,getViewState,setViewState,captureViews:reportViews,setFocus,resetCamera,zoomBy,dispose};
 }
 
 return {createViewer};

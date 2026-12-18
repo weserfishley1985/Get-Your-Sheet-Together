@@ -2,7 +2,18 @@
 
 Plan your entire metal exterior in one place
 
-Build a 3D exterior from blueprints or trace the roof over aerial imagery. Choose roof and wall panels, review openings and masonry, then download cut lists and project reports.
+Build a 3D exterior from blueprints or house photos, or trace the roof over aerial imagery. Choose roof and wall panels, review openings and masonry, then download cut lists and project reports.
+
+## Build from exterior photos
+
+Choose **Build from photos**. In the shared viewer, open **Full planner** first. Select up to eight JPEG, PNG or WebP photos, each up to 24 MB and 56 megapixels. Use photos you took or have permission to analyze. Stand square to each wall and include both sides, the eave and the ground.
+
+- **New rectangular house** starts at the current map center with the front facing south. Set a measured eave height. Clear front and side photos can suggest the two lengths from proportions. Enter missing dimensions and correct the estimates. Choose a hip, gable or flat roof and set the pitch. The default materials are 16-inch Versa-Span roofing and light 16-inch board and batten siding.
+- **Current model** uses its existing walls and roof. For a house with several wings, first build the structure with Auto-outline, a plan or manual tools. Select the matching wall from the diagram or list. Assign a wall to each additional photo.
+- Check the yellow wall frame. If needed, choose **Mark corners** and tap the two eave corners left to right, then the two ground corners right to left. Use **Use full photo** for an image already cropped to one wall. Changing placement, framing or scale can rescan the image and reset edited rows.
+- Review the blue openings. Edit, deselect or add entries and use **Mirror placement** if necessary. Measurements in feet start at the left edge of the framed wall as seen from outside. Sill height is measured up from the ground. Confirm to update the 3D model and wall cut calculations together. Undo restores the earlier project. **Save project** stores editable geometry and notes. Photos stay on the device and are omitted from saved and shared projects.
+
+The detector looks for contrasting rectangular openings. Trees, trim, reflections, low contrast, oblique views and extra stories can cause missed or incorrect openings. It cannot infer hidden faces, arbitrary roof geometry, overhangs, real scale or pitch from one image. Check all dimensions on site before ordering. For an existing model, **View in Google Street View** opens an external panorama near the selected wall when available. That link sends the requested viewpoint and heading to Google. The planner does not import or analyze Google imagery. See [Street View policies](https://developers.google.com/maps/documentation/streetview/policies).
 
 ## Build directly from blueprints
 
