@@ -1,5 +1,11 @@
 # Release record
 
+## Building logo — December 18, 2026
+
+R1. The user-supplied building replaces the previous symbol in the planner header, shared viewer and browser tab. The standalone HTML includes the original PNG for offline use. Shared views reference the same image from the assets directory. No change to projects, estimates, reports or URL handling.
+
+PASS locally. All 40 suites passed. Browser checks verified the 64-pixel tab icon, header layouts at 21 widths between 320 and 1540 pixels, the downloaded image bytes, full planner, existing bookmarks and shared model with 326 panels. Hosted verification follows release. Restore the site at 294b6397ccfe2142c50a8d65b2a7e9aa10907187 to roll back.
+
 ## Get Your Sheet Together — December 18, 2026
 
 Plan your entire metal exterior in one place

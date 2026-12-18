@@ -44,5 +44,9 @@ const output=template.replace("<link rel=\"stylesheet\" href=\"vendor/leaflet.cs
 if(!output.includes('id="three-source"')||!output.includes('id="savePreview"'))throw Error('Planner template is missing its entry points.');
 const shared=sharedPage(output,poster);
 await mkdir(new URL('share/',root),{recursive:true});
-await writeFile(new URL('index.html',root),output);
+// Keep the planner download self-contained. The shared page uses one
+// cacheable asset for the gate, overview and full planner.
+const building=await readFile(new URL('assets/building.png',root));
+const standalone=output.replace('src="../assets/building.png"','src="data:image/png;base64,'+building.toString('base64')+'"');
+await writeFile(new URL('index.html',root),standalone);
 await writeFile(new URL('share/index.html',root),shared);

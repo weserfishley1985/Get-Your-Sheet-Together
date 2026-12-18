@@ -1,12 +1,12 @@
-#shareGate{position:fixed;inset:0;display:grid;place-items:center;padding:24px;background:#091c2d;z-index:9999}
+#shareGate{position:fixed;inset:0;display:grid;place-items:center;padding:clamp(12px,4vw,24px);background:#0b2031;z-index:9999}
 #shareGate>div{max-width:31rem}#shareBar .shareProject small{font-size:.75rem;letter-spacing:.12em;color:#5adaff;font-weight:650}
 #shareGate h1{font-size:1.75rem;margin:.7rem 0}#shareGate p{color:#bfd3e1;line-height:1.55}
 #shareGate[hidden],body.shareLocked>:not(#shareGate),body.overview>header,body.overview>#steps,body.overview>main>aside,body.overview .map-top,body.overview #trim3d,body:not(.overview)>#shareStats{display:none!important}
-#shareBar{display:flex;align-items:center;gap:10px;background:#091b2e;padding:14px 24px;border-bottom:1px solid #28455c}
+#shareBar{display:flex;align-items:center;gap:10px;background:#0b2031;padding:12px 24px;border-bottom:1px solid #28455c}
 #shareBar .shareProject{display:flex;align-items:center;gap:14px;margin-right:auto;min-width:0}
 body:not(.overview) #shareBar>.brand{display:none}
 body.overview #shareBar .shareProject{border-left:1px solid #375369;margin-left:9px;padding-left:18px}
-@media(max-width:1400px){#shareNote{display:none}}
+@media(max-width:1450px){#shareNote{display:none}}
 @media(min-width:881px) and (max-width:1160px){
  #shareBar button{padding:9px;font-size:.85rem}
  #shareBar button svg{display:none}
@@ -41,7 +41,7 @@ body.overview #threeHint{color:#bdd5e5;font-size:.875rem}
 }
 @media(min-width:881px) and (max-width:1050px){
  body.overview #shareBar{flex-wrap:wrap}
- body.overview #shareBar .shareProject{flex:1 1 calc(100% - 345px)}
+ body.overview #shareBar .shareProject{flex:1 1 calc(100% - 396px)}
  body.overview #shareBar button{flex:1}
 }
 @media(max-width:880px){
@@ -50,7 +50,7 @@ body.overview #threeHint{color:#bdd5e5;font-size:.875rem}
   #shareStats button{padding:9px}
   #shareBar{flex-wrap:wrap;gap:8px}
   #shareBar button{padding:9px 12px}
-  #shareBar .shareProject{flex:1 1 calc(100% - 315px);gap:10px}
+  #shareBar .shareProject{flex:1 1 calc(100% - 365px);gap:10px}
   #shareBar button{flex:1}
   #shareName{font-size:1.25rem}
 }
