@@ -8,7 +8,8 @@ import {detectRoofSections} from './dist/roof-sections.mjs';
 const origin={lat:45,lng:0},span=40;
 const roof=[165,170,180,255],grass=[58,112,44,255],foliage=[30,100,50,255];
 const middle=[[5.5,10.5]],end=[[0,5]],pair=[[1,6],[10,15]];
-function scene(runs=[],{degrees=0,reversed=false,gap=0,halo=0,depth=2,kind='roof',mode='both'}={}){
+function scene(runs=[],{degrees=0,reversed=false,gap=0,halo=0,depth=2,kind='roof',mode='both',
+ mainHeight=14,extraHeight=11,extraColor=roof}={}){
  const a=degrees*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
  const points=[[-8,-6],[8,-6],[8,6],[-8,6]].map(([x,y])=>unproject({x:c*x-s*y,y:s*x+c*y},origin));
  if(reversed)points.reverse();
@@ -20,8 +21,8 @@ function scene(runs=[],{degrees=0,reversed=false,gap=0,halo=0,depth=2,kind='roof
    const x=u*c+v*s,y=v*c-u*s;
    const main=Math.abs(x)<=8+halo&&Math.abs(y)<=6+halo;
    const extra=y< -6-gap&&runs.some(([left,right,d=depth])=>x+8>=left&&x+8<right&&y>=-6-gap-d);
-   const height=main?14:!extra?0:kind==='tree'?35:kind==='paving'?0:11;
-   const color=main?roof:!extra?grass:kind==='tree'?foliage:roof;
+   const height=main?mainHeight:!extra?0:kind==='tree'?35:kind==='paving'?0:extraHeight;
+   const color=main?roof:!extra?grass:kind==='tree'?foliage:extraColor;
    if(photo)data.set(color,4*i);
    else data[i]=height;
   }
@@ -64,6 +65,41 @@ for(const reversed of [false,true]){
 }
 detected('height only',middle,{mode:'height'});
 detected('strong contrast only',middle,{mode:'photo'});
+const metal=[68,86,104,255];
+detected('different roof material',middle,{extraColor:metal});
+detected('low canopy on taller wall',middle,{mainHeight:24,extraHeight:8,extraColor:metal});
+
+// Compact 2 x 1 m projections need two matching sensors. A single grid
+// alone cannot safely distinguish these from eaves, foliage or paving.
+const small=[[7,9,1]];
+for(const degrees of [0,11,25,33,47,58,71,86,90])for(const reversed of [false,true]){
+ const f=scene(small,{degrees,reversed});
+ const result=detectRoofSections(f.points,f.evidence);
+ assert.equal(result?.sections.length,1,'compact projection at '+degrees+'°');
+ const [s]=result.sections;
+ assert.equal(s.edge,reversed?2:0);
+ assert.ok(Math.abs(s.start-7)<.55&&Math.abs(s.end-9)<.55);
+ assert.ok(Math.abs(s.depth-1)<.3&&Math.abs(result.addedArea-2)<.55);
+ assert.ok(validPolygon(local(result.points)));
+ for(const options of [{mode:'height'},{mode:'photo'},{kind:'paving'},{kind:'tree'},
+  {extraColor:foliage},{gap:.5},{extraHeight:4.5}]){
+  const negative=scene(small,{degrees,reversed,...options});
+  assert.equal(detectRoofSections(negative.points,negative.evidence),null,
+   'compact false positive '+degrees+'° '+JSON.stringify(options));
+ }
+}
+for(const [runs,photoRuns] of [[small,[[7,9,2.5]]],[middle,[[5.5,10.5,4.5]]],[small,[[0,16,1]]]]){
+ const f=scene(runs);
+ f.evidence.photo=scene(photoRuns).evidence.photo;
+ assert.equal(detectRoofSections(f.points,f.evidence),null,'mismatched sensor boundaries');
+}
+{
+ const f=scene(middle);
+ f.evidence.heightGrid.data.fill(NaN);
+ assert.equal(detectRoofSections(f.points,f.evidence)?.sections.length,1,'missing lidar tile');
+ f.evidence.heightGrid.data.fill(0);
+ assert.equal(detectRoofSections(f.points,f.evidence),null,'lidar contradicts photo');
+}
 
 for(const [label,runs,options] of [
  ['no projection',[]],['neighbor across a gap',middle,{gap:1}],

@@ -4,6 +4,18 @@ Plan your entire metal exterior in one place
 
 Build a 3D exterior from blueprints or house photos, or trace the roof over aerial imagery. Choose roof and wall panels, review openings and masonry, then download cut lists and project reports.
 
+## Fine-tune an automatic outline
+
+Find the address, choose **Auto-outline** and click inside the roof. Check the selected property before accepting it. Use **Original** to compare the mapped footprint with the suggested outline. **Fine-tune** opens a temporary editor in either map workflow.
+
+- **Outline** moves the roof with its center handle or fixed steps in inches. Extend or inset every edge by the step, rotate the roof or drag a corner. Corner drags normally move the adjoining edges together. Free corner mode permits non-square outlines.
+- **Edge** selects one side by number or by tapping the boundary. Move the blue handle, enter an inward or outward step, or calibrate the whole outline by entering one measured horizontal edge length in feet and using **Scale whole roof**. This rescales both dimensions equally. Use **Add projection or recess** to enter a distance from the first corner, width and signed depth in feet. A negative depth creates a recess. Short sections, strong shadows and trees may hide an edge or create a false one. Suggested per-edge moves need your approval.
+- **Roof** compares automatic, hip, flat and both gable directions. Set a common rise per 12 and eave height in feet. Some multi-wing roofs have no continuous gable solution for a given direction. The preview discloses when it uses a single ridge clipped to the perimeter. Complex roofs may need individually drawn planes or changes in the main editor.
+
+Switch the background between Esri imagery and available independent imagery or Oregon lidar. The lidar view is relative, and trees also appear as high points. The layers can represent different dates and locations. The Google test opens these same independent editing layers. The app does not extract Google map pixels. Zoom in to separate nearby handles. **Original** and **Roof lines** control the comparison overlays.
+
+**Undo edit** steps through local adjustments. **Reset** restores the opening preview. Close the editor to discard pending edits, or choose **Apply preview** to return to the map. Then select **Build 3D** for a draft or **Use outline** for a guide. A guide remains available when the planner cannot join the planes. Changes to a guide alone do not rebuild an existing model. Save any prior work before replacement. Check measured lengths, eaves, overhangs and roof breaks on site.
+
 ## Build from exterior photos
 
 Choose **Build from photos**. In the shared viewer, open **Full planner** first. Select up to eight JPEG, PNG or WebP photos, each up to 24 MB and 56 megapixels. Use photos you took or have permission to analyze. Stand square to each wall and include both sides, the eave and the ground.

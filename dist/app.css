@@ -271,3 +271,76 @@
  #phBottom .ph-note{font-size:11px}
  .ph-row{gap:4px}
 }
+
+/* Auto-outline correction preview */
+#tuneOutline{color:#8beaff;border-color:#40b6da;background:#0e3d51}
+#outlineReview .outline-actions{flex-wrap:wrap;flex:0 1 100%;min-width:0;gap:5px}
+#outlineReview:has(#buildOutline3D:not([hidden])) .outline-actions{flex:0 0 auto;display:flex;flex-wrap:nowrap}
+#outlineReview .outline-actions button{flex:1 1 58px;padding-inline:4px;min-width:0;line-height:1.2}
+#outlineReview{max-height:calc(100% - 48px);overflow:auto}
+#outlineTuner{box-sizing:border-box;background:#0d2436;color:#f0f8ff;width:min(1060px,96vw);max-width:96vw;max-height:96dvh;padding:0 16px 12px;overflow:auto;font-size:14px;line-height:1.45}
+#outlineTuner [hidden]{display:none!important}
+.ot-title,.ot-foot,.ot-legend,.ot-tabs,.ot-arrows{display:flex;align-items:center;gap:7px}
+.ot-title{padding:10px 0;justify-content:space-between}
+.ot-title h2{font-size:21px;margin:0}
+#outlineTuner button,#outlineTuner select,#outlineTuner input:not([type=checkbox]){font-size:14px;min-height:38px;padding:7px;margin:0;line-height:1.25;min-width:0}
+#outlineTuner #otCancel{width:38px}
+#outlineTuner #otBase{width:auto;max-width:42%;margin:0 0 0 auto;color:#98edff}
+#otMap .leaflet-image-layer{max-width:none!important}
+#outlineTuner :focus-visible{outline:2px solid #ffe074;outline-offset:2px}
+.ot-work{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:14px;height:min(68dvh,610px);min-height:340px}
+.ot-picture{display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0;min-width:0;gap:6px}
+#otMap{width:100%;height:100%;min-height:0;isolation:isolate;background-color:#142c3f;border-radius:8px;border:1px solid #476883}
+#otMap .leaflet-control-attribution{font-size:10px;overflow-wrap:anywhere;max-width:min(50vw,440px)}
+#otMap .leaflet-control-attribution a{color:#066393}
+#otMap .leaflet-top{top:0}
+#otMap .ot-handle{display:grid;place-items:center;color:#061d30;font:700 13px/1 system-ui;cursor:grab}
+#otMap .ot-handle span{display:grid;place-items:center;width:17px;height:17px;border-radius:50%;border:2px solid #09273e;box-shadow:0 1px 4px #0009;background:#ffe074}
+#otMap .ot-end span{width:26px;height:26px}
+#otMap .ot-shift span,#otMap .ot-slide span{width:32px;height:32px;color:#062334;background:#6deaff;font-size:20px;border-radius:9px}
+#otMap .ot-shift span{font-size:24px}
+#otMap .ot-handle:active{cursor:grabbing}
+.ot-legend{font-size:12px;justify-content:center;flex-wrap:wrap;gap:5px 11px}
+.ot-legend span:nth-child(1){color:#ffe074}
+.ot-legend span:nth-child(2){color:#ffc44d}
+.ot-legend span:nth-child(3){color:#39cbff}
+.ot-legend span:nth-child(4){color:#ff93aa}
+.ot-fields{overflow:auto;scrollbar-color:#3a6580 #0c2539;padding:0 4px 8px 1px}
+.ot-tabs{position:sticky;top:0;background:#0d2436;z-index:2;padding:2px 0 8px}
+.ot-tabs button{flex:1}
+.ot-tabs button[aria-pressed=true]{border-color:#57dff5;background:#11435b;color:#91edff}
+#outlineTuner label{display:block;color:#c0dae9;font-size:13px;margin:0;min-width:0}
+#outlineTuner .ot-check,#outlineTuner .ot-legend label{display:flex;align-items:center;gap:5px}
+#outlineTuner input[type=checkbox]{margin:0;width:17px;height:17px;accent-color:#5edcf5}
+#outlineTuner input:not([type=checkbox]),#outlineTuner select{width:100%;display:block;margin-top:3px}
+#outlineTuner p{font-size:13px;color:#b6cfde;line-height:1.48;margin:4px 0 10px}
+.ot-pair,.ot-trio{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;align-items:end;margin:10px 0}
+.ot-trio{grid-template-columns:repeat(3,minmax(0,1fr))}
+.ot-arrows{grid-column:span 2;gap:4px}
+#outlineTuner .ot-arrows button{flex:1;min-height:40px;font-size:19px}
+#otHint{background:#113348;padding:7px;border-radius:6px;margin-top:6px}
+#outlineTuner #otHint button{margin:2px;color:#8ce8ff;font-size:12px}
+#otBump{padding:10px 0;border-block:1px solid #3a5a70}
+#otBump summary{cursor:pointer;color:#85e9ff;font-weight:650}
+#otBump p{margin-top:9px}
+#otSummary{padding:10px;margin-top:12px;font-size:13px;color:#c9f5ff;background:#102f44;border-left:3px solid #40c9e8;border-radius:4px}
+#otWarn{color:#ffcf82;margin-top:5px}
+.ot-foot{padding-top:9px;margin-top:6px;border-top:1px solid #345369}
+#outlineTuner #otApply{margin-left:auto;padding-inline:17px;min-height:42px;font-weight:700}
+@media(max-width:760px){
+ #outlineTuner{padding:0 9px 8px;max-height:99dvh;width:100vw;max-width:100vw}
+ .ot-title{padding:5px 0}
+ .ot-title h2{font-size:18px}
+ .ot-work{grid-template-columns:minmax(0,1fr);height:73dvh;grid-template-rows:53% minmax(0,1fr);gap:8px}
+ .ot-legend{gap:3px 6px;font-size:11px}
+ #outlineTuner .ot-legend label{font-size:11px}
+ #outlineTuner #otApply{padding-inline:9px}
+ #outlineTuner .ot-foot button{font-size:13px;padding-inline:5px}
+ #otMap .leaflet-control-attribution{max-width:74vw;font-size:9px}
+ .ot-fields{padding:0 4px 10px}
+ #outlineReview .outline-actions button{font-size:12px}
+ .ot-foot{gap:4px}
+}
+@media(max-height:520px){
+ .ot-work{grid-template-columns:minmax(0,1fr) minmax(235px,42%);min-height:255px;height:65dvh;grid-template-rows:minmax(0,1fr)}
+}

@@ -32,6 +32,26 @@ function edgeFrame(xy,i,sign){
  return {length,at};
 }
 
+// An attached canopy can have different metal or lighting from the main
+// roof. Find its outside edge from the photo alone, before comparing with
+// lidar. Require a continuous non-vegetated strip starting at the wall.
+function attachedEdge(c){
+ const samples=[.125,.375,.625].map(c);
+ if(samples.some(v=>!v||green(v)))return NaN;
+ const tone=[0,1,2].map(i=>median(samples.map(p=>p[i])));
+ if(samples.some(v=>difference(v,tone)>19))return NaN;
+ for(let d=.875;d<7;d+=step){
+  const v=c(d);
+  if(!v)return NaN;
+  if(green(v)||difference(v,tone)>24){
+   const after=[0,.25,.5,.75].map(delta=>c(d+delta));
+   if(after.filter(p=>p&&difference(p,tone)>=28).length<3)return NaN;
+   return d-step/2;
+  }
+ }
+ return NaN;
+}
+
 // Each perpendicular scan must be connected across the wall. The first gap
 // stops the scan even if a similarly colored or tall object lies beyond it.
 function scan(edge,s,{heightGrid,photo,span}){
@@ -54,8 +74,11 @@ function scan(edge,s,{heightGrid,photo,span}){
    }
   }
  }
+ const attached=photo&&heightGrid?attachedEdge(c):NaN;
  if(ref>=6&&ref<160){
-  const threshold=Math.max(5.5,ref*.53),top=ref+Math.max(3.5,.16*ref);
+  // Permit a low awning beneath a taller story only if an independent
+  // photo boundary exists. Matching distances are checked below.
+  const threshold=Math.max(5.5,Math.min(ref*.53,attached>=.75?7.5:Infinity)),top=ref+Math.max(3.5,.16*ref);
   const roof=[];
   for(let d=-step;d<8;d+=step){
    const value=h(d);
@@ -74,7 +97,7 @@ function scan(edge,s,{heightGrid,photo,span}){
    if(d>=.25)roof.push(value);
   }
  }
- return {s,optical,beyond,raised,level,ref,obscured};
+ return {s,optical,beyond,raised,level,ref,obscured,attached};
 }
 
 function scanEdge(edge,grid){
@@ -84,10 +107,14 @@ function scanEdge(edge,grid){
 
 // Look for a step along a wall, not just an offset between surveys.
 // Aerial-only picks require a more distinct and longer outside boundary.
-function projections(rows,edge,{heightGrid,photo}){
- const useHeight=!!heightGrid, stride=edge.length/rows.length;
+function projections(rows,edge,{heightGrid,photo},compact=false){
+ // A whole wall can fall in a no-data tile. Zero heights, by contrast,
+ // are evidence of ground and must still veto roof-colored paving.
+ const useHeight=!!heightGrid&&rows.some(r=>Number.isFinite(r.ref)),stride=edge.length/rows.length;
+ if(compact&&(!useHeight||!photo))return [];
  const depthOf=r=>useHeight?r.raised:r.optical;
- const supports=r=>useHeight?r.raised>=1.1:r.optical>=1.3&&r.beyond>=25;
+ const paired=r=>r.raised>=.8&&r.attached>=.75&&Math.abs(r.raised-r.attached)<=.5&&r.level>=6;
+ const supports=r=>compact?paired(r):useHeight?r.raised>=1.1:r.optical>=1.3&&r.beyond>=25;
  const runs=[];
  for(let i=0;i<rows.length;i++){
   if(!supports(rows[i]))continue;
@@ -104,18 +131,27 @@ function projections(rows,edge,{heightGrid,photo}){
    i=j;
   }
   const portion=rows.slice(first,i+1),width=portion.length*stride,depth=median(values);
-  if(width<(useHeight?2.25:3)||depth>6||width*depth<3.5||width<depth*.8||
+  if(width<(compact?1.4:useHeight?2.25:3)||depth>6||width*depth<(compact?1.2:3.5)||width<depth*.8||
      values.length<.8*portion.length||values.filter(d=>Math.abs(d-depth)<=.5).length<.75*values.length)continue;
-  const flush=group=>group.filter(r=>depthOf(r)<=Math.min(.85,depth-.75)).length>=2;
+  const flush=group=>group.filter(r=>depthOf(r)<=Math.min(.85,depth-.75)&&
+   (!compact||!Number.isFinite(r.attached)||Math.abs(r.attached-depth)>.5)).length>=2;
   const before=flush(rows.slice(Math.max(0,first-5),first));
   const after=flush(rows.slice(i+1,i+6));
   if(!before&&!after)continue;
-  if(useHeight){
+  if(useHeight&&photo&&depth<1.25&&median(portion.map(r=>r.attached))<1)continue;
+  if(compact){
+   // Small features have fewer independent samples. Require both returns,
+   // a consistent height and a second boundary in the photo. Keep the
+   // original, stricter size rules for every single-source detection.
+   if((first>1&&!before)||(i<rows.length-2&&!after)||values.length<4)continue;
+   const level=median(portion.map(r=>r.level));
+   if(portion.filter(r=>paired(r)&&Math.abs(r.level-level)<=1.75&&Math.abs(r.attached-depth)<=.5).length<.8*portion.length)continue;
+  }else if(useHeight){
    const level=median(portion.map(r=>r.level));
    if(!Number.isFinite(level)||portion.filter(r=>Math.abs(r.level-level)<=2.5).length<.76*values.length)continue;
    // Check the second survey where available. A hedge or a tree often
    // continues past the roof at a similar height but changes color abruptly.
-   if(photo&&portion.filter(r=>r.optical>=.8&&Math.abs(r.optical-depth)<=.9).length<.55*portion.length)continue;
+   if(photo&&portion.filter(r=>paired(r)||(r.optical>=.8&&Math.abs(r.optical-depth)<=.9&&r.level>=r.ref*.53)).length<.55*portion.length)continue;
   }else{
    if((first>1&&!before)||(i<rows.length-2&&!after))continue;
    if(median(portion.map(r=>r.beyond))<30)continue;
@@ -183,7 +219,12 @@ export function detectRoofSections(points,evidence){
   const edge=edgeFrame(xy,i,sign);
   if(edge.length<3.5||edge.length>120)continue;
   const rows=scanEdge(edge,evidence);
-  for(const s of projections(rows,edge,evidence)){
+  const runs=projections(rows,edge,evidence);
+  for(const candidate of projections(rows,edge,evidence,true)){
+   if(!runs.some(r=>candidate.start<r.end&&candidate.end>r.start))runs.push(candidate);
+  }
+  runs.sort((a,b)=>a.start-b.start);
+  for(const s of runs){
    const {start,end,depth}=s;
    const corners=[edge.at(start,0),edge.at(start,depth),edge.at(end,depth),edge.at(end,0)];
    proposed.push({...s,edge:i,length:edge.length,corners});

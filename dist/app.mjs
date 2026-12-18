@@ -1,3 +1,4 @@
+import {tuneRoof} from './outline-tuner.mjs';
 import {inferAerialRoof} from './aerial-roof.mjs';
 import {buildAerialModel} from './aerial-model.mjs';
 import {setupGoogleTest} from './google-test.mjs';
@@ -29,7 +30,7 @@ const colors={Unlabeled:'#dfeeff',Ridge:'#ffc44d',Hip:'#39cbff',Valley:'#ff7e91'
 const num=(n,d=0)=>n.toLocaleString('en-US',{maximumFractionDigits:d}),feet=n=>{let inches=Math.round(n*12);return `${Math.floor(inches/12)}′ ${inches%12}″`};
 let wallPanelControls,roofCatalog,wallCatalog;
 let state=createProjectState(),selected=null,selectedOutline=null,selectedEdge=null,step=1,tool='pan',draft=[],draftTargets=[],history=[],edgeType='Eave',view='map',locked=false,viewer=null,summary=null,pendingCamera=null;
-const map=L.map('map',{center:[44.9385,-123.0303],zoom:18,maxZoom:23,minZoom:3,doubleClickZoom:false,zoomControl:true});
+const map=L.map('map',{center:[44.9385,-123.0303],zoom:18,maxZoom:23,minZoom:3,zoomAnimation:false,doubleClickZoom:false,zoomControl:true});
 async function generateHouse(){try{const width=+$('#houseWidth').value,depth=+$('#houseDepth').value,pitch=+$('#housePitch').value,wallHeight=+$('#wallHeight').value;if(state.faces.length&&!(await confirmReplacement('Replace the existing roof planes with this house? You can restore them with Undo.','Replace roof planes')))return;const center=map.getCenter(),origin={lat:center.lat,lng:center.lng},template=gableHouseTemplate({widthFeet:width,depthFeet:depth,pitch,eaveHeight:wallHeight}),toGeo=point=>unproject(point,origin),part={id:crypto.randomUUID(),name:'Main house',wallHeight:template.wallHeight,footprint:template.footprint.map(toGeo)};checkpoint();state.origin=origin;state.outlines=[];state.faces=template.faces.map(face=>({...face,id:crypto.randomUUID(),points:face.points.map(toGeo)}));state.wallFinishes=(state.wallFinishes||[]).filter(f=>(state.walls||[]).some(w=>w.id===f.wallId));state.wallOpenings=(state.wallOpenings||[]).filter(o=>(state.walls||[]).some(w=>w.id===o.wallId));state.building={kind:'multi-gable',parts:[part]};selected=state.faces[0].id;selectedOutline=null;selectedEdge=null;draft=[];draftTargets=[];$('#dialog').close();fit();render();updateEditor();toast('Editable gable house generated from typed dimensions. Drag corners or edit lines and pitches anytime.')}catch(err){toast(err.message)}}
 function addBuildingPart(){try{const name=$('#partType').value,width=+$('#partWidth').value,depth=+$('#partDepth').value,pitch=+$('#partPitch').value,wallHeight=+$('#partWallHeight').value,x=+$('#partX').value,y=+$('#partY').value,origin=state.origin||map.getCenter(),template=gableHouseTemplate({widthFeet:width,depthFeet:depth,pitch,eaveHeight:wallHeight,centerXFeet:x,centerYFeet:y,name}),toGeo=point=>unproject(point,origin),part={id:crypto.randomUUID(),name,wallHeight:template.wallHeight,footprint:template.footprint.map(toGeo)};checkpoint();state.origin=origin;state.faces.push(...template.faces.map(face=>({...face,id:crypto.randomUUID(),points:face.points.map(toGeo)})));const legacy=state.building?.footprint?[{id:'building-0',name:'Main house',wallHeight:state.building.wallHeight,footprint:state.building.footprint}]:[];state.building={kind:'multi-gable',parts:[...(state.building?.parts||legacy),part]};selected=state.faces.at(-1).id;$('#dialog').close();fit();render();updateEditor();toast(`${name} section added. Drag it into place or edit its roof planes and edges anytime.`)}catch(err){toast(err.message)}}
 const tiles=createAerialTiles(L,{maxNativeZoom:21,maxZoom:23,crossOrigin:true,attribution:'Imagery © Esri, Vantor, Earthstar Geographics, GIS User Community'});
@@ -259,13 +260,17 @@ function describeFootprint(hit,source,click){
  const replace=sample||distant;
  if(!dupe&&!replace&&state.outlines.length>=20)return {error:'This project already contains 20 outlines'};
  const size=area(hit.points.map(p=>project(p,click)))/(FT*FT);
- const label=source.id==='trace'?'Traced rectangle':hit.inside?'Mapped footprint':'Nearby building · check selection';
+ const label=hit.tuned?'Adjusted outline':hit.alignment?'Aligned outline':source.id==='trace'?'Traced rectangle':hit.inside?'Mapped footprint':'Nearby building · check selection';
  const count=hit.sections?.length||0;
  const added=count?' · '+count+' added section'+(count===1?'':'s'):'';
  let draft=null;
- try{draft=inferAerialRoof(hit.points,hit.evidence);}catch{/* The tracing guide remains available. */}
+ try{draft=inferAerialRoof(hit.points,hit.evidence,hit.tuning);}catch{/* The tracing guide remains available. */}
+ const changes=[];
+ if(hit.alignment&&!hit.tuned)changes.push(hit.alignment.adjustedEdges+(hit.alignment.adjustedEdges===1?' edge':' edges')+' shifted by up to '+Math.ceil(hit.alignment.maxShift/FT*12)+' in');
+ if(hit.tuned)changes.push('Preview adjusted by hand');
+ if(draft&&changes.length)draft={...draft,note:changes.join('. ')+'. '+draft.note};
  const estimate=draft?aerialEstimate(draft):'';
- const detailCredit=count&&hit.detailSource?' · '+hit.detailSource:draft?.basis==='lidar'?' · DOGAMI lidar':
+ const detailCredit=(count||hit.alignment||hit.tuned)&&hit.detailSource?' · '+hit.detailSource:draft?.basis==='lidar'?' · DOGAMI lidar':
   draft?.basis==='imagery'?(hit.evidence.imagery==='osip'?' · OSIP':' · USGS NAIP'):'';
  const notice=dupe?'This guide is already in the project.':replace?(sample?'Replaces the sample and its edits. Undo is available.':'Far from your work. Start a new project or cancel. Undo is available.'):'';
  const advice=count?('Check the cyan addition'+(count===1?'':'s')+' and overhangs. '+notice).trim():notice||'Check the shape and overhangs before tracing.';
@@ -277,7 +282,7 @@ function selectExistingOutline(dupe){
  setTool('pan');updateEditor();focusOutline(dupe.points,false);
  autoStatus('This outline is already in your project');
 }
-function showFootprint(hit,source,click,enhanced=hit.originalPoints&&hit.sections?.length?hit:null){
+function showFootprint(hit,source,click,enhanced=hit.originalPoints?hit:null){
   const info=describeFootprint(hit,source,click);
   if(info.dupe&&!enhanced&&!info.draft)return selectExistingOutline(info.dupe);
   if(info.error){
@@ -303,8 +308,8 @@ function showFootprint(hit,source,click,enhanced=hit.originalPoints&&hit.section
   $('#roofEstimate').textContent=info.estimate||'Complex outline. Use the guide and draw the roof planes in Plan.';
   const toggle=$('#toggleSections');
   toggle.hidden=!enhanced;
-  toggle.textContent=withSections?'Original':'With sections';
-  toggle.title=withSections?'Show the original mapped footprint':'Show the outline with suggested roof sections';
+  toggle.textContent=hit===enhanced?'Original':enhanced?.tuned?'Adjusted':enhanced?.sections?.length?'With sections':'Aligned';
+  toggle.title=hit===enhanced?'Show the original mapped footprint':'Show suggested or adjusted edges';
   $('#outlineArea').textContent=info.area;
   $('#outlineSource').hidden=!source.info;
   if(source.info){
@@ -318,10 +323,17 @@ function showFootprint(hit,source,click,enhanced=hit.originalPoints&&hit.section
   // Preserve zoom and position while comparing the two outlines.
   if(firstPreview)focusOutline(hit.points,true);
 }
+$('#tuneOutline').onclick=()=>{
+ const initial=review;
+ if(!initial||initial.base!==state||view!=='map'||tool!=='auto')return;
+ tuneRoof(initial,describeFootprint,info=>{
+  if(review===initial&&info.base===state)showFootprint(info.hit,info.source,info.click);
+ });
+};
 $('#toggleSections').onclick=()=>{
  if(!review?.enhanced||review.base!==state||view!=='map'||tool!=='auto')return;
  const {enhanced,hit,source,click}=review;
- const next=hit===enhanced?{...hit,points:hit.originalPoints,originalPoints:null,sections:[]}:enhanced;
+ const next=hit===enhanced?{...hit,points:hit.originalPoints,originalPoints:null,sections:[],alignment:null,tuning:undefined,tuned:false,detailSource:null}:enhanced;
  showFootprint(next,source,click,enhanced);
 };
 $('#retryOutline').onclick=()=>{
@@ -455,7 +467,7 @@ function navigateStep(n){
 }
 document.querySelectorAll('#steps button').forEach(b=>b.onclick=()=>navigateStep(+b.dataset.step));
 $('#next').onclick=()=>step===5?save():navigateStep(step+1);
-function fit(){const all=[...(state.outlines||[]),...state.faces,...(state.walls||[]).map(w=>({points:[w.a,w.b]}))];if(!all.length)return toast('Create an outline or draw a roof plane first.');map.fitBounds(L.latLngBounds(all.flatMap(f=>f.points.map(lat))),{padding:[75,80],maxZoom:22});if(view==='three')render3D(true)}$('#fit').onclick=fit;
+function fit(){const all=[...(state.outlines||[]),...state.faces,...(state.walls||[]).map(w=>({points:[w.a,w.b]}))];if(!all.length)return toast('Create an outline or draw a roof plane first.');map.fitBounds(L.latLngBounds(all.flatMap(f=>f.points.map(lat))),{padding:[75,80],maxZoom:22,animate:false});if(view==='three')render3D(true)}$('#fit').onclick=fit;
 $('#lock').onclick=()=>{locked=!locked;for(const name of ['dragging','scrollWheelZoom','touchZoom','doubleClickZoom','boxZoom','keyboard'])if(map[name])map[name][locked?'disable':'enable']();map.doubleClickZoom.disable();$('#lock').textContent=locked?'Unlock map':'Lock map';$('#lock').classList.toggle('active',locked);toast(locked?'Map fixed in place. Roof points remain editable.':'Map navigation enabled.')};
 let searchSerial=0,suggestTimer=null,suggestions=[];
 function setSearchOpen(open){$('#address').setAttribute('aria-expanded',String(open));$('#searchResults').classList.toggle('open',open)}
@@ -881,6 +893,6 @@ if(!$('#shareBar'))setupGoogleTest({
   if(tool==='auto')setTool('pan');
   return true;
  },
- describe:describeFootprint,
+ describe:describeFootprint,tune:tuneRoof,
  accept:(info,place,build)=>build?void acceptRoofDraft(info,place):acceptFootprint(info,true,place)
 });

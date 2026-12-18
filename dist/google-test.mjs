@@ -3,7 +3,7 @@ import {pickFootprint} from './footprint-geometry.mjs';
 
 // Key entry, Google scripts and their map live only in the temporary test frame.
 // The planner owns the public-record lookup. The frame cannot supply a polygon.
-export function setupGoogleTest({button,position,prepare,describe,accept}){
+export function setupGoogleTest({button,position,prepare,describe,tune,accept}){
  const origin=location.origin;
  let dialog=null;
  function launch(){
@@ -17,7 +17,7 @@ export function setupGoogleTest({button,position,prepare,describe,accept}){
   frame.title='Google Maps satellite test';
   frame.referrerPolicy='origin';
   const path=location.pathname.endsWith('/dist/index.html')||location.pathname.endsWith('/dist/')?'../maps-test.html':'maps-test.html';
-  frame.src=new URL(path+'?model=1',location.href).href;
+  frame.src=new URL(path+'?model=2',location.href).href;
   dialog=document.createElement('dialog');
   dialog.id='googleMapTest';
   dialog.setAttribute('aria-label','Test Google Maps');
@@ -57,6 +57,7 @@ export function setupGoogleTest({button,position,prepare,describe,accept}){
    const credit=source.credit+(info.detailCredit||'');
    preview={id,previewId,info,alternative,address};
    send('preview',{id,previewId,points:hit.points,sections:hit.sections?.map(s=>s.points)||[],
+    variant:hit.originalPoints?'Original':alternative?.hit.tuned?'Adjusted':alternative?.hit.sections?.length?'With sections':'Aligned',
     canSwitch:Boolean(alternative),area:info.area,inside:hit.inside,button:info.button,
     lines:info.lines,canBuild:Boolean(info.draft),estimate:info.draft?info.estimate:'',
     advice:info.advice,credit,info:source.info});
@@ -79,8 +80,8 @@ export function setupGoogleTest({button,position,prepare,describe,accept}){
      return;
     }
     const info=describe(hit,source,click);
-    const original=hit.originalPoints&&hit.sections?.length
-     ?describe({...hit,points:hit.originalPoints,originalPoints:null,sections:[]},source,click):null;
+    const original=hit.originalPoints
+     ?describe({...hit,points:hit.originalPoints,originalPoints:null,sections:[],alignment:null,detailSource:null},source,click):null;
     const address=point(place?.point)&&typeof place.address==='string'?{point:point(place.point),address:place.address.slice(0,300)}:null;
     if(info.error){
      if(original&&!original.error)show(id,original,null,address);
@@ -100,6 +101,16 @@ export function setupGoogleTest({button,position,prepare,describe,accept}){
      if(!matches(data)||!preview.alternative)return;
      const {id,info,alternative,address}=preview;
      show(id,alternative,info,address);
+     break;
+    }
+    case 'fineTune':{
+     if(!matches(data)||!tune)return;
+     const original=preview;
+     tune(original.info,describe,adjusted=>{
+      if(preview!==original||dialog!==current)return;
+      const mapped=original.info.hit.originalPoints?original.alternative:original.info;
+      show(original.id,adjusted,mapped,original.address);
+     });
      break;
     }
     case 'build3D':

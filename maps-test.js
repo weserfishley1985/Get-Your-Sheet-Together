@@ -74,7 +74,7 @@ function draw(data){
  byId('source').href=data.info;
  const variant=byId('variant');
  variant.hidden=!data.canSwitch;
- variant.textContent=enhanced?'Original':'With sections';
+ variant.textContent=data.variant||(enhanced?'Original':'With sections');
  variant.disabled=false;
  byId('accept').disabled=false;
  byId('accept').textContent=data.button;
@@ -120,6 +120,9 @@ function choosePreview(action){
  byId('accept').disabled=byId('variant').disabled=byId('build3D').disabled=true;
  send(action,{id,previewId});
 }
+byId('fineTune').onclick=()=>{
+ if(previewId!==null&&!byId('accept').disabled)send('fineTune',{id,previewId});
+};
 byId('variant').onclick=()=>choosePreview('switch');
 byId('accept').onclick=()=>choosePreview('accept');
 byId('build3D').onclick=()=>choosePreview('build3D');

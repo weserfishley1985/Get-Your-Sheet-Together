@@ -1,4 +1,6 @@
 import {loadRoofEvidence} from './roof-evidence.mjs';
+import {alignRoofOutline} from './roof-alignment.mjs';
+import {inferAerialRoof} from './aerial-roof.mjs';
 import {detectRoofSections} from './roof-sections.mjs';
 import {readBuildingTile} from './footprint-pmtiles.mjs';
 import {buildingsFromTile} from './footprint-vector.mjs';
@@ -198,9 +200,16 @@ export async function findRoofOutline(click,pick,options={}){
   // Kept only for the lifetime of this preview, never copied into a project.
   if(grid)result.hit={...result.hit,evidence:grid};
   const detail=detectRoofSections(originalPoints,grid);
-  if(detail){
+  const initial=detail?.points||originalPoints;
+  let alignment=null;
+  try{
+   alignment=alignRoofOutline(initial,grid);
+   // Keep a buildable starting outline if automatic shifts lose a junction.
+   if(alignment&&!inferAerialRoof(alignment.points,grid)&&inferAerialRoof(initial,grid))alignment=null;
+  }catch{alignment=null;}
+  if(detail||alignment){
    const layers=[grid.heightGrid&&'DOGAMI lidar',grid.imagery==='osip'?'OSIP':grid.imagery==='naip'?'USGS NAIP':null].filter(Boolean);
-   const hit={...result.hit,...detail,originalPoints,detailSource:layers.join(' + ')};
+   const hit={...result.hit,...detail,points:alignment?.points||initial,alignment,originalPoints,detailSource:layers.join(' + ')};
    return {...result,hit};
   }
  }catch{

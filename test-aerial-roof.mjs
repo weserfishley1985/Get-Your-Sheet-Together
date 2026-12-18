@@ -5,6 +5,7 @@ import {createProjectState,parseProject} from './dist/project.mjs';
 import {FT,area,distance,junctionReport,planeData,project,roofEdgeKey,summarize,
  unproject,validPolygon,vertexJunctionReport} from './dist/geometry.mjs';
 import {roofTrimLayout} from './dist/roof-trim.mjs';
+import {getWalls} from './dist/walls.mjs';
 
 const origin={lat:45,lng:0},span=40;
 const rect=[[-10,-6],[10,-6],[10,6],[-10,6]];
@@ -154,5 +155,100 @@ assert.equal(inferAerialRoof(missing.points,missing.evidence).basis,'assumed');
 const {points:[a,b,c,d]}=fixture(rect,null,0,false);
 for(const bad of [null,[],[a,b],[a,b,a],[a,c,b,d],[a,b,{lat:NaN,lng:0},d],[a,b,{lat:91,lng:0},d]]){
  assert.equal(inferAerialRoof(bad,null),null);
+}
+
+// Overrides use the measured footprint, including after rotation and a
+// reversed winding. A contrary height grid cannot override explicit values.
+for(const shape of ['gable-long','gable-short','hip','flat']){
+ for(const ring of [rect,ell,courtyard]){
+  const {points,evidence}=fixture(ring,ring===rect?'gable':null,23.78,true);
+  const options={shape,pitch:shape==='flat'?0:7.125,eave:14.375};
+  const draft=inferAerialRoof(points,evidence,options);
+  assert.equal(draft?.shape,shape);
+  assert.equal(draft.pitch,options.pitch);
+  assert.equal(draft.wallHeight,options.eave);
+  assert.equal(draft.basis,'manual');
+  const state=buildAerialModel(createProjectState(),draft);
+  const {faces,origin:base}=parseProject(JSON.stringify(state));
+  assert.ok(faces.every(f=>f.pitch===options.pitch&&new Set(f.points.map(p=>p.lat+','+p.lng)).size===f.points.length));
+  assert.ok([...junctionReport(faces,base,.001),...vertexJunctionReport(faces,base,.001)].every(j=>j.status==='aligned'));
+  assert.deepEqual(roofTrimLayout({...state,trim:{ridgeCap:true}}).warnings,[]);
+  close(summarize(faces,base,state.settings).flat*FT**2,area(points.map(p=>project(p,base))),.05,'override coverage');
+  if(shape.startsWith('gable')){
+   assert.ok(draft.counts.ridge>0&&draft.counts.hip===0);
+   if(ring===rect){
+    assert.equal(faces.length,2);
+    const first=planeData(faces[0],base),i=faces[0].edges.indexOf('Ridge');
+    close(distance(first.points[i],first.points[(i+1)%first.points.length]),shape==='gable-long'?20:12,.01,'ridge axis');
+   }else assert.ok(draft.counts.valley>0);
+  }else if(shape==='flat')assert.equal(faces.length,1);
+  else assert.ok(draft.counts.hip>0);
+ }
+}
+const {points,evidence}=fixture(rect,'gable',0,false);
+assert.equal(inferAerialRoof(points,evidence,{pitch:0}).shape,'flat');
+assert.equal(inferAerialRoof(points,evidence,{pitch:8}).shape,'gable-long');
+assert.equal(inferAerialRoof(points,evidence,{eave:12.85}).wallHeight,12.85);
+assert.equal(inferAerialRoof(points,evidence,{shape:'flat'}).pitch,0);
+assert.equal(inferAerialRoof(points,evidence,{shape:'hip'}).counts.hip,4);
+for(const bad of [null,{shape:'unknown'},{shape:'flat',pitch:4},{shape:'hip',pitch:0},
+ {shape:'gable-long',pitch:0},{pitch:-1},{pitch:25},{pitch:NaN},{pitch:'4'},
+ {eave:null},{eave:0},{eave:-1},{eave:201},{eave:Infinity}]){
+ assert.equal(inferAerialRoof(points,evidence,bad),null);
+}
+assert.equal(inferAerialRoof([a,b,d],null,{shape:'gable-short'}),null);
+
+// Shallow dual slopes need both end regions to be evaluated together.
+for(const shape of ['gable-long','gable-short','shed']){
+ const {points,evidence}=fixture(rect,'hip',0,false);
+ const grid=evidence.heightGrid;
+ for(let i=0;i<grid.data.length;i++){
+  if(!grid.data[i])continue;
+  const x=(i%80+.5)/2-20,y=(Math.floor(i/80)+.5)/2-20;
+  const run=shape==='shed'?x+10:shape==='gable-short'?10-Math.abs(x):6-Math.abs(y);
+  grid.data[i]=12+run*(shape==='shed'?.5:.75)/12/FT;
+ }
+ const roof=inferAerialRoof(points,evidence);
+ assert.equal(roof.shape,shape);
+ assert.equal(roof.basis,'lidar');
+ if(shape==='shed')assert.equal(roof.counts.ridge,0);
+}
+// Photo-only support also checks the short ridge. A gradual tonal gradient
+// and an out-of-frame sample are insufficient evidence for a ridge.
+for(const sharp of [false,true]){
+ const width=160,data=new Uint8ClampedArray(4*width*width);
+ for(let i=0;i<width*width;i++){
+  const x=i%width,value=sharp?(x<80?95:145):120+(x-80);
+  data.set([value,value,value,255],4*i);
+ }
+ const photo={width,height:width,data};
+ const result=inferAerialRoof(points,{origin,span,photo});
+ assert.equal(result.basis,sharp?'imagery':'assumed');
+ if(sharp)assert.equal(result.shape,'gable-short');
+}
+assert.equal(inferAerialRoof(points,{...evidence,span:5}).basis,'assumed');
+
+// A shallow offset bay on a long building would leave a height jump if
+// each wing were gabled separately. A common ridge must retain the bay.
+const offsetBay=[[0,0],[3,0],[3,-1],[7,-1],[7,0],[17,0],[17,25],[0,25]];
+for(const shape of ['gable-long','gable-short'])for(const angle of [0,19.25]){
+ const {points}=fixture(offsetBay,null,angle,angle>0);
+ const draft=inferAerialRoof(points,null,{shape,pitch:5.25,eave:12});
+ assert.equal(draft?.shape,shape);
+ assert.equal(draft.singleRidge,true);
+ assert.match(draft.note,/assumed a single ridge/i);
+ assert.deepEqual(draft.counts,{ridge:1,hip:0,valley:0});
+ const state=buildAerialModel(createProjectState(),draft);
+ const {faces,origin:base}=parseProject(JSON.stringify(state));
+ assert.equal(faces.length,2);
+ assert.ok(faces.every(f=>f.pitch===5.25&&f.eave===12));
+ const seams=junctionReport(faces,base,.001);
+ assert.equal(seams.length,1);
+ assert.equal(seams[0].status,'aligned');
+ close(distance(seams[0].a,seams[0].b),shape==='gable-long'?25:17,.002,'clipped ridge length');
+ close(summarize(faces,base,state.settings).flat*FT**2,17*25+4,.005,'full bay preserved');
+ assert.equal(getWalls(state).length,8);
+ assert.ok(getWalls(state).every(w=>!w.profile.needsReview));
+ assert.deepEqual(roofTrimLayout({...state,trim:{ridgeCap:true}}).warnings,[]);
 }
 console.log('Synthetic aerial gables, hips, flat and concave roofs, seam heights, project round trip and trim passed.');
