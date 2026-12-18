@@ -17,7 +17,7 @@ export function setupGoogleTest({button,position,prepare,describe,accept}){
   frame.title='Google Maps satellite test';
   frame.referrerPolicy='origin';
   const path=location.pathname.endsWith('/dist/index.html')||location.pathname.endsWith('/dist/')?'../maps-test.html':'maps-test.html';
-  frame.src=new URL(path+'?sections=1',location.href).href;
+  frame.src=new URL(path+'?model=1',location.href).href;
   dialog=document.createElement('dialog');
   dialog.id='googleMapTest';
   dialog.setAttribute('aria-label','Test Google Maps');
@@ -54,10 +54,11 @@ export function setupGoogleTest({button,position,prepare,describe,accept}){
   // The frame can ask for the alternative, never submit points or decisions.
   function show(id,info,alternative,address){
    const {hit,source}=info,previewId=++serial;
-   const credit=hit.sections?.length&&hit.detailSource?source.credit+' · '+hit.detailSource:source.credit;
+   const credit=source.credit+(info.detailCredit||'');
    preview={id,previewId,info,alternative,address};
    send('preview',{id,previewId,points:hit.points,sections:hit.sections?.map(s=>s.points)||[],
     canSwitch:Boolean(alternative),area:info.area,inside:hit.inside,button:info.button,
+    lines:info.lines,canBuild:Boolean(info.draft),estimate:info.draft?info.estimate:'',
     advice:info.advice,credit,info:source.info});
   }
   function matches({id,previewId}){
@@ -101,11 +102,14 @@ export function setupGoogleTest({button,position,prepare,describe,accept}){
      show(id,alternative,info,address);
      break;
     }
+    case 'build3D':
     case 'accept':{
      if(!matches(data))return;
      const {info,address}=preview;
+     const build=data.action==='build3D';
+     if(build&&!info.draft)return;
      close();
-     accept(info,address);
+     accept(info,address,build);
      break;
     }
     case 'close':close();break;

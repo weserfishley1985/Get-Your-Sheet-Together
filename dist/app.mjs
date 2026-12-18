@@ -1,3 +1,5 @@
+import {inferAerialRoof} from './aerial-roof.mjs';
+import {buildAerialModel} from './aerial-model.mjs';
 import {setupGoogleTest} from './google-test.mjs';
 import {pickFootprint,hasSameFootprint,rectangularGuide} from './footprint-geometry.mjs';
 import {findRoofOutline,googleSatelliteURL} from './footprint-service.mjs';
@@ -105,7 +107,7 @@ function focusOutline(points,preview){
  const x=Math.min(54,size.x*.13);
  map.fitBounds(L.latLngBounds(points.map(lat)),{
   paddingTopLeft:[x,Math.min(size.y*.26,108)],
-  paddingBottomRight:[x,Math.min(size.y*.4,preview?$('#outlineReview').offsetHeight+55:85)],
+  paddingBottomRight:[x,Math.min(size.y*.57,preview?$('#outlineReview').offsetHeight+55:85)],
   maxZoom:21,animate:false
  });
 }
@@ -179,6 +181,73 @@ async function autoOutline(location){
   }
  }
 }
+function outlineName(source,detailCredit,n){
+ const full='Roof outline '+n+' · '+source.label+detailCredit;
+ return full.length<=60?full:('Outline '+n+' · '+source.label.split(' via ')[0]+detailCredit).slice(0,60);
+}
+function aerialEstimate(draft){
+ const {ridge,hip,valley}=draft.counts;
+ return [draft.faces.length+' plane'+(draft.faces.length===1?'':'s'),ridge+' ridge'+(ridge===1?'':'s'),
+  hip+' hip'+(hip===1?'':'s'),valley+(valley===1?' valley':' valleys')].join(' · ')+'. '+draft.note;
+}
+function roofLines(draft){
+ const seen=new Set(),lines=[];
+ for(const face of draft?.faces||[])face.edges.forEach((kind,i)=>{
+  if(!['Ridge','Hip','Valley'].includes(kind))return;
+  const a=face.points[i],b=face.points[(i+1)%face.points.length],key=roofEdgeKey(a,b,face);
+  if(!seen.has(key)){seen.add(key);lines.push({points:[a,b],color:colors[kind]});}
+ });
+ return lines;
+}
+async function acceptRoofDraft(info,place=null){
+ if(!info?.draft||info.base!==state)return toast('Select the roof again to refresh the draft.');
+ const {hit,source,click,dupe,detailCredit}=info;
+ const occupied=state.faces.length||state.building||state.walls.length||state.outlines.some(o=>o!==dupe);
+ const fresh=Boolean(occupied);
+ if(fresh&&!isSampleProject()){
+  if(!await confirmReplacement('Build a new 3D project from this roof? Save any current edits you want to keep first. Undo restores this project.','Build new project'))return;
+  if(info.base!==state)return toast('The project changed. Select the roof again.');
+ }
+ const old=state,center=map.getCenter();
+ let candidate;
+ try{
+  const base=fresh?createProjectState():structuredClone(old);
+  if(fresh){
+   const roof=getPanelProfile('versa-span-produced-in-salem','roof');
+   Object.assign(base.settings,{profileId:roof.id,width:16,panStyle:'striated',maxLength:roof.maxLength});
+   Object.assign(base.materials,{panelType:roof.name,gauge:'24 ga'});
+  }
+  if(!base.wallPanels){
+   const wall=getPanelProfile('board-batten','wall');
+   base.wallPanels={profileId:wall.id,width:16,panStyle:'light-striated',maxLength:wall.maxLength,
+    color:'#e8eade',colorName:'Polar White',allowance:0,show:true};
+  }
+  const location=place||((located?.base===old)&&located);
+  if(location&&map.distance(location.point,click)<500)base.address=location.address;
+  base.outlines=[{id:dupe?.id||crypto.randomUUID(),name:outlineName(source,detailCredit,1),points:hit.points}];
+  base.ui.showPanels=true;
+  if(!base.quote.projectName)base.quote.projectName='Aerial roof estimate';
+  candidate=buildAerialModel(base,info.draft);
+ }catch(error){
+  toast('3D draft unavailable. '+error.message);
+  return;
+ }
+ const undoProject=snapshotProject(old,{step,view,selectedFaceId:selected,selectedOutlineId:selectedOutline,selectedEdge,
+  showPanels:$('#showPanels').checked,map:{center:{lat:center.lat,lng:center.lng},zoom:map.getZoom()},camera:viewer?.getViewState?.()||null});
+ if(located?.base===old)undoProject.address=located.before;
+ checkpoint();
+ history[history.length-1]=JSON.stringify({outlineUndo:true,project:undoProject});
+ state=candidate;
+ selected=state.faces[0].id;
+ selectedOutline=selectedEdge=pendingCamera=located=null;
+ $('#address').value=state.address;
+ settingsToUI();quoteToUI();goStep(5);fit();updateEditor();
+ void setView('three');
+ $('#saveStatus').textContent='Aerial estimate';
+ $('.right').scrollTop=0;
+ toast(info.estimate);
+}
+$('#buildOutline3D').onclick=()=>{if(view==='map'&&tool==='auto')void acceptRoofDraft(review);};
 function describeFootprint(hit,source,click){
  const base=state;
  const dupe=state.outlines.find(o=>hasSameFootprint(o.points,hit.points));
@@ -191,11 +260,15 @@ function describeFootprint(hit,source,click){
  const label=source.id==='trace'?'Traced rectangle':hit.inside?'Mapped footprint':'Nearby building · check selection';
  const count=hit.sections?.length||0;
  const added=count?' · '+count+' added section'+(count===1?'':'s'):'';
- const detailCredit=count&&hit.detailSource?' · '+hit.detailSource:'';
+ let draft=null;
+ try{draft=inferAerialRoof(hit.points,hit.evidence);}catch{/* The tracing guide remains available. */}
+ const estimate=draft?aerialEstimate(draft):'';
+ const detailCredit=count&&hit.detailSource?' · '+hit.detailSource:draft?.basis==='lidar'?' · DOGAMI lidar':
+  draft?.basis==='imagery'?(hit.evidence.imagery==='osip'?' · OSIP':' · USGS NAIP'):'';
  const notice=dupe?'This guide is already in the project.':replace?(sample?'Replaces the sample and its edits. Undo is available.':'Far from your work. Start a new project or cancel. Undo is available.'):'';
- const advice=count?('Verify the suggested sections and overhangs. '+notice).trim():notice||'Check the shape and overhangs before tracing.';
+ const advice=count?('Check the cyan addition'+(count===1?'':'s')+' and overhangs. '+notice).trim():notice||'Check the shape and overhangs before tracing.';
  const button=dupe?'Show in Plan':replace&&!sample?'Start new project':'Use outline';
- return {base,hit,source,click,dupe,replace,area:label+' · '+num(size)+' ft²'+added,advice,button,detailCredit};
+ return {base,hit,source,click,dupe,replace,draft,estimate,lines:roofLines(draft),area:label+' · '+num(size)+' ft²'+added,advice,button,detailCredit};
 }
 function selectExistingOutline(dupe){
  selectedOutline=dupe.id;selected=selectedEdge=null;
@@ -204,20 +277,28 @@ function selectExistingOutline(dupe){
 }
 function showFootprint(hit,source,click,enhanced=hit.originalPoints&&hit.sections?.length?hit:null){
   const info=describeFootprint(hit,source,click);
-  if(info.dupe&&!enhanced)return selectExistingOutline(info.dupe);
+  if(info.dupe&&!enhanced&&!info.draft)return selectExistingOutline(info.dupe);
   if(info.error){
    autoStatus(info.error);
    footprintTip('Remove an outline or start a blank project.');
    return;
   }
   const firstPreview=!review,withSections=Boolean(hit.sections?.length);
-  review={...info,enhanced};
+  const before=review?.before||{center:map.getCenter(),zoom:map.getZoom()};
+  review={...info,enhanced,before};
   previewLayer?.remove();
   previewLayer=L.layerGroup().addTo(map);
   for(const section of hit.sections||[]){
    L.polygon(section.points.map(lat),{interactive:false,color:'#67edff',weight:2,fillColor:'#00d9ff',fillOpacity:.42}).addTo(previewLayer);
   }
   L.polygon(hit.points.map(lat),{interactive:false,color:'#ffe57d',weight:4,fillColor:'#ffe57d',fillOpacity:.12,dashArray:'9 4'}).addTo(previewLayer);
+  for(const {points,color} of info.lines){
+   L.polyline(points.map(lat),{interactive:false,color,weight:2.5}).addTo(previewLayer);
+  }
+  $('#buildOutline3D').hidden=!info.draft;
+  $('#useOutline').classList.toggle('primary',!info.draft);
+  $('#roofEstimate').hidden=false;
+  $('#roofEstimate').textContent=info.estimate||'Complex outline. Use the guide and draw the roof planes in Plan.';
   const toggle=$('#toggleSections');
   toggle.hidden=!enhanced;
   toggle.textContent=withSections?'Original':'With sections';
@@ -231,7 +312,7 @@ function showFootprint(hit,source,click,enhanced=hit.originalPoints&&hit.section
   $('#outlineAdvice').textContent=info.advice;
   $('#useOutline').textContent=info.button;
   $('#outlineReview').hidden=false;
-  autoStatus(source.id==='trace'?'Check your rectangle':!hit.inside?'Nearest edge is '+feet(hit.distance/FT)+' away':withSections?'Check the cyan roof sections':enhanced?'Original mapped footprint':'Check the highlighted building');
+  autoStatus(info.dupe?'This outline is already in your project':info.lines.length&&hit.inside?'Gold ridges · Blue hips · Pink valleys':source.id==='trace'?'Check your rectangle':!hit.inside?'Nearest edge is '+feet(hit.distance/FT)+' away':withSections?'Check the cyan roof sections':enhanced?'Original mapped footprint':'Check the highlighted building');
   // Preserve zoom and position while comparing the two outlines.
   if(firstPreview)focusOutline(hit.points,true);
 }
@@ -241,7 +322,12 @@ $('#toggleSections').onclick=()=>{
  const next=hit===enhanced?{...hit,points:hit.originalPoints,originalPoints:null,sections:[]}:enhanced;
  showFootprint(next,source,click,enhanced);
 };
-$('#retryOutline').onclick=()=>{cancelOutline('Click inside another roof');footprintTip('Click a building to preview its outline.');};
+$('#retryOutline').onclick=()=>{
+ const before=review?.before;
+ cancelOutline('Click inside another roof');
+ if(before)map.setView(before.center,before.zoom,{animate:false});
+ footprintTip('Click a building to preview its outline.');
+};
 $('#useOutline').onclick=()=>{
  if(!review||review.base!==state||view!=='map'||tool!=='auto')return;
  acceptFootprint(review);
@@ -278,9 +364,7 @@ function acceptFootprint(info,fromTest=false,place=null){
  located=null;
  if(!state.faces.length&&!state.outlines.length&&!state.walls.length)state.origin={...hit.points[0]};
  const n=state.outlines.length+1;
- const fullName='Roof outline '+n+' · '+source.label+info.detailCredit;
- // Project files retain 60 characters. Keep both credits when shortening.
- const name=fullName.length<=60?fullName:'Outline '+n+' · '+source.label.split(' via ')[0]+info.detailCredit;
+ const name=outlineName(source,info.detailCredit,n);
  const outline={id:crypto.randomUUID(),name,points:hit.points};
  state.outlines.push(outline);
  selected=selectedEdge=null;selectedOutline=outline.id;
@@ -355,12 +439,12 @@ function render(){
  for(const edge of edgeRecords()){const active=edge.key===selectedEdge,activate=e=>{L.DomEvent.stopPropagation(e);if(tool==='draw'||tool==='auto'||document.body.dataset.wallTool==='draw-wall'){map.fire('click',{latlng:e.latlng,originalEvent:e.originalEvent});return}chooseEdge(edge)},points=[lat(edge.a),lat(edge.b)];L.polyline(points,{color:'#fff',weight:coarsePointer()?34:20,opacity:.001,className:'edge-hit'}).addTo(shapes).on('click',activate).bindTooltip(`${edge.type} · ${feet(edge.length)} · click to edit`,{sticky:true});L.polyline(points,{color:active?'#ffffff':colors[edge.type],weight:active?9:step===2?7:4,opacity:.95,interactive:false}).addTo(shapes);if(active || (state.faces.length<=12 && (!layered || edge.face.id===selected))){L.tooltip({permanent:true,interactive:true,direction:'center',offset:[0,-15],className:`measure-tag${active?' selected':''}`}).setLatLng([(edge.a.lat+edge.b.lat)/2,(edge.a.lng+edge.b.lng)/2]).setContent(`<button type="button" aria-label="Edit ${esc(edge.type)} roof line ${feet(edge.length)}">${feet(edge.length)}</button>`).addTo(shapes).on('click',activate)}}
  for(const wall of getWalls(state)){const a=unproject(wall.a,state.origin),b=unproject(wall.b,state.origin),line=L.polyline([lat(a),lat(b)],{color:'#edc383',weight:5,interactive:false}).bindTooltip(esc(wall.name)+' · click to add door/window').addTo(shapes),hit=L.polyline([lat(a),lat(b)],{color:'#edc383',weight:22,opacity:0,interactive:tool!=='auto'&&step!==2&&step!==3}).addTo(shapes);hit.on('click',e=>{L.DomEvent.stopPropagation(e);const p=project(e.latlng,state.origin),dx=wall.b.x-wall.a.x,dy=wall.b.y-wall.a.y,t=Math.max(0,Math.min(1,((p.x-wall.a.x)*dx+(p.y-wall.a.y)*dy)/(dx*dx+dy*dy)));document.dispatchEvent(new CustomEvent('wall-picked',{detail:{wallId:wall.id,offset:t*wall.widthFeet}}))})}
  }
- updateMetrics();$('#outlines').innerHTML=state.outlines.length?state.outlines.map(o=>`<button class="plane ${o.id===selectedOutline?'active':''}" data-outline="${o.id}"><span><strong>${esc(o.name)}</strong><small>Snap guide · excluded from 3D and takeoff</small></span></button>`).join(''):'<p class="empty">Auto-outline creates a snap guide, not a roof plane.</p>';$$('[data-outline]').forEach(b=>b.onclick=()=>{selected=null;selectedEdge=null;selectedOutline=b.dataset.outline;render();updateEditor()});$('#outlineCount').textContent=state.outlines.length;$('#planes').innerHTML=summary.rows.length?summary.rows.map(r=>`<button class="plane ${r.face.id===selected?'active':''}" data-id="${r.face.id}"><span><strong>${esc(r.face.name)}</strong><small>${esc(r.face.type)} · ${r.face.pitch}/12 · ${r.face.bearing}°</small></span><em>${num(r.surface/FT**2)} ft²</em></button>`).join(''):'<p class="empty">Draw individual roof planes inside the outline.</p>';$$('.plane[data-id]').forEach(b=>b.onclick=()=>select(b.dataset.id));$('#planeCount').textContent=state.faces.length;$('#faceEditor').hidden=!face();$('#undo').disabled=!history.length&&!draft.length;updateEdgeEditor();if(view==='three')render3D();
+ updateMetrics();$('#outlines').innerHTML=state.outlines.length?state.outlines.map(o=>`<button class="plane ${o.id===selectedOutline?'active':''}" data-outline="${o.id}"><span><strong>${esc(o.name)}</strong><small>Snap guide · excluded from 3D and takeoff</small></span></button>`).join(''):'<p class="empty">Auto-outline can build a 3D draft or save a tracing guide.</p>';$$('[data-outline]').forEach(b=>b.onclick=()=>{selected=null;selectedEdge=null;selectedOutline=b.dataset.outline;render();updateEditor()});$('#outlineCount').textContent=state.outlines.length;$('#planes').innerHTML=summary.rows.length?summary.rows.map(r=>`<button class="plane ${r.face.id===selected?'active':''}" data-id="${r.face.id}"><span><strong>${esc(r.face.name)}</strong><small>${esc(r.face.type)} · ${r.face.pitch}/12 · ${num(r.face.bearing,2)}°</small></span><em>${num(r.surface/FT**2)} ft²</em></button>`).join(''):'<p class="empty">Draw individual roof planes inside the outline.</p>';$$('.plane[data-id]').forEach(b=>b.onclick=()=>select(b.dataset.id));$('#planeCount').textContent=state.faces.length;$('#faceEditor').hidden=!face();$('#undo').disabled=!history.length&&!draft.length;updateEdgeEditor();if(view==='three')render3D();
 }
 function updateMetrics(){for(const [id,val]of Object.entries({flatArea:num(summary.flat,1),slopeArea:num(summary.surface,1),squares:num(summary.surface/100,2),count:state.faces.length,panelCount:summary.count,longest:feet(summary.longest),orderArea:num(summary.orderArea,1)+' sq ft',cutWaste:summary.orderArea?num(Math.max(0,(summary.orderArea-summary.surface)/summary.orderArea*100),1)+'%':'0%'}))$('#'+id).textContent=val;$('#lengthWarning').hidden=!summary.oversize;$('#lengthWarning').textContent=`${summary.oversize} panels exceed your ${state.settings.maxLength} ft maximum. They are flagged in the cut list. Increase the limit or have a fabricator design end laps.`;const edgeJoins=junctionReport(state.faces,state.origin),vertexJoins=vertexJunctionReport(state.faces,state.origin),joins=[...edgeJoins,...vertexJoins],bad=joins.filter(j=>j.status!=='aligned'),aligned=joins.length-bad.length,detail=bad.slice(0,3).map(j=>j.kind==='vertex'?`${j.faces.map(face=>face.name).join(' / ')} shared corner`:`${j.left.face.name} ↔ ${j.right.face.name} (${j.left.face.edges[j.left.index]||'edge'} / ${j.right.face.edges[j.right.index]||'edge'})`).map(esc).join('; ');$('#junctionStatus').innerHTML=state.faces.length<2?'<div class="junction neutral"><b>3D junctions</b><span>Add adjoining planes to validate shared edges.</span></div>':connectedRoofs(state.faces).length<2?'<div class="junction neutral"><b>Separate roof levels</b><span>Each canopy keeps its own height. Overlapping roof areas include the lower covers under the overhang.</span></div>':!joins.length?`<div class="junction warning"><b>No shared plane edges</b><span>Move adjoining corners or edges within ${num(state.settings.snapTolerance??6,1)} inches, then reconcile the junctions.</span></div>`:bad.length?`<div class="junction danger"><b>${bad.length} unresolved 3D junction${bad.length===1?'':'s'}</b><span>${aligned} aligned. Check: ${detail}. Pitch and dimensions were left unchanged where a bounded mathematical solution was unavailable.</span></div>`:`<div class="junction good"><b>${aligned} aligned 3D junction${aligned===1?'':'s'}</b><span>Shared edges and multi-plane corners agree within 1 inch in 3D.</span></div>`;const totals=getEdgeTotals();$('#edgeSummary').innerHTML=`<div class="edge-summary-title"><h2>Roof-edge totals</h2><small>linear feet</small></div>${REPORT_EDGE_TYPES.map(type=>`<div class="${totals[type]?'':'edge-total-zero'}"><span style="color:${colors[type]}">${type}</span><b>${feet(totals[type])}</b></div>`).join('')}`}
-function updateEditor(){const f=face();$('#faceEditor').hidden=!f;if(!f)return;$('#faceName').value=f.name;$('#faceType').value=f.type;$('#pitch').value=f.pitch;$('#bearing').value=f.bearing;$('#eaveHeight').value=f.eave;$('#bearingValue').textContent=`${f.bearing}° ${['N','NE','E','SE','S','SW','W','NW'][Math.round(f.bearing/45)%8]}`}
+function updateEditor(){const f=face();$('#faceEditor').hidden=!f;if(!f)return;$('#faceName').value=f.name;$('#faceType').value=f.type;$('#pitch').value=f.pitch;$('#bearing').value=f.bearing;$('#eaveHeight').value=f.eave;$('#bearingValue').textContent=`${num(f.bearing,2)}° ${['N','NE','E','SE','S','SW','W','NW'][Math.round(f.bearing/45)%8]}`}
  for(const [id,key,min,max]of [['pitch','pitch',0,24],['bearing','bearing',0,359],['eaveHeight','eave',0,200]])$('#'+id).onchange=e=>{const f=face(),n=Number(e.target.value);if(!f)return;if(e.target.value===''||!Number.isFinite(n)||n<min||n>max){updateEditor();return toast(`Enter a value from ${min} to ${max}.`)}checkpoint();f[key]=n;solveConnected();render();updateEditor()};$('#bearing').oninput=e=>$('#bearingValue').textContent=e.target.value+'°';$$('[data-bearing]').forEach(b=>b.onclick=()=>{if(!face())return;checkpoint();face().bearing=+b.dataset.bearing;solveConnected();render();updateEditor()});$('#faceName').onchange=e=>{if(!face())return;checkpoint();face().name=e.target.value.trim()||'Roof plane';render();updateEditor()};$('#faceType').onchange=e=>{if(!face())return;checkpoint();face().type=e.target.value;render()};$('#deletePlane').onclick=()=>{if(!face())return;checkpoint();state.faces=state.faces.filter(f=>f.id!==selected);selected=state.faces.at(-1)?.id||null;render();updateEditor();toast('Plane deleted. Use Undo to restore it.')};
-const titles=['Find your roof','Label and measure roof lines','Set each plane’s pitch','Review your measurements','Lay out metal panels'],instructions=['Find the building, create an overall outline, then draw each roof plane inside it.','Click a roof line to highlight it, then assign its type or enter a field-measured length.','Select a plane, enter its pitch, and point the downslope arrow toward its eave.','Check plane dimensions and pitched-plane junction status before relying on the model.','Choose effective coverage and cut-length limits. The layout runs along each plane’s slope.'];
+const titles=['Find your roof','Label and measure roof lines','Set each plane’s pitch','Review your measurements','Lay out metal panels'],instructions=['Click a roof with Auto-outline to preview a 3D draft or draw the planes yourself.','Click a roof line to highlight it, then assign its type or enter a field-measured length.','Select a plane, enter its pitch, and point the downslope arrow toward its eave.','Check plane dimensions and pitched-plane junction status before relying on the model.','Choose effective coverage and cut-length limits. The layout runs along each plane’s slope.'];
 function goStep(n){step=n;state.ui.step=n;$$('#steps button').forEach(b=>b.classList.toggle('active',+b.dataset.step===n));$('#stepLabel').textContent='STEP 0'+n;$('#heading').textContent=titles[n-1];$('#instruction').textContent=instructions[n-1];$('#next').textContent=n===5?'Save project':`Next: ${['','label edges','set pitch','review','panels & 3D'][n]} →`;$('#stepContent').innerHTML=n===2?'<div class="edge-options">'+Object.entries(colors).map(([name,color])=>`<button data-edge="${name}" style="--edge:${color}" class="${name===edgeType?'active':''}">${name}</button>`).join('')+'</div><p class="source">First click selects and highlights a line. Then choose its type. Draw adjoining planes for ridges, hips, and valleys.</p>':n===4?'<div class="review"><b>Geometry check</b><br>Only roof planes count toward 3D and takeoff. Shared pitched edges must report aligned before relying on the model.</div>':'';$$('[data-edge]').forEach(b=>b.onclick=()=>{edgeType=b.dataset.edge;$$('[data-edge]').forEach(x=>x.classList.toggle('active',x===b));const edge=currentEdge();if(edge)applyEdge(edge.key,edgeType)});if(tool!=='draw')setTool('pan');render()}
 function navigateStep(n){
  goStep(n);
@@ -767,5 +851,5 @@ if(!$('#shareBar'))setupGoogleTest({
   return true;
  },
  describe:describeFootprint,
- accept:(info,place)=>acceptFootprint(info,true,place)
+ accept:(info,place,build)=>build?void acceptRoofDraft(info,place):acceptFootprint(info,true,place)
 });

@@ -15,6 +15,7 @@ function clearPreview(){
  clearShapes();
  previewId=null;
  byId('match').hidden=true;
+ byId('build3D').hidden=true;
  byId('accept').disabled=false;
  byId('variant').disabled=false;
 }
@@ -65,6 +66,10 @@ function draw(data){
  previewId=data.previewId;
  byId('area').textContent=data.area;
  byId('advice').textContent=data.advice;
+ byId('estimate').textContent=data.estimate||'';
+ byId('estimate').hidden=!data.estimate;
+ byId('build3D').hidden=!data.canBuild;
+ byId('build3D').disabled=false;
  byId('source').textContent=data.credit;
  byId('source').href=data.info;
  const variant=byId('variant');
@@ -80,12 +85,17 @@ function draw(data){
   polygons.push(new google.maps.Polygon({map:provider,paths:points,clickable:false,editable:false,
    strokeColor:'#5cd8f4',strokeWeight:2,fillColor:'#5cd8f4',fillOpacity:0.5,zIndex:1}));
  }
+ for(const line of data.lines||[]){
+  polygons.push(new google.maps.Polyline({map:provider,path:line.points,clickable:false,editable:false,
+   strokeColor:line.color,strokeWeight:3,zIndex:2}));
+ }
  if(first){
   const bounds=new google.maps.LatLngBounds();
   for(const p of data.points)bounds.extend(p);
   provider.fitBounds(bounds,40);
  }
  status(!data.inside?'Nearby building. Check carefully before using this outline.':
+  data.lines?.length?'Gold ridges · Blue hips · Pink valleys. Verify the estimated roof lines.':
   enhanced?'Cyan marks possible roof sections. Check the edges and verify dimensions.':
   'Check the highlighted footprint. Verify roof edges and measurements separately.');
 }
@@ -106,11 +116,13 @@ byId('again').onclick=()=>location.reload();
 byId('retry').onclick=()=>{resetSelection();status('Click inside another roof.');};
 function choosePreview(action){
  if(previewId===null||byId('accept').disabled)return;
- byId('accept').disabled=byId('variant').disabled=true;
+ if(action==='build3D'&&byId('build3D').hidden)return;
+ byId('accept').disabled=byId('variant').disabled=byId('build3D').disabled=true;
  send(action,{id,previewId});
 }
 byId('variant').onclick=()=>choosePreview('switch');
 byId('accept').onclick=()=>choosePreview('accept');
+byId('build3D').onclick=()=>choosePreview('build3D');
 document.addEventListener('keydown',event=>{
  if(event.key==='Escape'&&!byId('match').hidden){
   event.preventDefault();

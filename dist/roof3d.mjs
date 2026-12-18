@@ -111,7 +111,7 @@ export function createViewer(host){
  function fascia(points,data,shared){for(let i=0;i<points.length;i++){const a=points[i],b=points[(i+1)%points.length];if(shared.has(seamKey(a,b)))continue;const topA=data.height(a),topB=data.height(b),depth=.14,geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute([a.x,topA,-a.y,b.x,topB,-b.y,b.x,topB-depth,-b.y,a.x,topA-depth,-a.y],3));geometry.setIndex([0,1,2,0,2,3]);geometry.computeVertexNormals();const side=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({color:0x203f50,metalness:.3,roughness:.55,side:THREE.DoubleSide}));side.castShadow=true;group.add(side)}}
  function update(state,summary,showPanels,reset){clear();
  const postTriangles=[];
- const enclosed=new Set((state.building?.parts||[]).filter(p=>p.stepped&&p.planSource).flatMap(p=>p.roofFaceIds||[]));
+ const enclosed=new Set((state.building?.parts||[]).filter(p=>p.stepped&&p.roofFaceIds?.length).flatMap(p=>p.roofFaceIds||[]));
  const profile=showPanels?getPanelProfile(state.settings.profileId,'roof'):null;
  const roofSection=panelSection(profile,state.settings.width,state.settings.panStyle);
 const faceData=new Map(),joints=junctionReport(state.faces,state.origin),vertexJoints=vertexJunctionReport(state.faces,state.origin),shared=new Set(joints.map(j=>seamKey(j.a,j.b)));for(const row of summary.rows){const data=planeData(row.face,state.origin);faceData.set(row.face.id,data);mesh(data.points,data,state.settings.color);if(!state.trim?.fascia)fascia(data.points,data,shared);const to3=(p,offset=0)=>new THREE.Vector3(p.x,data.height(p)+offset,-p.y);line([...data.points,data.points[0]].map(p=>to3(p,.015)),0xbcefff);const contour=row.uv.map(p=>new THREE.Vector2(p.x,p.y));
@@ -127,7 +127,7 @@ const faceData=new Map(),joints=junctionReport(state.faces,state.origin),vertexJ
    postTriangles.push(p.x,p.z,-p.y);
   }
  }
- // Keep height guides for manually drawn faces. On a stepped drawing,
+ // Keep height guides for manually drawn faces. On linked stepped walls,
  // paths from roof vertices to grade cross windows and look like posts.
  if(!sides.length&&!enclosed.has(row.face.id)&&!(row.face.independent&&enclosed.size)){
   for(const p of data.points)line([new THREE.Vector3(p.x,0,-p.y),to3(p)],0x274a60);

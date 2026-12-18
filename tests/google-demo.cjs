@@ -44,7 +44,11 @@ class Polygon{
  }
  setMap(){this.el.textContent='Click a test roof'}
 }
-window.google={maps:{Map:TestMap,Polygon,LatLngBounds:class{extend(){}},event:{addListenerOnce(m,n,cb){cb()}}}};
+class Polyline{
+ constructor(o){if(o.editable||o.path?.length!==2)throw Error('Invalid roof line');}
+ setMap(){}
+}
+window.google={maps:{Map:TestMap,Polygon,Polyline,LatLngBounds:class{extend(){}},event:{addListenerOnce(m,n,cb){cb()}}}};
 window.startSatellite();
 `;
 (async()=>{
@@ -150,8 +154,64 @@ window.startSatellite();
   assert.equal(loads,2);
   assert.equal(sawKeyElsewhere,false);
   assert.deepEqual(errors,[]);
+
+  // Build separately from the same mapped roof. The fixture supplies only
+  // the photo and footprint. The lidar endpoint still returns HTTP 503.
+  await click(parent('tryGoogleMaps'));
+  await connect(token);
+  await control('map').waitFor();
+  assert.equal(await control('key').inputValue(),'');
+  await control('address').fill('Test location');
+  await click(control('locate').getByRole('button',{name:'Find'}));
+  await control('hint').filter({hasText:'Click inside'}).waitFor();
+  await click(control('map'));
+  await control('variant').filter({hasText:'Original'}).waitFor();
+  assert.equal(await control('area').textContent(),detailed);
+  await control('estimate').waitFor({state:'visible'});
+  const estimate=await control('estimate').innerText();
+  const planes=Number(estimate.match(/(\d+) (?:roof )?planes?\b/i)?.[1]);
+  assert.ok(planes>1,estimate);
+  assert.match(estimate,/assum|default|estimat/i);
+  assert.doesNotMatch(estimate,/estimated from lidar/i);
+  const build=control('build3D').filter({hasText:'Build 3D'});
+  await build.waitFor({state:'visible'});
+  assert.equal(await build.isEnabled(),true);
+  assert.equal(await parent('outlineCount').textContent(),'0');
+  await click(build);
+  await parent('googleMapTest').waitFor({state:'detached'});
+  await parent('three').waitFor({state:'visible'});
+  assert.equal(await parent('map').isVisible(),false);
+  assert.equal(await parent('outlineCount').textContent(),'1');
+  assert.equal(Number(await parent('count').textContent()),planes);
+  assert.equal(await parent('address').inputValue(),'Test location');
+
+  const modelDownload=page.waitForEvent('download');
+  await click(parent('save'));
+  const modelText=fs.readFileSync(await (await modelDownload).path(),'utf8');
+  assert.ok(!modelText.includes(token)&&!modelText.includes('google-test'));
+  const model=JSON.parse(modelText);
+  assert.equal(model.ui.view,'three');
+  assert.equal(model.outlines.length,1);
+  assert.deepEqual(model.outlines[0].points,JSON.parse(saved).outlines[0].points);
+  assert.equal(model.faces.length,planes);
+  assert.ok(model.faces.some(face=>face.edges.includes('Hip')));
+  assert.deepEqual(model.building.parts[0].roofFaceIds,model.faces.map(face=>face.id));
+  await click(parent('undo'));
+  assert.equal(await parent('count').textContent(),'2');
+  assert.equal(await parent('outlineCount').textContent(),'0');
+
+  await parent('fileInput').setInputFiles({name:'mock-aerial.json',mimeType:'application/json',buffer:Buffer.from(modelText)});
+  await click(parent('replacementPrompt').getByRole('button',{name:'Open project'}));
+  await parent('saveStatus').filter({hasText:'Project opened'}).waitFor({state:'attached'});
+  await parent('three').waitFor({state:'visible'});
+  assert.equal(Number(await parent('count').textContent()),planes);
+  assert.equal(await parent('outlineCount').textContent(),'1');
+  assert.equal(await parent('address').inputValue(),'Test location');
+  assert.equal(loads,3);
+  assert.equal(sawKeyElsewhere,false);
+  assert.deepEqual(errors,[]);
   await page.close();
-  console.log(mobile?'Mobile':'Desktop','PASS invalid entry, auth failure, retry, address, section comparison, confirm, Plan, save, Undo, disconnect and key isolation.');
+  console.log(mobile?'Mobile':'Desktop','PASS auth, retry, address, section comparison, guide, Build 3D, save, Undo, reopen, disconnect and key isolation.');
  }
  }finally{await browser.close()}
 })().catch(e=>{console.error(e.stack.slice(0,750));process.exitCode=1});

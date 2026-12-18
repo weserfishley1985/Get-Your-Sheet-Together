@@ -166,14 +166,21 @@
 .map-sources a,#outlineSource{color:#82dfff;text-decoration:underline;text-underline-offset:3px}
 .map-sources summary{cursor:pointer}.map-sources details[open]{flex-basis:100%}.map-sources p{margin:7px 0 0}
 #outlineReview:not([hidden]){display:flex;position:absolute;left:50%;transform:translateX(-50%);bottom:32px;width:min(535px,calc(100% - 24px));z-index:810;flex-wrap:wrap;gap:10px 14px;align-items:center;padding:12px 14px;background:#091e30fa;border:1px solid #5d9ab3;border-radius:10px;box-shadow:0 4px 22px #00121e55;font-size:12px;line-height:1.45}
-#outlineReview>div:first-child{flex:1 1 218px}#outlineArea{display:block;color:#ffe57d;font-size:14px}#outlineAdvice{margin:4px 0 0;color:#d4e3ee}
+#outlineReview>div:first-child{flex:1 1 218px;min-width:0;overflow-wrap:anywhere}#outlineArea{display:block;color:#ffe57d;font-size:14px}#outlineAdvice{margin:4px 0 0;color:#d4e3ee}
+#roofEstimate{margin:4px 0 0;color:#c0f5ff;font-weight:600}
 .outline-actions{display:flex;align-items:center;flex:1 0 auto;gap:8px}.outline-actions button{flex:auto;font-size:13px;min-height:42px;padding:8px 10px}
 #outlineReview:has(#toggleSections:not([hidden])){max-height:calc(100% - 48px);overflow:auto}
 .outline-actions:has(#toggleSections:not([hidden])){flex:1 1 268px;flex-wrap:wrap;gap:6px;align-items:stretch}
 .outline-actions:has(#toggleSections:not([hidden])) button{flex:1 1 70px;min-height:44px;padding:6px;font-size:12px}
 #toggleSections{color:#96edff;border-color:#57bfdb;background:#10394b}#toggleSections:hover{background:#1d5268}
 #toggleSections[hidden]{display:none}.outline-actions button:focus-visible{outline:2px solid #ffe57d;outline-offset:2px}
-#useOutline{background:#5cd8f4;color:#061c2e;border-color:#8ce9ff;font-weight:700}#useOutline:hover{background:#98ebff}
+/* Keep the model and outline choices reachable when the estimate is long. */
+#outlineReview:has(#buildOutline3D:not([hidden])){width:min(600px,calc(100% - 20px));max-height:clamp(164px,calc(56% - 45px),300px);flex-flow:column nowrap;align-items:stretch;gap:6px;overflow:auto;padding:9px 10px;line-height:1.35}
+#outlineReview:has(#buildOutline3D:not([hidden]))>div:first-child{flex:0 1 auto;min-height:0;overflow:auto;padding:3px}
+.outline-actions:has(#buildOutline3D:not([hidden])){flex:0 0 auto;flex-wrap:nowrap;gap:6px;align-items:stretch}
+.outline-actions:has(#buildOutline3D:not([hidden])) button{flex:1;min-width:0;min-height:44px;padding:5px;font-size:13px;overflow-wrap:anywhere}
+#buildOutline3D,.outline-actions:has(#buildOutline3D[hidden]) #useOutline{background:#5cd8f4;color:#061c2e;border-color:#8ce9ff;font-weight:700}
+#buildOutline3D:hover,.outline-actions:has(#buildOutline3D[hidden]) #useOutline:hover{background:#98ebff}
 #outlineReview:not([hidden])~.map-bottom{display:none}#autoOutline[aria-busy=true]{cursor:progress;border-color:#ffe57d}
 
 /* Tiny centered overlap prevents hairline seams at fractional display scales.

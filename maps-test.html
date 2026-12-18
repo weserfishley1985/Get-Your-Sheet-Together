@@ -12,7 +12,7 @@ body{margin:0}:is(#setup,header,footer,#matches) :is(button,input){font:inherit;
 :is(#setup,header,footer,#matches) button{cursor:pointer;font-weight:600}:is(#setup,header,footer,#matches) button:hover{border-color:#73daff}#setup button:disabled{opacity:.6;cursor:progress}
 :is(#setup,header) input{min-width:0;flex:1;background:#061929}input:focus-visible,button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #5cd8f4;outline-offset:3px}
 :is(#setup,footer) a,summary{color:#79dafa;cursor:pointer;text-underline-offset:3px}
-:is(#setup,footer) button.primary{background:#5cd8f4;color:#052032;border-color:#5cd8f4;font-weight:750}:is(#setup,footer) button.primary:hover{background:#a2efff}
+:is(#setup,footer) button.primary,#match:has(#build3D[hidden]) #accept{background:#5cd8f4;color:#052032;border-color:#5cd8f4;font-weight:750}:is(#setup,footer) button.primary:hover,#match:has(#build3D[hidden]) #accept:hover{background:#a2efff}
 h1{font-size:clamp(22px,4vw,29px);letter-spacing:-.025em;line-height:1.2;margin:12px 0}
 p{margin:8px 0 16px;color:#bdd3e0}.kicker{font-weight:750;letter-spacing:.11em;font-size:12px;text-transform:uppercase;color:#61d5fb}
 #setup{display:grid;place-items:center;min-height:100dvh;padding:18px}
@@ -27,9 +27,11 @@ header,footer{padding:12px 16px;display:flex;align-items:center;gap:8px 18px;fle
 #locate{flex:1;max-width:620px;min-width:200px}#exit{margin-left:auto}
 #map{min-height:200px;flex:1;background:#102635;color:#182835;color-scheme:light}
 #hint{color:#bcdeeb;padding:0 16px 10px;font-size:14px}#findError{color:#ffe298}
-#match{max-height:38dvh;overflow:auto;justify-content:space-between}#summary{flex:1;min-width:210px}
-#area{color:#ffe57d;font-size:16px}#source,#advice{display:block;font-size:13px}#advice{color:#c7dbe7}
-#match .row{flex-wrap:wrap}#match button{flex:auto;padding:9px 11px}#match button:disabled{cursor:progress;opacity:.65}
+#match{max-height:max(185px,42dvh);overflow:auto;justify-content:space-between;flex-shrink:0}
+#summary{flex:1 1 335px;min-width:0;overflow-wrap:anywhere;max-height:max(95px,calc(42dvh - 100px));overflow:auto;padding:3px}
+#area{color:#ffe57d;font-size:16px}#source,#advice,#estimate{display:block;font-size:13px}#advice{color:#c7dbe7}#estimate{margin-top:4px;font-weight:600;color:#c0f5ff}
+#match .row{max-width:100%;align-items:stretch}#match button{flex:auto;padding:9px 11px}#match button:disabled{cursor:progress;opacity:.65}
+@media(max-width:820px){#match .row{width:100%;gap:6px}#match button{flex:1;min-width:0;padding:5px;font-size:13px;line-height:1.3;overflow-wrap:anywhere}}
 #matches{margin:0 16px 8px;max-height:24dvh;overflow:auto}
 #matches button{display:block;text-align:left;width:100%;margin:2px 0}
 @media(max-width:650px){header,footer{padding:9px 12px}#locate{order:3;min-width:100%}header strong{font-size:14px}#hint{padding:0 12px 8px}#match .row{width:100%}#setup{padding:10px}.brand img{width:64px}.brand{font-size:14px;gap:8px}}
@@ -41,7 +43,7 @@ header,footer{padding:12px 16px;display:flex;align-items:center;gap:8px 18px;fle
 <div class="brand"><img src="assets/building.png" alt="">Get Your Sheet Together<button type="button" id="cancel">Close</button></div>
 <div class="kicker">Auto-outline · Test mode</div>
 <h1>Test Google Maps satellite</h1>
-<p>Click a roof to preview its public building footprint. Compare any extra roof sections the planner finds, then bring your choice into Plan.</p>
+<p>Click a roof to review the public building footprint and any suggested sections. Choose Build 3D when available or use the outline as a drawing guide.</p>
 <a href="https://console.cloud.google.com/google/maps-hosted/tos" target="_blank" rel="noopener noreferrer">Get a free Google Maps demo key ↗</a>
 <p class="note">Use a personal Google account. No billing is needed for the demo. Testing only. Daily limits apply.</p>
 <form id="connect" autocomplete="off">
@@ -67,11 +69,11 @@ header,footer{padding:12px 16px;display:flex;align-items:center;gap:8px 18px;fle
 <div id="matches" hidden></div>
 <div id="map" aria-label="Google satellite map"></div>
 <footer id="match" hidden>
-<div id="summary"><strong id="area"></strong><a target="_blank" id="source" rel="noreferrer"></a>
-<span id="advice"></span></div>
-<div class="row"><button id="retry">Try again</button><button id="variant" hidden>Original</button><button class="primary" id="accept">Use outline</button></div>
+<div id="summary" aria-live="polite"><strong id="area"></strong><a target="_blank" id="source" rel="noreferrer"></a>
+<span id="estimate" hidden></span><span id="advice"></span></div>
+<div class="row"><button id="retry">Try again</button><button id="variant" aria-controls="summary map" hidden>Original</button><button id="accept">Use outline</button><button class="primary" id="build3D" aria-describedby="estimate advice" hidden>Build 3D</button></div>
 </footer>
 </section>
-<script type="module" src="maps-test.js?sections=1"></script>
+<script type="module" src="maps-test.js?model=1"></script>
 </body>
 </html>

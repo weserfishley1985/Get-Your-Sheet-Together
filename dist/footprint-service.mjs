@@ -195,6 +195,8 @@ export async function findRoofOutline(click,pick,options={}){
  try{
   const grid=await evidence(originalPoints,signal);
   signal?.throwIfAborted();
+  // Kept only for the lifetime of this preview, never copied into a project.
+  if(grid)result.hit={...result.hit,evidence:grid};
   const detail=detectRoofSections(originalPoints,grid);
   if(detail){
    const layers=[grid.heightGrid&&'DOGAMI lidar',grid.imagery==='osip'?'OSIP':grid.imagery==='naip'?'USGS NAIP':null].filter(Boolean);

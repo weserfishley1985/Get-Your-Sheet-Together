@@ -1,5 +1,14 @@
 # Release record
 
+## Auto-outline to 3D roof model — December 18, 2026
+
+R3. Standard and Google satellite previews now offer **Build 3D** with estimated roof lines. **Use outline** keeps the tracing-only workflow. The model is an editable project with a retained guide, linked stepped walls, labelled planes and panel estimates. No change to project format 13, share URLs or purchasing functions. Pre-aerial-model checkpoint and rollback tree at 4ff3eb6e219dc7fb72bd6b537b0cf5aefd7a9b8e.
+
+- Fit an orthogonal frame to near-square footprints. Coalesce aligned wall stations within 0.18 m, reconcile spans at 1 mm, limit vertex displacement to 0.65 m and preserve plan area. Convex roofs can use their actual angled supports. The upper envelope of inscribed roof forms defines the hips, valleys and ridges. Pair common segments in reverse order and reject unsupported geometry, mismatched coverage or shared roof heights disagreeing by more than 1 mm.
+- Use independent public rasters in the browser. A robust fit compares height observations in feet with predicted runs in metres and reports pitch per 12. A clear brightness transition can suggest a rectangular gable when elevation is missing. Default assumptions, geometric corrections and field verification reminders are shown during review and recorded in project notes. No Google imagery is processed and no raster or key is included in the project. Only the independent lines enter the temporary preview.
+- PASS — 50 suites including synthetic hip, flat, shed, gable and multi-wing shapes, clockwise and rotated rings, missing data, trim, project round trips, wall profiles, panels and fallback rendering. Intercepted desktop and mobile tests covered preview, switching, guide, Build 3D, save, reopen, Undo and credential isolation. Both regular map layouts, legacy links, shared project routes and five PDF exports passed. A real Oregon footprint produced an editable 3D draft in local browser testing.
+- Hosted checks are recorded separately. No field verification. Aerial inference assumes connected geometry with one fitted pitch and wall height. It cannot establish every actual break, level, opening, overhang or material.
+
 ## Attached roof sections in Auto-outline — December 18, 2026
 
 R3. The default map and Google satellite test now preview likely roof projections in cyan with an Original / With sections comparison. Only the displayed version enters Plan when accepted. The saved outline remains an editable guide. Project version 13, roof calculations, panel schedules, reports and share URLs are unchanged. Roll back by restoring the site tree at 63e6ad16f0f7811c65df49e426f3e0221d0d690b.
