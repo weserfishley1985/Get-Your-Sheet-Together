@@ -1,0 +1,146 @@
+import {getPanelProfile,selectedPan} from './panel-catalog.mjs';
+import {wallPanelLayout} from './wall-panels.mjs';
+import {showWallCutSheets} from './wall-cut-sheet.mjs';
+
+const escapeText = s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ftIn = inches=>Math.floor(inches/12)+'′ '+inches%12+'″';
+const sum = rows=>rows.reduce((n,r)=>n+r.qty,0);
+function ranges(numbers){
+ const parts=[];
+ for(let i=0;i<numbers.length;i++){
+  const start=numbers[i];
+  while(numbers[i+1]===numbers[i]+1)i++;
+  parts.push(start===numbers[i]?String(start):start+'–'+numbers[i]);
+ }
+ return parts.join(', ');
+}
+
+// Each surface owns its order lengths. Never combine planes or walls with the same name.
+function groupSurface(surface,wall){
+ const groups=new Map();
+ for(const p of surface.panels){
+  const inches=Math.round(p.length*12);
+  if(!groups.has(inches))groups.set(inches,{inches,qty:0,numbers:[],withOpenings:0,review:false,oversize:false});
+  const group=groups.get(inches);
+  group.qty++;
+  group.numbers.push(wall?p.stripNumber:p.index);
+  if(p.cutouts?.length&&!surface.infill)group.withOpenings++;
+  group.oversize ||= !!p.oversize;
+  group.review ||= !!(p.cutReview||surface.cutReview);
+ }
+ return [...groups.values()].map(g=>({...g,numbers:ranges(g.numbers)}));
+}
+function section(kind,settings,rows,materials){
+ const wall=kind==='wall';
+ const profile=getPanelProfile(settings.profileId,kind);
+ const name=profile?.name||(wall?'Wall siding':materials.panelType);
+ const pan=selectedPan(profile,settings.width,settings.panStyle)?.label;
+ const surfaces=rows.map(r=>{
+  const groups=groupSurface(r,wall);
+  return {name:wall?r.name:r.face.name,id:wall?r.id:r.face.id,groups,qty:sum(groups),review:!!r.cutReview,
+   ...(r.finish?{masonryArea:r.masonryArea,base:r.finish.height}:{}),...(r.infill?{infill:true}:{})};
+ });
+ return {kind,label:wall?'Walls':'Roof & canopies',name,pan,finish:wall?settings.colorName:materials.colorName,
+  color:settings.color,gauge:wall?'':materials.gauge,settings,surfaces,qty:sum(surfaces)};
+}
+export function panelSchedule(state,summary){
+ const layout=wallPanelLayout(state);
+ const roof=section('roof',state.settings,summary.rows,state.materials);
+ const wall=section('wall',layout.settings,layout.rows,state.materials);
+ return {roof,wall,layout,total:roof.qty+wall.qty,matched:!!state.settings.groupPanelLengths};
+}
+function csvCell(value){
+ const text=String(value??'');
+ return '"'+(/^\s*[=+@-]|^[\t\r\n]/.test(text)?"'":'')+text.replace(/"/g,'""')+'"';
+}
+export function cutListCsv(schedule){
+ const rows=['Plane or wall,Coverage width (in),Length (ft),Quantity,Status,Section,Profile,Gauge,Pan,Finish,Order length (in),Panel numbers,Panels with opening cuts,End allowance (in),Max length (ft),Basis'];
+ for(const s of [schedule.roof,schedule.wall]){
+  for(const surface of s.surfaces)for(const g of surface.groups){
+   const status=[g.oversize?'EXCEEDS MAX LENGTH':'',g.review?'REVIEW WALL GEOMETRY':'','FIELD VERIFY'].filter(Boolean).join(' / ');
+   const basis=surface.base?'Siding begins '+surface.base+' ft above floor at masonry. Measure opening cuts from there.':surface.infill?'Gable infill. Verify top and lower roof slope cuts.':s.kind==='wall'?'Full-height blank. See wall cut sheets for top cuts and openings.':'Sloped roof blank.';
+   rows.push([csvCell(surface.name),s.settings.width,(g.inches/12).toFixed(4),g.qty,csvCell(status),csvCell(s.label),
+    csvCell(s.name),csvCell(s.gauge),csvCell(s.pan),csvCell(s.finish),g.inches,csvCell(g.numbers),g.withOpenings,
+    s.settings.allowance,s.settings.maxLength,csvCell(basis+' '+(schedule.matched?'Lengths matched within 1 inch per surface.':'Rounded up to whole inches.'))].join(','));
+  }
+ }
+ return rows.join('\r\n');
+}
+function tableHead(s){
+ const spec=[s.name,s.pan,s.gauge,s.finish].filter(Boolean).join(' · ');
+ return '<div class="cl-title"><h3>'+escapeText(s.label)+'</h3><span>'+s.qty+' panels</span></div>'+
+  '<p class="cl-spec">'+escapeText(spec)+'</p><p>'+s.settings.width+'″ coverage · '+s.settings.maxLength+' ft limit · '+s.settings.allowance+'″ end allowance</p>';
+}
+function tableRow(g,first,wall){
+ const warnings=[g.oversize?'Over length limit':'',g.review?'Review wall geometry':''].filter(Boolean);
+ const check=warnings.join(' · ') || (wall?(g.withOpenings?g.withOpenings+' with openings':'No openings'):'Within limit');
+ return '<tr><th scope="row">'+escapeText(first)+'</th><td>'+ftIn(g.inches)+'</td><td>'+g.qty+'</td><td'+
+  (warnings.length?' class="cl-warn"':'')+'>'+check+'</td></tr>';
+}
+function cutTable(s,surface){
+ const wall=!!surface;
+ const body=wall?surface.groups.map(g=>tableRow(g,g.numbers,true)).join(''):
+  s.surfaces.map(plane=>plane.groups.map(g=>tableRow(g,plane.name,false)).join('')).join('');
+ return '<table aria-label="'+escapeText(surface?.name||s.label)+'"><thead><tr><th>'+(wall?'Strip':'Plane')+'</th><th>Order length</th><th>Qty</th><th>'+(wall?'Field cuts':'Check')+'</th></tr></thead><tbody>'+body+'</tbody></table>';
+}
+
+export function showPanelCutList({state,schedule,showDialog,exportCuts}){
+ const {roof,wall,total,layout}=schedule;
+ const dialog=document.getElementById('dialog');
+ if(!total&&!layout.masonryArea){showDialog('Panel cut list','<p>Add a roof or wall to calculate cuts.</p>');return;}
+ const walls=wall.surfaces.map((w,i)=>{
+  if(!w.qty&&!w.masonryArea)return '';
+  const finish=w.masonryArea?'<p class="cl-spec">Masonry '+(w.base?'up to '+w.base+' ft':'to roofline')+' · '+w.masonryArea.toFixed(1)+' ft² excluded from siding</p>':'';
+  return '<section class="cl-wall" data-wall="'+i+'"><div class="cl-wall-head"><h4>'+escapeText(w.name)+
+   ' <span>· '+w.qty+' panels</span></h4><button data-sheets="'+i+'" aria-label="Cut sheets for '+escapeText(w.name)+'">'+(w.qty?'Cut sheets':'View finish')+'</button></div>'+
+   finish+(w.qty?cutTable(wall,w):'')+'</section>';
+ }).join('');
+ const warning=wall.surfaces.filter(w=>w.review).map(w=>'<p class="cl-warn">Review the openings and top profile for '+escapeText(w.name)+'.</p>').join('');
+ const filters=[['all','All',total],['roof','Roof',roof.qty],['wall','Walls',wall.qty]].filter(f=>f[2]>0||!!layout.masonryArea&&f[0]!=='roof');
+ const wallPicker=wall.qty||layout.masonryArea?'<label class="cl-pick">Wall<select id="clWall"><option value="">All walls</option>'+
+   wall.surfaces.map((w,i)=>w.qty||w.masonryArea?'<option value="'+i+'">'+escapeText(w.name)+' ('+w.qty+')</option>':'').join('')+'</select></label>':'';
+ const markup='<div id="panelSchedule"><div class="cl-bar"><div class="cl-filters" role="group" aria-label="Panel sections">'+
+  filters.map(([key,label,qty])=>'<button data-section="'+key+'" aria-pressed="'+(key==='all')+'">'+label+' <b>'+qty+'</b></button>').join('')+
+  '</div><button class="cl-export">Export all CSV</button></div>'+
+  (roof.qty?'<section class="cl-roof">'+tableHead(roof)+cutTable(roof)+'</section>':'')+
+  (wall.qty||layout.masonryArea?'<section class="cl-walls">'+tableHead(wall)+
+   (layout.masonryArea?'<p class="cl-spec">'+layout.area.toFixed(1)+' ft² net siding · '+layout.masonryArea.toFixed(1)+' ft² masonry excluded</p>':'')+
+   '<p>Blanks start at the floor or top of masonry. Check sloped tops, doors and windows on the cut sheets.</p>'+warning+wallPicker+walls+'</section>':'')+
+  '<p class="cl-note">'+(schedule.matched?'Lengths within 1″ may share an order size on the same plane or wall. ':'Lengths round up to whole inches. ')+
+  'Verify all dimensions and allowances before ordering. No offcut reuse or engineered laps included.</p></div>';
+ function render(filter='all',wallIndex='',position=0,returnTo){
+  showDialog('Panel cut list',markup);
+  const root=document.getElementById('panelSchedule');
+  const picker=root.querySelector('#clWall');
+  const buttons=root.querySelectorAll('[data-section]');
+  function applySection(key){
+   for(const button of buttons)button.setAttribute('aria-pressed',String(button.dataset.section===key));
+   const roofBox=root.querySelector('.cl-roof'),wallBox=root.querySelector('.cl-walls');
+   if(roofBox)roofBox.hidden=key==='wall';
+   if(wallBox)wallBox.hidden=key==='roof';
+   filter=key;
+   dialog.scrollTop=0;
+  }
+  function applyWall(value){
+   for(const node of root.querySelectorAll('[data-wall]'))node.hidden=!!value&&node.dataset.wall!==value;
+   if(picker)picker.value=value;
+  }
+  for(const button of buttons)button.onclick=()=>{applyWall('');applySection(button.dataset.section)};
+  if(picker)picker.onchange=()=>{applySection('wall');applyWall(picker.value)};
+  root.querySelector('.cl-export').hidden=!total;
+  root.querySelector('.cl-export').onclick=()=>exportCuts(schedule);
+  for(const button of root.querySelectorAll('[data-sheets]'))button.onclick=()=>{
+   const index=button.dataset.sheets,wallId=wall.surfaces[index].id,scroll=dialog.scrollTop,chosen=picker.value;
+   showWallCutSheets({state,layout,showDialog,wallId});
+   const back=document.createElement('button');
+   back.textContent='Back to cut list';
+   back.onclick=()=>render(filter,chosen,scroll,index);
+   document.getElementById('wallCutSheetView').prepend(back);
+   dialog.scrollTop=0;back.focus();
+  };
+  applySection(filter);applyWall(wallIndex);
+  dialog.scrollTop=position;
+  if(returnTo!=null)root.querySelector('[data-sheets="'+returnTo+'"]').focus({preventScroll:true});
+ }
+ render();
+}

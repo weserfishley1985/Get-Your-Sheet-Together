@@ -1,0 +1,29 @@
+<div id="shareGate" role="status">
+  <div><!--brand--><h1>Shared roof project</h1>
+    <p id="gateStatus">Opening project…</p><noscript>Turn on JavaScript to open this project.</noscript>
+    <button type="button" id="shareRetry" hidden>Try again</button>
+  </div>
+</div>
+<div id="shareBar" class="preview-files">
+  <!--brand-->
+  <div class="shareProject"><div><small>Shared project</small><strong id="shareName"></strong></div></div>
+  <span id="shareNote">Changes stay in this tab. Save a copy to keep them.</span>
+  <button id="shareSheets" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h9l5 5v13H5z M14 3v6h5M8 13h8M8 17h6"/></svg>Blueprints</button>
+  <button id="shareCopy" type="button" title="Copy the original project and blueprint link"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 11-2 2a4 4 0 0 0 6 6l3-3M16 13l2-2a4 4 0 0 0-6-6L9 8M9 15l6-6"/></svg>Copy link</button>
+  <button id="quickPDF" type="button" title="Save the complete project with cut lists and original blueprints"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 10l5 5 5-5M4 15v6h16v-6"/></svg>Download PDF</button>
+  <button id="shareMode" type="button" aria-expanded="false" aria-controls="steps">Full planner</button>
+</div>
+<div id="shareStats">
+  <div><span>Roof area · <span data-metric="count"></span> planes</span><b><span data-metric="slopeArea"></span> ft²</b></div>
+  <div><span>Roof panels</span><b data-metric="panelCount"></b></div>
+  <div><span>Wall panels</span><b id="shareWallQty"></b></div>
+  <div><span>Longest roof cut</span><b data-metric="longest"></b></div>
+  <div class="shareCheck"><strong id="shareWarning"></strong><span>Verify dimensions before ordering.</span></div>
+  <button id="shareCuts" type="button">Cut list <span id="shareAllQty"></span></button>
+  <button id="shareSave" type="button">Save project</button>
+</div>
+<dialog id="shareLinkBox" aria-labelledby="copyTitle"><h2 id="copyTitle">Original project link</h2>
+  <p>Anyone with this link can open the shared model and download the blueprints. Your changes stay in this tab.</p>
+  <input type="text" readonly aria-label="Select and copy this link">
+  <button type="button">Close</button>
+</dialog>

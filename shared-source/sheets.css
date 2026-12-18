@@ -1,0 +1,35 @@
+body:has(#sheetDialog[open]){overflow:hidden}
+#sheetDialog{width:min(96vw,1820px);height:95dvh;max-height:none;max-width:none;padding:0;overflow:hidden;color:#eef8ff;background:#0c2033;border:1px solid #42627c;border-radius:14px}
+#sheetDialog[open]{display:flex;flex-direction:column}
+#sheetDialog [hidden],#sheetDialog:not([open]){display:none!important}
+#sheetDialog::backdrop{background:#020d19cf}
+#sheetDialog .sheetRow,#sheetTools>div{display:flex;align-items:center;gap:8px}
+#sheetDialog .sheetRow{padding:10px 14px;border-bottom:1px solid #294358;justify-content:space-between;flex-wrap:wrap}
+#sheetTitle{margin:0 auto 0 0;font-size:1.1rem;overflow-wrap:anywhere;min-width:0;flex:1}
+#sheetDialog :is(button,select,a){white-space:nowrap;padding:8px 12px;min-height:44px;min-width:44px;font-size:.94rem;border-radius:8px;line-height:1.2}
+#sheetDialog :is(button,select,a):focus-visible,#sheetView:focus-visible{outline:2px solid #49d7ff;outline-offset:1px}
+#sheetDownload{display:flex;align-items:center;background:#55d5fe;color:#062337;font-weight:700;text-decoration:none}
+#sheetDownload:hover{background:#94e5ff}
+#sheetDialog #sheetTools{background:#102b41}
+#sheetTools>div{min-width:0}
+#sheetDialog #sheetPage{width:auto;font-size:1rem}
+#sheetDialog #sheetTools button:not(#sheetFit){font-size:1.4rem;line-height:1}
+#sheetScale{min-width:3.4em;text-align:center;color:#a1e6ff;font-variant-numeric:tabular-nums}
+#sheetView{flex:1;min-height:0;display:flex;overflow:auto;overscroll-behavior:contain;background:#071727;touch-action:none;user-select:none;scrollbar-width:thin;scrollbar-color:#46647b #071727}
+#sheetView:focus-visible{outline-offset:-2px}
+#sheetView canvas{display:block;margin:auto;flex:none;max-width:none;box-shadow:0 3px 16px #020e18aa}
+#sheetView.zoomed canvas{cursor:grab}
+#sheetView.zoomed:active{cursor:grabbing}
+#sheetMessage{font-size:.9rem;color:#c7e4f7;padding:10px 14px;border-top:1px solid #294358;line-height:1.4}
+@media(max-width:700px),(max-height:500px){
+  #sheetDialog{width:100vw;height:100dvh;border:0;border-radius:0}
+  #sheetDialog .sheetRow{padding:6px 8px;gap:6px}
+  #sheetTitle{font-size:1rem}
+  #sheetDialog :is(button,select,a){padding:6px 8px}
+  #sheetMessage{padding:7px 10px;font-size:.875rem}
+}
+@media(max-width:540px){
+  #sheetTools>div{width:100%;justify-content:center}
+  #sheetDialog #sheetPage{flex:1}
+  #sheetFit{flex:1}
+}

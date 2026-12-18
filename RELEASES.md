@@ -1,0 +1,275 @@
+# Release record
+
+## Get Your Sheet Together — December 18, 2026
+
+Plan your entire metal exterior in one place
+
+R3. The planner, shared viewer, printouts, PDF metadata, wall cut sheets, measured plans, download names and documentation now use the new identity. The panel library retains supplier URLs and product identifiers. Existing project links, attached drawings, file format 13, version 1 drawing fingerprints and quantities are unchanged. Earlier report covers are recognized by their panel summary labels. Restore the roof-planner subtree from 175120ddad6f68a17723a72f00e08b4fc1740285 to roll back. Historical tags are unchanged.
+
+PASS locally. All 40 automated suites passed. Chrome checks covered standalone and shared headers from 320 to 1540 pixels, app download, touch-width and desktop imports, original files and older reports, editable project reopening, SVG, CSV and new PDF exports. The report checks included the name and slogan on every generated page, document metadata, embedded models and the original shared drawing page count. Hosted checks are recorded separately after deployment.
+
+## New public address — December 18, 2026
+
+R3. The planner and viewer are served from this repository at [Get Your Sheet Together](https://weserfishley1985.github.io/Get-Your-Sheet-Together/). The original application and viewer routes will forward to this site after hosted verification. The browser retains the fragment for existing project links. The public deployment contains the same encrypted project files as before. No change to model format, account, hosting provider, project data or calculations.
+
+The deployed application files match the previous public planner at cf9203bab759e50640baea7c8727e70ea2bdabd0. To roll back, restore the two original HTML entry points and their build instructions from that revision in the original repository. Keep the new site available to anyone already using its links. Local and hosted results are recorded separately.
+
+## Eave returns and masonry finishes — December 18, 2026
+
+R3. Restore the roof-planner subtree at 0d81898cb3277696c80438205236791dd2504338 to roll back. Preserve version 13 files first. Version 13 adds a validated finish to exterior walls and retains older project formats 2–12. Portable reports accept versions 11–13 and remap wall references. Both planner builds use the same geometry. The saved shared project and its attached drawings are unchanged.
+
+A unique mitered contour at an established gable corner supplies a return's pitch and elevation. The corner must match within half an inch and the miter runs must agree within 6% and half an inch. Depth is limited to 3–48 inches. Returns remain independent of wall tops. Check for flashing on short runs. Hatching is measured using elevation tags or facade corners and floor lines. Assignments require repeated stone or running-bond evidence and a horizontal boundary for base heights, or a scoped wall finish note. Installed material is clipped against openings and rooflines. The wall editor, both viewers, cut list, reports and reopened projects use the same assignments. No additional upload, service or persistence.
+
+PASS locally. 39 automated suites cover calculation and validation, false and ambiguous details, different scales, rotated ridges, stepped walls, finish clipping, save/open and recovery. Chrome checks include fresh vector PDFs, a 125-page set in desktop, touch-width and shared planner modes, keyboard and touch changes, undo, CSV, SVG, full PDF and project and report reopening. Existing gable and single-slope imports, saved models and earlier reports were exercised separately. Hosted checks are recorded after deployment.
+
+Inferred geometry and finishes remain estimates. The planner maintainer should add cases for partial-width masonry, scanned plans and obscured returns as examples become available. Review the actual drawings before ordering. Unconfirmed cladding remains siding. Multiple material bands, mixed finishes across a single wall and hidden roof transitions need manual review. The compatibility renderer approximates depth ordering of overlapping roofs. Site dimensions, physical-device coverage and fabrication accuracy remain unverified.
+
+## Stepped walls and intersecting roof planes — December 18, 2026
+
+R3. Project format 12 adds a stepped wall profile option and an explicit bounding-box reference for supports on irregular roof planes. Project files from versions 2–11 retain the prior measurement and support conventions. The portable PDF reader also accepts version 11 attachments. Roll back the roof-planner subtree to f838c00279f449fd04fb12c607e3e9accf73c216. Preserve any version 12 saves before rollback. Older builds cannot open them.
+
+Both planners accept PDF sets of up to 250 pages, with the existing file size and resource bounds. **Build from PDF** traces exterior framing, aligns the roof underlay to multiple wall stations, matches individual pitch arrows to closed contours, and checks heights from datum labels and shared sloped edges. Separate low roofs and supports are estimates. Framing gaps, schedules and elevation tags can place upper and lower openings. Where an adjoining roof rake meets a higher recessed wall, the draft includes provisional gable infill strips and their sloped bottom cuts.
+
+PASS locally on the release candidate. 36 Node suites cover existing calculations and new geometry, ambiguous or missing evidence, transforms, post rendering, slope cuts and versioned saves. Browser tests built a previously unseen multi-pitch plan set in desktop, touch-width and full shared modes with no external file requests. The generated project and full report reopened with matching roof and wall panel quantities. Undo, existing original drawings, saved models, earlier reports and synthetic new drawings were checked separately. Hosted verification is tracked separately.
+
+The model is a scaled exterior estimate. Check any unmarked returns, junctions, gable infill, porch fascia, opening sills, other cladding materials and roof-edge labels. Supports are visual only. No change to the existing shared project, stored plans or access mechanism.
+
+## Build from PDF — December 18, 2026
+
+R3. Format 11 is unchanged. Roll back the roof-planner subtree to a6e65098af859d65e49d1c242559cfce43829d5d. Both pages use the same implementation. The original encrypted project and PDF are unchanged.
+
+**Build from PDF** bypasses every saved-model and report match. The reader combines imperial text, displayed vector coordinates, floor, roof and elevation geometry, schedules and calibrated elevation pixels. It checks wall fit, overlapping openings and project validity before changing the workspace. A draft card identifies the starting measurements and links to assumptions, omissions and sources. Undo restores the previous project. Existing reviewed models and editable reports remain available through **Open project or plans**. The separate review action supports manual corrections.
+
+PASS locally for the candidate. 31 Node suites including synthetic geometry, statement conflicts, nested rooms, opening fit, projected roof areas, page transforms, limits and save/open. Browser tests covered five fresh PDF sets with varied dimensions, pitch, gable orientation, hip outlines and a single slope. Two incomplete or inconsistent sets went to review. Desktop, touch-width compatibility mode and the full shared planner built two independent reference exteriors from raw PDFs. Tests checked saved geometry, takeoffs, cancellation, Undo, direct report download, reopening earlier reports, encrypted share controls and blocked external requests. Hosted verification is separate.
+
+Scope is a planning estimate for a rectangular shell. Confirm scaled measurements, overhangs, secondary roofs, openings, supports, panel specifications and all revisions. Some marked elevation sets give an approximate rounded length. Image-only text, arbitrary roof networks, interiors and structural engineering are outside the automatic workflow. The draft uses 16-inch roof and siding presets independently of the drawing.
+
+## PDF import and editable models — December 18, 2026
+
+R3. Format 11, compatible with 2–10. Restore the roof-planner subtree from 65275a9b4335e8c0950ecc4a629410dd577b9c23 to recover the prior format 10 main app and the independent shared app. No change to the original encrypted project or drawings.
+
+The main and shared entry points now build together. Both can open reviewed drawings and the selected older full reports. Exact drawing restoration still uses the local file. A second match requires the same drawing streams, text layout and annotation evidence. CAD review checks printed dimension chains and floor areas, then repeated roof ratios against measured elevation differences. Ambiguous results remain for manual review. Do not use a drawing name as approval to restore a model.
+
+New full reports carry a size-limited, sanitized model. The importer validates the project and compares panel counts to the cover before offering to open it. This is a consistency check, not a digital signature. Other reports retain the print and PDF workflows. Verify field dimensions, trim and order lengths before purchasing.
+
+PASS locally on the release candidate. Module checks, 26 Node suites, desktop and touch-width import of both source drawings, renamed copies, re-saved plan, 12 and 16 inch siding reports, gable report, downloadable PDF reopening, save and reopen, undo, CSV, SVG, encrypted share access and denied cases. Browser tests blocked external requests. Hosted release verification is tracked separately. No claim of support for arbitrary CAD conventions, optical character recognition or fabrication approval.
+
+
+## Reviewed shed roofs and sloping windows — December 17, 2026
+
+R3 candidate, project format 11. Rollback checkpoint `c84a65f4bb6a0a77ebfe8c7a0fd2fd7a7733d528` contains format 10. Restore its roof-planner subtree together. Keep original project files when moving between builds. Versions 2–10 still open in this build.
+
+The original PDF unlocks the reviewed layout locally. Changed files take the ordinary review path. The review supplies the overhang, lower roof footprints, heights, pitch directions, post positions, openings and sheet references. Lower planes can overlap the main roof in plan because they occupy separate levels. They contribute their full panel runs and keep independent edges. Only the upper roof controls the wall tops. Posts are visual references. Tapered windows use separate jamb heights for wall areas, panel geometry and cuts. Their casing requires separate measurement.
+
+PASS on the local candidate — module syntax, 22 Node suites, original and renamed PDF import, changed-byte rejection of the stored review, keyboard confirmation, desktop WebGL and narrow SVG compatibility views, undo, wall cut sheets, JSON save and reopen, roof CSV and SVG contents. The local copy with a bundled reader displayed the drawing sheets. The standalone build also built the reviewed model with the remote reader unavailable.
+
+NOT VERIFIED — public deployment, hosted PDF reader and field fit. Check the scaled opening positions, roof datums, trim and manufacturing limits before fabrication. As with other drawing imports, map position is the placement reference only.
+
+## Building trim — November 25, 2026
+
+Project format 10, R3. Previous format 9 projects keep their eave/fascia settings. New selections cover opening casing, ridge caps and rake flashing. Ridge cap wings follow and clip to each pitched face, with one measured cap run per shared ridge segment. Window casing has four members, and each door or garage door has three. Full-width heads and window sills butt across the jambs. Incompatible ridges and casing that lacks clearance are excluded and identified for review. Material quantities include linear footage and stock pieces rounded up per run. Existing quote rates continue to use classified roof-edge footage. Actual laps, hems, end treatments and field fit require verification.
+
+Regression checks covered analytical trim quantities, source geometry, old project migration, material reports, interactive settings, 3D mesh construction, and save/reopen. A DOM runtime exercised the compatibility viewer and a Three.js scene test checked mesh data. Native GPU appearance and fabricated fit remain unverified. Rollback is the unified format 9 source archive with SHA-256 bb2f67f20b3a2a8a1c5e31d89a39ceb34168ff28dc49b06cc4cd17318097b905 (source download widget).
+
+
+## Unified planner and reviewed PDF import — November 25, 2026
+
+Project format 9, R3. One entry point supports the workshop, a blank project, local drawings, saved projects, wall cut sheets, panel profiles, and reports. Exact reviewed PDFs unlock their saved dimensions and optional 3D project locally. Revised PDFs use regular drawing review. The PDF reader and map imagery may require network access. The embed and downloadable HTML are built from the same modules.
+
+The original reviewed drawing passed an upload, build, wall cut sheet and JSON save check in a DOM harness. All 18 JavaScript regression suites passed. Field measurements and physical fit require verification.
+
+
+## Wall panel cut sheets and section length matching — November 25, 2026
+
+Private test build, project format 8, R3. The rollback source is the preceding plan-import source archive (format 7, SHA-256 `fac2970980b75f993b54217b92ca2b742ca200ea996dc76221b3727601deee3e`). The public GitHub Pages baseline is `bd14791`.
+
+Cut sheets use installed strip coordinates, opening polygons and roof profiles. Length matching uses each surface independently and updates order quantities, material area and applicable existing roof pricing. Siding quantities are reported separately from roof pricing. The stock limit remains a warning for oversized blanks.
+
+Calculation, project round-trip, diagram and export fixtures passed in an isolated JavaScript runtime. Browser printing and physical fit require verification. The installer must establish the bottom datum and check openings, coverage, allowance and manufacturing limits before cutting.
+
+
+## Eave/rake overhangs and trim parts — October 30, 2026
+
+| Field | Record |
+| --- | --- |
+| Scope | Selected exterior eave/rake incremental horizontal overhangs; connected collinear rake extension; eave and fascia parts with face heights, color, stock length, linear footage, piece counts and both 3D render paths. |
+| Risk class | R3 — roof geometry, elevations, panels, dependent estimates and saved trim settings. |
+| Geometry | Offset exterior edge lines and intersect adjacent edge lines; propagate shared endpoint changes, preserve original plane equations by recalculating the low-edge elevation reference, validate polygons and reject newly conflicting seams/corners. Pitches and wall footprints stay fixed. Additions are incremental, not absolute overhang settings. |
+| Takeoff | Eave trim uses labeled eaves; fascia uses labeled eaves/rakes. Surface lengths use current pitch-derived heights; geographic duplicate edges counted once. Stock pieces round up per edge with no lap allowance or offcut reuse. |
+| Verification | PASS: all existing geometry/data suites plus overhang/trim fixture for 12-inch eave and joined-rake offsets, surface-height preservation, shared ridge, changed area, trim lengths/pieces, input rejection and saved-state round trip. Local browser applied 12-inch eave extension to a 40 × 30 ft house: plan area changed from 1,200 to 1,240 sq ft; enabled trim showed 80 ft eave trim, 149.32 ft fascia and 8 rendered trim faces. Browser file round trip, mobile and WebGL visual checks NOT VERIFIED. |
+| Limits | Four-foot maximum per addition, bounded acute corners, no manufacturer profile or fastener modeling. Simple trim faces, no dedicated trim pricing/PDF/CSV integration yet. Local testing build; public site unchanged. |
+| Rollback | Commit a711016 / tag click-wall-tools-v2.1-2026-10-30. |
+
+## Click-based wall and opening tools — October 30, 2026
+
+| Field | Record |
+| --- | --- |
+| Scope | Two-point Plan wall drawing with cursor preview and 14-pixel wall-endpoint snap; clickable wall hit areas in Plan; click wall selection in WebGL and compatibility 3D; compact measured opening dialog; click-to-attach new walls at the nearer endpoint. |
+| Risk class | R3 — point placement writes existing wall/opening geometry; schema stays version 6. |
+| Interaction | Wall tools enter Locate/trace mode. Label and pitch steps retain roof-edge hit behavior. Escape/Cancel exits wall placement; switching to roof drawing, pan, auto-outline, project open, or typed builder cancels the wall tool. 3D click distinguishes a 6-pixel drag threshold. |
+| Verification | PASS locally: syntax and all five geometry/data suites; browser click on compatibility 3D wall placed a visible window; two Plan clicks created a wall with measured length; Plan click on that wall placed a door, visible in 3D. WebGL interaction and mobile/touch NOT VERIFIED. |
+| Limits | 3D starts additions from existing wall endpoints; free two-point drawing uses Plan. Opening confirmation remains measured and validated. Existing independent wall/roof constraints and full-height panel blank assumptions still apply. Local testing build; public deployment unchanged. |
+| Rollback | Commit ab92e97 / tag walls-openings-v2.0-2026-10-30. |
+
+## Independent walls and measured openings — October 30, 2026
+
+| Field | Record |
+| --- | --- |
+| Scope | Typed standalone walls; initial attachment to existing structure wall endpoints; measured doors/windows on generated or standalone walls; opening removal, standalone-wall removal and Undo; map wall lines; 3D surface cutouts and frames. |
+| Risk class | R3 — geometry, opening deductions, and project schema. |
+| Data model | Version 6 stores independent geographic wall endpoints and wallOpenings keyed to stable wall IDs. Versions 2–5 remain readable. Imported malformed, missing-wall, outside-wall and overlapping openings are rejected. |
+| Calculation | Net wall surface is decomposed around rectangular openings. Panel layout cells exclude holes; conservative full-height blanks with cutouts remain the ordering basis. Shared interior walls remain included. |
+| Verification | PASS: geometry, project, section, wall-panel and new wall/opening fixtures; explicit 20 × 10 ft wall minus 3 × 7 door and 4 × 4 window gives 163 sq ft net area; serialized walls/openings round trip; local browser added a door and window to an existing house wall, attached a standalone return wall, and verified both visible openings after rotating compatibility 3D. Browser file round trip, small-screen interaction and WebGL visual rendering NOT VERIFIED for this local build. |
+| Limits | No automatic attachment propagation, extension-roof creation, framing, trim quantities, glass/door objects, door swings, or PDF/CSV wall integration. Existing generated wall dimensions still follow their saved footprint. Local build only. |
+| Rollback | Commit 1fbfa12 / tag wall-panels-v1.9-2026-10-30. |
+
+## Vertical wall panel layouts — October 30, 2026
+
+| Field | Record |
+| --- | --- |
+| Scope | Dedicated wall coverage, length limit, end allowance, color, visibility, gross area, blank area, per-wall quantities and cut list for generated building parts; wall seams in both renderers; optional saved wallPanels settings. |
+| Risk class | R3 — new material calculations and optional project data. |
+| Calculation | Each rectangular wall independently uses ceiling(width / coverage) panels; cut length is wall height plus allowance rounded upward to the next inch. Final coverage strip is clipped visually while full-width blanks count toward order area. Overlength panels remain flagged. |
+| Verification | PASS: existing geometry, project and building-section suites; wall fixture verifies 40 × 30 ft, 10 ft high walls produce 48 panels at 36 inches, 1,400 sq ft gross area, allowances, inch rounding, maximum-length flags, width changes and settings round trip. Local browser confirms 48 wall-panel polylines and visible wall seams in compatibility 3D. WebGL visual test, responsive test, and browser file round trip for the new wall settings NOT VERIFIED. Local test build only. |
+| Limits | Vertical rectangular walls only. Gable triangles excluded; windows, doors and shared interior walls not deducted. Wall quantities/prices are not integrated with quote/PDF or roof CSV exports. Wall footprints remain independent of manual roof edits. |
+| Rollback | Commit d85b121 / tag building-sections-v1.8-2026-10-30. |
+
+## Multiple named building sections — October 30, 2026
+
+| Field | Record |
+| --- | --- |
+| Scope | Repeated typed section generation for bedroom, living room, garage, dining room, den, family room, office, and custom additions; independent dimensions, pitch, eave height and X/Y placement; multiple wall footprints in both 3D renderers. |
+| Risk class | R3 — generated geometry and project data. |
+| Data | Version 5 adds optional building.parts; single-footprint version-5 projects remain readable. Geographic coordinates remain authoritative for roofs. |
+| Verification | PASS: syntax, existing geometry and project suites; three-section fixture with placement, heights, aggregate area, and complete part preservation; local browser added bedroom and garage, displayed both in compatibility 3D, downloaded project and reopened it with all four named planes intact. Small-screen interaction and WebGL visual rendering NOT VERIFIED. Public site unchanged. |
+| Limits | Independent gable masses do not automatically merge overlapping roofs or remove interior walls. Manual roof edits do not propagate to rectangular wall footprints. This is a local testing build. |
+| Rollback | Commit 6e56755 / tag gable-ridge-correction-v1.7.3-2026-10-30. |
+
+## Correct gable ridge orientation — October 30, 2026
+
+| Field | Record |
+| --- | --- |
+| Scope | Corrected the typed gable-house template's per-plane downslope bearings. Generated planes now rise from both exterior eaves to the common ridge, rather than forming a center valley. |
+| Risk class | R3 — generated pitch direction, roof elevation, panel runs, and 3D geometry. |
+| Verification | PASS locally: deterministic fixture asserts 10 ft eaves and a 17 ft 6 in shared ridge for a 40 × 30 ft, 6/12 gable; geometry and project suites pass; compatibility renderer visually inspected at two rotations with panel layout enabled. Existing already-generated local geometry must be regenerated to use the corrected bearings. |
+| Rollback | Tag `interactive-compatibility-3d-v1.7.2-2026-10-30` |
+
+## WebGL-free 3D compatibility preview — October 30, 2026
+
+| Field | Record |
+| --- | --- |
+| Scope | SVG isometric 3D fallback when the primary WebGL viewer cannot initialize. It renders the same plane surfaces, pitch-derived heights, generated walls, and optional panel outlines used by the current project state, with drag rotation and scroll/pinch zoom. |
+| Risk class | R2 — rendering fallback only; it does not write geometry or alter estimation inputs. |
+| Behavior | The primary WebGL viewer remains preferred. On initialization failure, the application shows an explicit compatibility-preview notice instead of a blank/unavailable 3D area. 3D report image capture remains a WebGL-only capability. |
+| Verification | PASS locally: JavaScript syntax and geometry/project suites; a generated 40 × 30 ft, 6/12 gable house switched from a failed WebGL renderer to the visible compatibility 3D preview in the in-app browser. Hosted GitHub Pages is unchanged. |
+| Rollback | Tag `typed-house-builder-v1.7-2026-10-30` |
+
+## Typed gable-house builder — October 30, 2026
+
+| Field | Record |
+| --- | --- |
+| Scope | A **Build by dimensions** workflow for a width, depth, wall/eave height, and pitch input; two connected editable gable roof planes; immediate ridge/eave/rake labeling; saved building footprint/wall-height state; and simple 3D exterior walls beneath the generated roof. |
+| Risk class | R3 — generated topology, project schema, 3D presentation, and dependent estimates. |
+| Geometry rule | Inputs create a north/south gable template centered on the current map view. The shared ridge is represented by common geographic vertices and is accepted only when the two entered pitched surfaces align. Every generated point, edge, and plane remains editable through the established drawing tools. |
+| Data model | Project-file version 5 adds an optional `building` footprint and wall/eave-height record. Versions 2–4 load with no generated-building record and retain their existing geometry. |
+| Safety rule | The builder is a geometric starter, not a framing, structural, survey, code, fabrication, or field-verification tool. It does not alter an entered pitch or size to force a junction. |
+| Verification | PASS locally: JavaScript syntax; deterministic 40 × 30 ft template fixture with correct 1,200 sq ft footprint, sloped surface, edge labels, and aligned shared ridge; version-5 save/load fixture; browser generation from typed 48 × 32 ft, 11 ft wall, 7/12 pitch inputs produced two editable 889 sq ft planes, 1,536 sq ft plan area, one aligned 3D junction, 48 ft ridge, 96 ft eaves, and 72 calculated panels. The headless test browser cannot render WebGL, so generated 3D walls are NOT VERIFIED visually. Hosted GitHub Pages is unchanged and NOT VERIFIED for this local change. |
+| Rollback | Published commit `f68b69d` / tag `predictive-snapping-v1.6-2026-09-28` |
+
+## Predictive roof snapping and immediate edge editing — September 28, 2026
+
+| Field | Record |
+| --- | --- |
+| Scope | Immediate roof-edge selection and labeling; live edge-total refresh; ranked snapping to shared roof points, roof edges/intersections, outline geometry, and optional 1-foot recommended grid points; visible snap destination; larger transparent touch hit areas; two-plane shared-corner junction reconciliation. |
+| Risk class | R3 — topology mutation, pitched geometry, 3D output, and dependent estimates. |
+| Interaction rule | A selected edge remains selected while its label is written on `input` and `change`; the map, tooltip, and combined edge totals refresh in the same render cycle. Auto Snap may be disabled or bypassed with Alt for intentional free placement. |
+| Geometry rule | Shared geometry wins over visual-grid suggestions. The solver projects a valid two-plane shared corner onto the exact intersection line, while retaining pitch and eave elevation. Invalid or over-bounded constraints stay visibly unresolved. |
+| Mobile rule | Visible handles remain compact while their transparent interactive areas are 44 × 44 pixels. Nearby targets use a larger coarse-pointer search radius and show the intended landing point while drawing or dragging. |
+| Verification | PASS locally: JavaScript syntax; full geometry regression including two- and three-plane solving, pitch/eave preservation, conflict retention, and cross-polygon rejection; version-4 project round trip including `gridSnap`; immediate first-selection edge relabel plus live Ridge total in browser; 390 × 844 responsive control inspection; no browser console warnings/errors. Hosted GitHub Pages verification is pending deployment. |
+| Open limits | This remains a local, bounded constraint solver rather than a global roof-network optimizer. A grid point is a recommendation, not a measurement source; field verification is still required. |
+| Rollback | Tag `junction-solver-v1.5-2026-09-23` |
+
+## Tolerance-bounded topology and multi-plane junction solver — September 23, 2026
+
+| Field | Record |
+| --- | --- |
+| Scope | Configurable 0.5–24 inch junction-snap tolerance; nearby cross-plane vertex clustering; insertion of a shared vertex where a plane corner terminates near another plane edge; pitch-equation reconciliation of shared edges; least-squares XYZ solution for corners shared by three or more planes; named conflict diagnostics; 3D conflict markers |
+| Risk class | R3 — topology mutation, pitched geometry, 3D output, and every dependent measurement/takeoff calculation |
+| Topology rule | Only vertices on different planes participate. Nearby vertices share one geographic coordinate. A vertex near the interior of another plane edge is inserted into that edge so the connection is topological rather than merely visual. Ambiguous clusters containing multiple corners from the same face are not auto-collapsed. |
+| Geometry rule | Nonparallel two-plane edges use the exact intersection of their entered plane equations. Parallel planes with inconsistent entered elevations remain unresolved. Three-or-more-plane corners use a full-rank least-squares XY solution and are accepted only when all resulting heights agree within 1 inch. Pitch and eave elevation are never changed. |
+| Safety rule | Proximity repair is limited by the user-selected tolerance. Plane-intersection movement remains capped at 6 feet per pass. Rank-deficient, residual-conflicting, oversized, or polygon-invalid solutions remain unresolved; invalid polygon changes restore the pre-solve geometry. |
+| Recalculation rule | Manual corner, edge, and plane drags invoke the same solver, then rebuild the summary, panels, measurements, edge totals, and 3D model through the existing render path. |
+| Verification | PASS locally: module syntax; prior geometry and project suites; near-edge gap closure; vertex-on-edge insertion; exact shared-key creation; pitch preservation; solvable three-plane junction; unsolvable parallel three-plane conflict retention; project save/open preservation of snap tolerance. Browser: two adjoining planes reported one aligned junction and rendered one continuous 3D seam; no console warnings/errors. Small-screen interaction and hosted GitHub Pages are NOT VERIFIED for this local change. |
+| Open limits | This is a bounded local constraint solver, not a global nonlinear roof-network optimizer. Collinear/rank-deficient three-plane systems and mutually inconsistent entered constraints remain warnings. Automatic topology repair does not infer which separated edges were intended to meet beyond the configured proximity tolerance. |
+| Rollback | Tag `estimating-reports-v1.4-2026-09-23` |
+
+## Complete project files and estimating reports — September 23, 2026
+
+| Field | Record |
+| --- | --- |
+| Scope | Complete Save/Open restoration; stable geometry IDs; customer, quote, material, and pricing state; always-visible ridge/hip/valley/rake/eave totals; configurable print/PDF reports; five 3D report views with optional calculated panel layout |
+| Risk class | R3 — project schema, calculation reporting, imports/exports, and 3D capture. Pricing is an estimator input, not an ordering or payment system. |
+| Data model | Project-file version 4. Versions 2 and 3 migrate with safe defaults. Derived areas, edge totals, panels, cuts, pricing, and report content are recalculated from the restored geometry and current settings rather than trusted as stale saved totals. |
+| Pricing rule | Panel material uses ordered blank area × entered price per square foot. Each trim category uses its live deduplicated linear footage × its entered rate. Accessories use entered quantity × unit price. Tax applies to the calculated subtotal. |
+| Verification | PASS locally: module syntax; existing geometry suite; version-4 nontrivial multi-plane JSON round trip; stable IDs, selections, map/3D state, labels, pitches, materials and quote data; legacy migration and invalid-input rejection; report/pricing fixtures; browser project open; restored workflow step, panel visibility, totals, selected plane and 3D view; five-view report capture without console warnings/errors; 600 × 900 responsive control check. Browser download initiation passed. Hosted deployment is NOT VERIFIED and is not part of this local change yet. |
+| Open limits | Reports use the browser print dialog for Save as PDF. Pricing is user-entered and has no catalog, inventory, payment, tax-jurisdiction, or manufacturer-rule integration. Panel overrides are reserved in the schema but arbitrary per-panel editing is not implemented. Browser-generated PDFs can vary slightly by print engine. |
+| Rollback | Tag `connected-geometry-v1.3-2026-09-23` |
+
+## Connected plane editing and safe junction solver — September 23, 2026
+
+| Field | Record |
+| --- | --- |
+| Scope | Connected corner propagation; draggable edges and whole planes; optional automatic pitched-junction reconciliation; refined 3D materials, fascia depth, lighting, and shadows |
+| Risk class | R3 — geometry mutation, 3D output, and takeoff recalculation |
+| Constraint rule | Exact shared geographic endpoints define a connection. Manual corner, edge, and plane moves propagate to every face using those endpoints. |
+| Solver rule | Parallel surface offsets reconcile by changing the non-selected plane’s vertical reference. Nonparallel surfaces project the shared endpoints onto the mathematical surface-intersection line. Entered pitch is never changed. |
+| Safety rule | Automatic horizontal movement is capped at 6 feet per solver pass. Invalid polygons are restored. Oversized, ambiguous, or unresolved constraints remain highlighted for manual adjustment. |
+| Verification | PASS locally: syntax, deterministic geometry including anchored height and pitched-intersection solutions, edge dragging, whole-plane dragging with connected-neighbor propagation, aligned junction retention, 3D rendering, and no browser console warnings/errors. Save/open round trip, small-screen interaction, and deployed GitHub Pages are NOT VERIFIED for this release. |
+| Open limits | Constraint ordering is deterministic but not a global least-squares solve. Networks with competing three-or-more-plane constraints may require manual adjustment. Only exact shared edges participate. |
+| Rollback | Tag `geometry-foundation-v1.2-2026-09-23` |
+
+## Outline/plane separation and pitched-junction validation — September 23, 2026
+
+| Field | Record |
+| --- | --- |
+| Scope | Separate overall roof boundary from individual roof planes; segment and vertex snapping; first-click roof-line selection; pitch-aware shared-edge validation; 3D conflict display |
+| Risk class | R3 — geometry, project schema, and 3D behavior |
+| Data model | Project-file version 3 adds `outlines`; version 2 files migrate with an empty outline collection |
+| Geometry rule | Overall outlines are snap guides only and never contribute area, panels, cut lists, exports, or 3D meshes. Each authored roof plane remains independently authoritative. |
+| Junction rule | Planes are adjoining only when they share the same two geographic edge endpoints. Both plane equations are evaluated at both endpoints. Agreement within 1 inch is aligned; a constant mismatch is an offset; varying mismatch is a pitch/direction conflict. |
+| Safety behavior | The system reports and visualizes unresolved junctions instead of moving vertices, changing pitch, or manufacturing a watertight model that does not match user input. |
+| Verification | PASS locally: module syntax, deterministic geometry regression, manual plane drawing, vertex snapping across adjoining planes, aligned-junction detection, pitch-conflict detection, first-click line highlight, line relabeling, live address suggestions, 3D rendering with a visible unresolved gap, and project-save initiation. Public auto-outline returned its documented manual fallback during this run. Project-open round trip, small-screen interaction, and deployed GitHub Pages remain NOT VERIFIED. |
+| Open limits | Arbitrary pitched-surface intersection solving, topology repair, overlap detection, and constraint propagation are not implemented. Snapping is proximity-based assistance and does not certify measurements. |
+| Rollback | Tag `assisted-tracing-v1.1-2026-09-22` |
+
+## Assisted tracing and measured roof lines — September 22, 2026
+
+| Field | Record |
+| --- | --- |
+| Scope | Address type-ahead, click-to-add public building footprints, selectable roof lines, typed feet/inches, retained corner dragging |
+| Risk class | R3 — geometry changes and external footprint dependency |
+| Data model | Project-file version remains 2; outlines and typed dimensions resolve to the existing geographic plane geometry |
+| External assumptions | Esri address suggestions and Overpass/OpenStreetMap building footprints are public network dependencies; coverage, accuracy, quotas, and availability vary |
+| Measurement rule | Entered roof-line length moves the second endpoint along the existing line direction. The entered value is the pitch-aware surface length for the selected plane. All dependent totals recalculate from the resulting coordinates. |
+| Safe fallback | Manual Draw plane remains available when no public footprint exists or the outline service is unavailable |
+| Verification | PASS locally and on GitHub Pages: module syntax; deterministic geometry regression including flat and pitch-aware line resizing; Esri type-ahead; selecting a suggestion; click-to-add a real public footprint; clickable dimension labels; line relabel to Ridge; typed 10 ft 6 in measurement; recalculation; no browser warnings/errors. GitHub Actions run 35796839523 passed and deployed commit `3d31b1c`. Small-screen interaction remains NOT VERIFIED for this release. |
+| Open limits | Automatic outline uses mapped building footprints, not aerial-image roof segmentation. It normally supplies an exterior footprint; users still define individual roof planes and label their shared/internal edges. Field verification remains required. |
+| Rollback | Baseline tag `baseline-v1.0-2026-09-22`; last deployed GitHub revision before this release |
+
+Decision: use public mapped footprints as an editable starting outline because reliable browser-only roof segmentation is not available from the current free imagery stack. Keep manual tracing authoritative and do not imply that footprint data identifies ridge geometry, overhangs, pitch, or imagery-visible roof edges.
+
+## 2026-11-25 · Manufacturer pan-style preview
+
+Private development preview, project format 9. The roof and wall materials store their pan styles independently. The catalog enables styles from each product's published options. Easy-Lock uses its 1-inch lock, 3/8-inch crown and the manufacturer's width-dependent accent-rib count. A finish sample and both building renderers share the installed section. Minor undimensioned folds and digital colors are visual approximations. The manufacturer's catalog image, where available, shows its own example finish. Older project formats remain readable. Version 8 catalog profiles keep a flat face where the manufacturer offers it, otherwise the current listed default applies.
+
+The module tests cover product-specific choices, all catalog widths, standing and vertical folds, cutouts, the 24-inch corrugated lap, style persistence, independent roof and wall settings, and takeoff invariance. The drawing-import regression uses a previously reviewed building. Chrome/WebGL and phone appearance require a device check. The prior private preview is the recovery point. Category R3.
+
+## 2026-11-25 · Shared 3D viewer
+
+The first render used to erase the toolbar before either viewer could draw. The renderer now updates the hint within the toolbar. The Panels & 3D workflow button also selects the viewport. The shareable preview starts on a generic 32 × 24 ft gable workshop with independent roof and wall profiles, plus a blank-project action. Saved-file camera and view restoration use the original project state. An initial SVG of the sample is included while the interactive renderer starts. WebGL initialization and draw errors can switch to the interactive SVG viewer. The 3D viewport fits the available width and height. Rendering and orbit were exercised in a DOM harness. Device-level WebGL rendering remains to be checked.
+
+## 2026-11-25 · Workflow startup fix
+
+Resolved the exception from binding all five workflow buttons through a single-element selector. The shared workshop runs in 3D from first load. Applying a profile in the 3D view preserves the viewing distance. The compatibility camera and opening still now show the door, garage opening and window. Project replacement uses an in-app confirmation so an embedded browser can display both actions.
+
+The complete downloaded HTML, inline Leaflet and app scripts were run in a browser-DOM test harness with the compatibility renderer. The previous build reproduced the reported startup exception. The corrected build reached Step 5, drew the model, responded to orbit and zoom, switched Plan and 3D, applied a pan style, canceled and confirmed a blank project, and generated another house. A browser smoke page is included under tests/planner-startup.html for serving alongside dist. Device-level Chrome and WebGL pixel checks remain open.

@@ -1,0 +1,84 @@
+#shareGate{position:fixed;inset:0;display:grid;place-items:center;padding:24px;background:#091c2d;z-index:9999}
+#shareGate>div{max-width:31rem}#shareBar .shareProject small{font-size:.75rem;letter-spacing:.12em;color:#5adaff;font-weight:650}
+#shareGate h1{font-size:1.75rem;margin:.7rem 0}#shareGate p{color:#bfd3e1;line-height:1.55}
+#shareGate[hidden],body.shareLocked>:not(#shareGate),body.overview>header,body.overview>#steps,body.overview>main>aside,body.overview .map-top,body.overview #trim3d,body:not(.overview)>#shareStats{display:none!important}
+#shareBar{display:flex;align-items:center;gap:10px;background:#091b2e;padding:14px 24px;border-bottom:1px solid #28455c}
+#shareBar .shareProject{display:flex;align-items:center;gap:14px;margin-right:auto;min-width:0}
+body:not(.overview) #shareBar>.brand{display:none}
+body.overview #shareBar .shareProject{border-left:1px solid #375369;margin-left:9px;padding-left:18px}
+@media(max-width:1400px){#shareNote{display:none}}
+@media(min-width:881px) and (max-width:1160px){
+ #shareBar button{padding:9px;font-size:.85rem}
+ #shareBar button svg{display:none}
+ #shareName{font-size:1.12rem}
+}
+.shareProject>div{min-width:0}#shareName{display:block;font-size:1.4rem;line-height:1.35;color:white;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#shareBar button,#shareStats button{font-size:.92rem;font-weight:550;min-height:44px;display:flex;align-items:center;justify-content:center;gap:8px;padding:10px 16px;background:#122c43;border:1px solid #3a5b74;white-space:nowrap;color:#e8f4fc}
+#shareBar button svg{width:20px;height:20px;stroke:currentColor;stroke-width:1.75;fill:none;stroke-linecap:round;stroke-linejoin:round}
+#shareBar button:hover,#shareStats button:hover{border-color:#68d7ff;background:#1b3b53}
+#shareBar #shareMode{background:#5cdbff;color:#04273b;border-color:#5cdbff;font-weight:700}
+#shareBar #shareMode:hover{background:#94e8ff}
+#shareBar button:focus-visible,#shareStats button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+#shareNote{font-size:.875rem;color:#afc8db;max-width:15rem;line-height:1.4;margin:0 18px}
+#shareLinkBox{max-width:min(92vw,540px)}#shareLinkBox input{margin-bottom:16px;width:100%}
+body.overview:has(>#shareBar){display:grid;grid-template-rows:auto minmax(330px,1fr) auto;height:100vh;height:100dvh;overflow:auto}
+body.overview[data-start-scene] main{grid-row:2;display:block;min-height:0;height:auto}
+body.overview[data-start-scene] .workspace{height:100%;min-height:0}
+body.overview .workspace.three-mode #threeTip{bottom:16px;left:12px;right:12px;text-align:center}
+body.overview #threeActions{gap:7px;margin:0 0 10px}
+body.overview #threeActions button{min-height:44px;min-width:44px}
+body.overview #threeHint{color:#bdd5e5;font-size:.875rem}
+#shareStats{grid-row:3;display:flex;align-items:center;justify-content:space-around;gap:18px;padding:18px 24px;background:#0b1f31;border-top:1px solid #2b465f}
+#shareStats>div{display:flex;flex-direction:column;gap:4px;white-space:nowrap}
+#shareStats>div>span{font-size:.875rem;color:#abc4d8}
+#shareStats b{font-size:1.32rem;letter-spacing:-.02em}
+#shareStats .shareCheck{margin-left:auto;padding-left:22px;border-left:1px solid #345169;white-space:normal}
+#shareWarning{font-size:.92rem;color:#ffd398}
+@media(max-width:1150px){
+  #shareNote{display:none}#shareStats{gap:16px 8px;display:grid;grid-template-columns:repeat(4,auto) auto auto;padding:14px 20px}
+  #shareStats .shareCheck{grid-column:1/-1;grid-row:2;margin:0;border:none;padding:0;flex-flow:row wrap;gap:6px 14px}
+  #shareBar{padding:10px 18px}
+}
+@media(min-width:881px) and (max-width:1050px){
+ body.overview #shareBar{flex-wrap:wrap}
+ body.overview #shareBar .shareProject{flex:1 1 calc(100% - 345px)}
+ body.overview #shareBar button{flex:1}
+}
+@media(max-width:880px){
+  #shareStats{grid-template-columns:repeat(4,1fr)}
+  #shareStats .shareCheck{grid-column:1/3;flex-flow:column;gap:3px}
+  #shareStats button{padding:9px}
+  #shareBar{flex-wrap:wrap;gap:8px}
+  #shareBar button{padding:9px 12px}
+  #shareBar .shareProject{flex:1 1 calc(100% - 315px);gap:10px}
+  #shareBar button{flex:1}
+  #shareName{font-size:1.25rem}
+}
+@media(max-width:620px){
+  #shareBar{padding:10px 12px;gap:6px}
+  body.overview #shareBar .shareProject{border:0;margin:0;padding:0;flex-basis:100%}
+ #shareBar .shareProject>div{display:flex;align-items:center;gap:10px}
+ #shareBar .shareProject small{font-size:.67rem;flex:none}
+ #shareName{font-size:1rem}#shareBar button{font-size:.875rem;padding:8px;gap:5px;flex:1 1 44%}
+  #shareBar button svg{display:none}
+  #shareStats{padding:12px;gap:10px 8px;grid-template-columns:repeat(2,1fr)}
+  #shareStats .shareCheck{grid-row:3;display:block}
+  #shareStats .shareCheck>*{display:block}
+  #shareStats b{font-size:1.12rem}
+  #shareStats>div{gap:0}
+  #shareStats button{font-size:.875rem}
+  body.overview #threeActions{gap:4px}
+  body.overview #threeActions button{padding:6px;font-size:.82rem}
+  body.overview .workspace.three-mode #threeTip{left:4px;right:4px;bottom:10px;max-width:none}
+}
+@media(max-height:550px) and (orientation:landscape){
+  body.overview:has(>#shareBar){grid-template-rows:auto minmax(260px,1fr) auto}
+  #shareBar .shareProject{flex:1;min-width:110px}
+  #shareBar button{flex:1 1 auto;padding:7px;font-size:13px}
+  #shareBar .shareProject small,#shareBar button svg{display:none}
+}
+@media(min-width:881px){
+ body:not(.overview):has(>#shareBar){display:grid;grid-template-rows:auto auto auto minmax(0,1fr);height:100dvh}
+ body:not(.overview):has(>#shareBar)>main{height:auto;min-height:0}
+ body:not(.overview)>header{height:auto;min-height:64px;gap:15px;padding:10px 20px}.header-actions{flex-wrap:wrap}}
+#shareBar button[hidden]{display:none!important}

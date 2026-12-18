@@ -1,0 +1,11 @@
+#shareBar #quickPDF{background:#143a50;border-color:#55ccee;color:#d7f9ff}
+#shareBar #quickPDF:hover{background:#205570}
+#downloadReport{margin-top:12px}
+#pdfProgress{box-sizing:border-box;max-width:min(460px,94vw);padding:24px}
+#pdfProgress p{line-height:1.5;overflow-wrap:anywhere;color:#c6d9e7}
+#pdfProgress .pdf-buttons{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-end}
+#pdfProgress [hidden]{display:none!important}
+#pdfProgress a,#pdfProgress button{font-size:15px;padding:11px 13px;min-height:44px;box-sizing:border-box}
+#pdfProgress a,#pdfShareFile{color:#092437;border-radius:8px;background:#5ad7fc;font-weight:650;cursor:pointer;text-decoration:none}
+#pdfProgress :focus-visible{outline:2px solid #69ddff;outline-offset:3px}
+
