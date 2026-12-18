@@ -178,3 +178,7 @@
 .map-bottom:has(#rectangleGuide:not([hidden])) #mapTip{max-width:100%;flex:1 1 180px}
 #rectangleGuide{border-color:#69cff3;color:#a9edff}
 #outlineSource{display:inline-block;font-size:11px}#outlineSource[hidden]{display:none}
+#tryGoogleMaps{width:100%;font-size:14px;font-weight:650;background:#103749;color:#89e6ff;border-color:#29799a;min-height:44px}
+#tryGoogleMaps:hover{background:#174d63}#tryGoogleMaps[hidden]{display:none}
+#googleMapTest[open]{width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:none;border-radius:0;background:#071826;overflow:hidden}
+#googleMapTest::backdrop{background:#071826}#googleMapTest iframe{display:block;width:100%;height:100%;border:none}

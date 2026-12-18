@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin">
+<title>Google Maps test | Get Your Sheet Together</title>
+<style>
+:root{font:15px/1.5 system-ui,sans-serif;color:#eef7fb;background:#071826;color-scheme:dark}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0}:is(#setup,header,footer,#matches) :is(button,input){font:inherit;border-radius:8px;padding:10px 14px;min-height:44px;border:1px solid #34556a;color:inherit;background:#142f43}
+:is(#setup,header,footer,#matches) button{cursor:pointer;font-weight:600}:is(#setup,header,footer,#matches) button:hover{border-color:#73daff}#setup button:disabled{opacity:.6;cursor:progress}
+:is(#setup,header) input{min-width:0;flex:1;background:#061929}input:focus-visible,button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #5cd8f4;outline-offset:3px}
+:is(#setup,footer) a,summary{color:#79dafa;cursor:pointer;text-underline-offset:3px}
+:is(#setup,footer) button.primary{background:#5cd8f4;color:#052032;border-color:#5cd8f4;font-weight:750}:is(#setup,footer) button.primary:hover{background:#a2efff}
+h1{font-size:clamp(22px,4vw,29px);letter-spacing:-.025em;line-height:1.2;margin:12px 0}
+p{margin:8px 0 16px;color:#bdd3e0}.kicker{font-weight:750;letter-spacing:.11em;font-size:12px;text-transform:uppercase;color:#61d5fb}
+#setup{display:grid;place-items:center;min-height:100dvh;padding:18px}
+.card{padding:clamp(18px,4vw,32px);background:#0d2335;width:min(550px,100%);border:1px solid #29485d;border-radius:16px}
+.brand{display:flex;align-items:center;gap:14px;font-size:16px;font-weight:700;border-bottom:1px solid #29485d;padding-bottom:15px;margin-bottom:20px}
+.brand img{width:92px;height:56px;object-fit:contain}.brand button{margin-left:auto}
+#connect label{display:block;margin:20px 0 6px;font-weight:650}.row{display:flex;gap:8px;align-items:center}
+#connect input{width:100%}#go{margin:12px 0 4px;width:100%}
+#problem{color:#ffe298}.note,details{font-size:13px;color:#b2ccdb}.note{margin:6px 0 12px}
+#session{height:100dvh;display:flex;flex-direction:column;background:#0d2335}
+header,footer{padding:12px 16px;display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap}
+#locate{flex:1;max-width:620px;min-width:200px}#exit{margin-left:auto}
+#map{min-height:200px;flex:1;background:#102635;color:#182835;color-scheme:light}
+#hint{color:#bcdeeb;padding:0 16px 10px;font-size:14px}#findError{color:#ffe298}
+#match{max-height:38dvh;overflow:auto;justify-content:space-between}#summary{flex:1;min-width:210px}
+#area{color:#ffe57d;font-size:16px}#source,#advice{display:block;font-size:13px}#advice{color:#c7dbe7}
+#retry,#accept{flex:auto}#matches{margin:0 16px 8px;max-height:24dvh;overflow:auto}
+#matches button{display:block;text-align:left;width:100%;margin:2px 0}
+@media(max-width:650px){header,footer{padding:9px 12px}#locate{order:3;min-width:100%}header strong{font-size:14px}#hint{padding:0 12px 8px}#match .row{width:100%}#setup{padding:10px}.brand img{width:64px}.brand{font-size:14px;gap:8px}}
+</style>
+</head>
+<body>
+<main id="setup">
+<section class="card">
+<div class="brand"><img src="assets/building.png" alt="">Get Your Sheet Together<button type="button" id="cancel">Close</button></div>
+<div class="kicker">Auto-outline · Test mode</div>
+<h1>Test Google Maps satellite</h1>
+<p>Click a roof to preview its public building footprint on Google Maps. Check the shape, then bring the guide into Plan.</p>
+<a href="https://console.cloud.google.com/google/maps-hosted/tos" target="_blank" rel="noopener noreferrer">Get a free Google Maps demo key ↗</a>
+<p class="note">Use a personal Google account. No billing is needed for the demo. Testing only. Daily limits apply.</p>
+<form id="connect" autocomplete="off">
+<label for="key">Google Maps demo key</label>
+<input id="key" type="password" autocomplete="off" required autocapitalize="off" spellcheck="false" maxlength="256" placeholder="Paste your key here" aria-describedby="keyHelp">
+<p id="keyHelp" class="note">The key goes directly to Google. The planner keeps it only while this test is open and leaves it out of saves and shared links.</p>
+<button class="primary" id="go" type="submit" disabled>Start satellite test</button>
+</form>
+<p id="problem" role="alert" hidden></p>
+<button id="again" hidden>Try a different key</button>
+<details id="policy"><summary>Test terms and privacy</summary>
+<p>Use this preview for evaluation under the <a href="https://cloud.google.com/terms/maps-platform/demo-project-terms" target="_blank" rel="noreferrer">Maps Demo Project Terms</a>. These test terms incorporate <a href="https://policies.google.com/terms" target="_blank" rel="noreferrer">Google’s Terms of Service</a> and <a href="https://www.google.com/help/terms_maps/" target="_blank" rel="noreferrer">Maps terms</a>. Use public records for the outline. Do not trace or extract geometry from Google imagery. Always verify dimensions independently.</p>
+<p>This preview’s privacy policy incorporates the <a href="https://policies.google.com/privacy" target="_blank" rel="noreferrer">Google Privacy Policy</a>. Google receives your key, map location, browser and usage data when the test starts. Searches send the typed location to Esri. The planner sends the clicked area to public footprint providers listed under Map sources. Providers can see your IP address. The test does not upload your project or drawings. Ending the test removes the map and its key from this page.</p>
+</details>
+</section>
+</main>
+<section id="session" hidden>
+<header><strong>Google Maps · Auto-outline test</strong>
+<form id="locate" class="row"><input type="search" id="address" placeholder="Address or place" aria-label="Find a location with Esri" autocomplete="off" maxlength="300" required><button>Find</button></form>
+<button id="exit">End test</button></header>
+<div id="hint" role="status">Loading satellite view…</div>
+<div id="matches" hidden></div>
+<div id="map" aria-label="Google satellite map"></div>
+<footer id="match" hidden><div id="summary"><strong id="area"></strong><a target="_blank" id="source" rel="noreferrer"></a><span id="advice"></span></div><div class="row"><button id="retry">Try again</button><button class="primary" id="accept">Use outline</button></div></footer>
+</section>
+<script type="module" src="maps-test.js"></script>
+</body>
+</html>

@@ -62,6 +62,12 @@ The live takeoff displays combined ridge, hip, valley, rake, and eave lengths. T
 
 The primary 3D viewer uses WebGL. If a browser blocks WebGL, the planner automatically switches to an SVG compatibility 3D preview so the roof surfaces, walls, pitch-derived heights, and optional panel layout remain reviewable. Drag horizontally to rotate the compatibility view and scroll or pinch to zoom. It is a simplified inspection renderer and does not provide photorealistic shading or captured 3D report perspectives.
 
+### Google satellite test
+
+In the hosted planner select **Test Google Maps**, or [open the test directly](https://weserfishley1985.github.io/Get-Your-Sheet-Together/?google-test=1). Follow the link to [Google's demo key setup](https://console.cloud.google.com/google/maps-hosted/tos) with a personal Google account. The [demo](https://developers.google.com/maps/documentation/javascript/demo-key) is for testing only, with daily limits. Paste the key into the test screen and select **Start satellite test**. Keep it out of saved files, chat and repository content.
+
+Use Find or pan to a building. Click inside the roof and check the highlighted public footprint. **Use outline** closes the test and opens the independently sourced guide in Plan. **Undo** restores the previous project. **End test** closes the map without adding a guide. Enter the key again for another session. Check [test terms and privacy](https://weserfishley1985.github.io/Get-Your-Sheet-Together/maps-test.html#policy) for provider details. The default planner still works without a key. The offline HTML opens the hosted test separately.
+
 ### Aerial imagery and building outlines
 
 Esri supplies address search and World Imagery. The planner checks for higher-detail imagery at zoom levels 20 and 21 and can enlarge the best available lower-resolution tile. Photo age, detail and alignment vary by location. **Google Maps satellite** opens the current map center in a separate tab via [Google Maps URLs](https://developers.google.com/maps/documentation/urls/get-started). It requires no key and supplies no imagery or geometry to the planner.

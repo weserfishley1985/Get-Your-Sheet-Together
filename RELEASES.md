@@ -1,5 +1,14 @@
 # Release record
 
+## Google satellite test for Auto-outline — December 18, 2026
+
+R3. The hosted planner adds an opt-in Google Maps JavaScript API evaluation at `?google-test=1`. The default Esri experience, separate satellite shortcut, saved project version 13, pricing, panel math, reports and shared routes are unchanged. The downloadable copy links to the hosted test. Rollback source 8eed39c93cbe42f749416248b50489fdf3062305.
+
+- The demo is for testing only. Each tester gets a personal [demo key](https://developers.google.com/maps/documentation/javascript/demo-key) and reviews the [demo terms](https://cloud.google.com/terms/maps-platform/demo-project-terms). No app-wide key, billing upgrade or credential distribution. The hosted test includes terms and privacy information. The script loads only after deliberate submission in a temporary, full-screen frame. Google receives the key via its official Maps JavaScript loader and handles satellite display. A browser key is visible to the testing browser. No credentials in project files, web storage, app links or frame messages.
+- The map receives a center and zoom. Typed search goes to Esri. A click selects an area to query public records using the same WGS84 selection rules and source credits as the regular planner. Only a confirmed independent footprint enters Plan. No map pixels, Google place data, manual tracing tools or Google-derived geometry in project calculations. Close or End test removes the frame. The regular planner remains available if authentication fails, quotas are reached or records are missing.
+- PASS — 45 suites, standard map desktop and mobile emulation, shared and legacy route checks and five PDF regression exports. Desktop and mobile emulation in tests/google-demo.cjs passed with intercepted requests and a simulated Maps API, including authentication failure, retry, address selection, preview, accept, save without key, Undo and close. Inspected the setup page locally.
+- NOT VERIFIED — real authorization, Google imagery and coverage with a personal demo project. Hosted checks recorded separately. Check measured dimensions in the field.
+
 ## Auto-outline, aerial resolution and satellite comparison — December 18, 2026
 
 R3. A neighborhood click moves the map closer. A roof click previews a candidate with source, plan area and replacement warning. Only an explicit confirmation adds an editable guide. One Undo restores the prior project. Trace rectangle uses an edge and perpendicular depth for an unmapped building. No automatic roof pitch, plane, order or cut quantities. File version 13, original drawings, calculator, branding and public routes are unchanged. Roll back to ee1289c135c1b7945a86881251f3c57c30292b4d.

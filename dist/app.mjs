@@ -1,3 +1,4 @@
+import {setupGoogleTest} from './google-test.mjs';
 import {pickFootprint,hasSameFootprint,rectangularGuide} from './footprint-geometry.mjs';
 import {findFootprint,googleSatelliteURL} from './footprint-service.mjs';
 import {createAerialTiles} from './aerial-tiles.mjs';
@@ -177,35 +178,43 @@ async function autoOutline(location){
   }
  }
 }
+function describeFootprint(hit,source,click){
+ const base=state;
+ const dupe=state.outlines.find(o=>hasSameFootprint(o.points,hit.points));
+ const sample=isSampleProject();
+ const existing=[...state.faces,...state.outlines,...state.walls.map(w=>({points:[w.a,w.b]}))];
+ const distant=existing.length>0&&existing.every(o=>o.points.every(p=>map.distance(click,p)>500));
+ const replace=sample||distant;
+ if(!dupe&&!replace&&state.outlines.length>=20)return {error:'This project already contains 20 outlines'};
+ const size=area(hit.points.map(p=>project(p,click)))/(FT*FT);
+ const label=source.id==='trace'?'Traced rectangle':hit.inside?'Mapped footprint':'Nearby building · check selection';
+ const advice=dupe?'This guide is already in the project.':replace?(sample?'Replaces the sample and its edits. Undo is available.':'Far from your work. Start a new project or cancel. Undo is available.'):'Check the shape and overhangs before tracing.';
+ const button=dupe?'Show in Plan':replace&&!sample?'Start new project':'Use outline';
+ return {base,hit,source,click,dupe,replace,area:label+' · '+num(size)+' ft²',advice,button};
+}
+function selectExistingOutline(dupe){
+ selectedOutline=dupe.id;selected=selectedEdge=null;
+ setTool('pan');updateEditor();focusOutline(dupe.points,false);
+ autoStatus('This outline is already in your project');
+}
 function showFootprint(hit,source,click){
-  const base=state;
-  const dupe=state.outlines.find(o=>hasSameFootprint(o.points,hit.points));
-  if(dupe){
-   selectedOutline=dupe.id;selected=selectedEdge=null;
-   setTool('pan');updateEditor();focusOutline(dupe.points,false);
-   autoStatus('This outline is already in your project');
-   return;
-  }
-  const sample=isSampleProject();
-  const existing=[...state.faces,...state.outlines,...state.walls.map(w=>({points:[w.a,w.b]}))];
-  const distant=existing.length>0&&existing.every(o=>o.points.every(p=>map.distance(click,p)>500));
-  const replace=sample||distant;
-  if(!replace&&state.outlines.length>=20){
-   autoStatus('This project already contains 20 outlines');
+  const info=describeFootprint(hit,source,click);
+  if(info.dupe)return selectExistingOutline(info.dupe);
+  if(info.error){
+   autoStatus(info.error);
    footprintTip('Remove an outline or start a blank project.');
    return;
   }
-  review={hit,source,base,replace,click};
+  review=info;
   previewLayer=L.polygon(hit.points.map(lat),{interactive:false,color:'#ffe57d',weight:4,fillColor:'#ffe57d',fillOpacity:.12,dashArray:'9 4'}).addTo(map);
-  const size=area(hit.points.map(p=>project(p,click)))/(FT*FT);
-  $('#outlineArea').textContent=(source.id==='trace'?'Traced rectangle':hit.inside?'Mapped footprint':'Nearby building · check selection')+' · '+num(size)+' ft²';
+  $('#outlineArea').textContent=info.area;
   $('#outlineSource').hidden=!source.info;
   if(source.info){
    $('#outlineSource').textContent=source.credit;
    $('#outlineSource').href=source.info;
   }
-  $('#outlineAdvice').textContent=replace?(sample?'Replaces the sample and its edits. Undo is available.':'Far from your work. Start a new project or cancel. Undo is available.'):'Check the shape and overhangs before tracing.';
-  $('#useOutline').textContent=replace&&!sample?'Start new project':'Use outline';
+  $('#outlineAdvice').textContent=info.advice;
+  $('#useOutline').textContent=info.button;
   $('#outlineReview').hidden=false;
   autoStatus(source.id==='trace'?'Check your rectangle':hit.inside?'Check the highlighted building':'Nearest edge is '+feet(hit.distance/FT)+' away');
   focusOutline(hit.points,true);
@@ -213,7 +222,15 @@ function showFootprint(hit,source,click){
 $('#retryOutline').onclick=()=>{cancelOutline('Click inside another roof');footprintTip('Click a building to preview its outline.');};
 $('#useOutline').onclick=()=>{
  if(!review||review.base!==state||view!=='map'||tool!=='auto')return;
- const {hit,source,replace,click}=review;
+ acceptFootprint(review);
+};
+function acceptFootprint(info,fromTest=false,place=null){
+ if(info.base!==state)return toast('The project changed. Please select the roof again.');
+ if(info.dupe){
+  goStep(1);void setView('plan');
+  return selectExistingOutline(info.dupe);
+ }
+ const {hit,source,replace,click}=info;
  const old=state,center=map.getCenter();
  const undoProject=snapshotProject(state,{step,view,selectedFaceId:selected,selectedOutlineId:selectedOutline,selectedEdge,
   showPanels:$('#showPanels').checked,map:{center:{lat:center.lat,lng:center.lng},zoom:map.getZoom()},camera:viewer?.getViewState?.()||null});
@@ -228,6 +245,14 @@ $('#useOutline').onclick=()=>{
   pendingCamera=null;
   settingsToUI();quoteToUI();
  }
+ if(fromTest){
+  if(place&&map.distance(place.point,click)<500){
+   state.address=place.address;
+   $('#address').value=state.address;
+  }
+  goStep(1);
+  void setView('plan');
+ }
  located=null;
  if(!state.faces.length&&!state.outlines.length&&!state.walls.length)state.origin={...hit.points[0]};
  const outline={id:crypto.randomUUID(),name:'Roof outline '+(state.outlines.length+1)+' · '+source.label,points:hit.points};
@@ -238,7 +263,7 @@ $('#useOutline').onclick=()=>{
  autoStatus('Outline added · '+source.label);
  footprintTip('Edit the corners or choose Draw plane. Verify overhangs.');
  toast('Outline saved as a snap guide. Draw the roof planes to calculate panels.');
-};
+}
 function updateGoogleLink(){
  $('#googleSatellite').href=googleSatelliteURL(map.getCenter().wrap(),map.getZoom());
 }
@@ -695,3 +720,26 @@ if(document.body.dataset.startScene==='workshop'){
 }else{
  render();updateEditor();void setView('map');
 }
+
+// The share page and project downloads carry no Google session state.
+if(!$('#shareBar'))setupGoogleTest({
+ button:$('#tryGoogleMaps'),
+ position:()=>{
+  const center=map.getCenter().wrap();
+  return {center:{lat:center.lat,lng:center.lng},zoom:Math.max(3,Math.min(19,map.getZoom()))};
+ },
+ prepare:()=>{
+  if(draft.length||document.body.dataset.wallTool){
+   toast('Finish or cancel your current drawing first.');
+   return false;
+  }
+  clearTimeout(suggestTimer);
+  searchSerial++;
+  $('#searchBtn').disabled=false;
+  renderSuggestions([]);
+  if(tool==='auto')setTool('pan');
+  return true;
+ },
+ describe:describeFootprint,
+ accept:(info,place)=>acceptFootprint(info,true,place)
+});
