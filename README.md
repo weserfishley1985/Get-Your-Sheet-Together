@@ -46,7 +46,7 @@ Run `node build-standalone.mjs` with Node 22 or newer. It writes both `index.htm
 [Open the customer app](https://weserfishley1985.github.io/Get-Your-Sheet-Together/)
 
 1. Start typing an address, choose an autocomplete result, and confirm the building on the aerial map.
-2. Use Auto-outline and click a building to create an editable overall-boundary snap guide, or proceed without one.
+2. Choose **Auto-outline** and click inside the roof. If you see a whole neighborhood, the first click zooms in. Confirm that the yellow shape follows the correct building, then select **Use outline**. **Try again** discards the preview. The planner warns before replacing a sample or starting a project far from existing work. **Undo** restores the previous project.
 3. Draw each roof plane manually inside the outline. New corners snap to nearby outline segments, outline corners, and existing plane geometry.
 4. Click a roof line to highlight it immediately, then label it ridge, hip, valley, rake, eave, or flashing. Enter field-measured feet and inches when available.
 5. Set the pitch and downslope direction for every plane. Shared edges are checked against both pitched plane equations before the 3D model is trusted.
@@ -62,7 +62,13 @@ The live takeoff displays combined ridge, hip, valley, rake, and eave lengths. T
 
 The primary 3D viewer uses WebGL. If a browser blocks WebGL, the planner automatically switches to an SVG compatibility 3D preview so the roof surfaces, walls, pitch-derived heights, and optional panel layout remain reviewable. Drag horizontally to rotate the compatibility view and scroll or pinch to zoom. It is a simplified inspection renderer and does not provide photorealistic shading or captured 3D report perspectives.
 
-The application uses Esri aerial imagery and address autocomplete plus OpenStreetMap building footprints through the public Overpass API. It does not require a Google Maps API key. Footprint coverage and geometry vary. Automatic outlines are editable snap guides only: they are excluded from roof area, panels, cut lists, exports, and 3D calculations.
+### Aerial imagery and building outlines
+
+Esri supplies address search and World Imagery. The planner checks for higher-detail imagery at zoom levels 20 and 21 and can enlarge the best available lower-resolution tile. Photo age, detail and alignment vary by location. **Google Maps satellite** opens the current map center in a separate tab via [Google Maps URLs](https://developers.google.com/maps/documentation/urls/get-started). It requires no key and supplies no imagery or geometry to the planner.
+
+Auto-outline uses recorded building footprints. It checks [OpenFreeMap](https://openfreemap.org/) and [Overture Maps](https://docs.overturemaps.org/attribution/#buildings) first. It can also check [Oregon DOGAMI / GEO](https://www.oregon.gov/dogami/pubs/pages/dds/p-sbfo-1.1.aspx), [USA Structures](https://catalog.data.gov/dataset/usa-structures), [Microsoft US Building Footprints](https://github.com/microsoft/USBuildingFootprints), and OpenStreetMap through Overpass. Map sources in the planner lists credits and licenses. The lookup requests a tile or a small area at your click. It does not send your project, blueprints, share key, customer information or measurements. As with other web requests, providers can see your IP address. Address suggestions and searches send your typed location to Esri.
+
+Mapped footprints can miss additions, overhangs, new buildings and courtyards. Check every corner and verify actual dimensions. When no reliable match is available, **Trace rectangle** lets you mark both ends of one edge and a point on the opposite edge. For complex roofs, use **Draw plane** directly. Accepted outlines are editable snap guides saved in the project. Only roof planes contribute to roof area, panel quantities, cut lists and 3D. Verify pitch and critical lengths before ordering.
 
 ## Important limitation
 

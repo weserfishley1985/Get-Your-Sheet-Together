@@ -45,7 +45,6 @@ sub('if(pendingCamera){viewer.setViewState(pendingCamera);pendingCamera=null;}',
    pendingCamera=null;
   }`);
 sub("$('#saveStatus').textContent='Sample workshop';","$('#saveStatus').textContent='Local copy';");
-sub('GIS User Community\'}).addTo(map);','GIS User Community\'});');
 sub("if(/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;","if(e.target.closest('dialog') || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;");
 sub("The interactive 3D view could not start. Download the planner and open it in Chrome.","3D could not start. Open the full planner and select Plan, or try a current browser.");
 sub(/async function pdfLibrary\(\) \{[\s\S]*?\n\}/,'async function pdfLibrary(){return sharedReader()}');

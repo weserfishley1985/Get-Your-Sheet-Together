@@ -162,3 +162,19 @@
  .brand strong{font-size:17px}
  .brand small{font-size:10px}
 }
+.map-sources{display:flex;align-items:baseline;justify-content:space-between;gap:6px 10px;flex-wrap:wrap;margin:10px 0 14px;color:#b7d5e2;font-size:12px;line-height:1.5}
+.map-sources a,#outlineSource{color:#82dfff;text-decoration:underline;text-underline-offset:3px}
+.map-sources summary{cursor:pointer}.map-sources details[open]{flex-basis:100%}.map-sources p{margin:7px 0 0}
+#outlineReview:not([hidden]){display:flex;position:absolute;left:50%;transform:translateX(-50%);bottom:32px;width:min(535px,calc(100% - 24px));z-index:810;flex-wrap:wrap;gap:10px 14px;align-items:center;padding:12px 14px;background:#091e30fa;border:1px solid #5d9ab3;border-radius:10px;box-shadow:0 4px 22px #00121e55;font-size:12px;line-height:1.45}
+#outlineReview>div:first-child{flex:1 1 218px}#outlineArea{display:block;color:#ffe57d;font-size:14px}#outlineAdvice{margin:4px 0 0;color:#d4e3ee}
+.outline-actions{display:flex;align-items:center;flex:1 0 auto;gap:8px}.outline-actions button{flex:auto;font-size:13px;min-height:42px;padding:8px 10px}
+#useOutline{background:#5cd8f4;color:#061c2e;border-color:#8ce9ff;font-weight:700}#useOutline:hover{background:#98ebff}
+#outlineReview:not([hidden])~.map-bottom{display:none}#autoOutline[aria-busy=true]{cursor:progress;border-color:#ffe57d}
+
+/* Tiny centered overlap prevents hairline seams at fractional display scales.
+   Leave geographic tile bounds and the vector overlay unchanged. */
+#map .leaflet-tile-container>.leaflet-tile{mix-blend-mode:normal;width:257px!important;height:257px!important;margin:-.5px 0 0 -.5px}
+.map-bottom:has(#rectangleGuide:not([hidden])){flex-wrap:wrap;justify-content:flex-start;gap:6px}
+.map-bottom:has(#rectangleGuide:not([hidden])) #mapTip{max-width:100%;flex:1 1 180px}
+#rectangleGuide{border-color:#69cff3;color:#a9edff}
+#outlineSource{display:inline-block;font-size:11px}#outlineSource[hidden]{display:none}
