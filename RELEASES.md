@@ -1,5 +1,11 @@
 # Release record
 
+## Scan detail on high-density displays — December 18, 2026
+
+R3. The hosted import fell back to an outline when display scaling softened the printed scale fraction in a JPEG 2000 scan. Only the temporary recognition canvases now preserve sharp edges on enlarged images, independently of screen zoom. Preview and report canvases keep their original settings. The analysis still requires a readable scale and consistent measurements. Recovery point 0db0cc1427fa77e841d405b9a0bd08d5a3dd3f63.
+
+All 63 Node suites passed. Tests with the same ten-sheet drawing at pixel ratios 1, 1.65, 2 and 3 (phone) and reordered sheets at 1.5 produced matching roof polygons, pitches, heights and opening dimensions. Other scan qualities and symbols still require review.
+
 ## Automatic exteriors from scans — December 18, 2026
 
 R3. **Build from PDF** reads compatible raster sheets directly, with no stored model or filename lookup. The scanner matches printed scales, pitched roof faces, floor walls, openings, supports and elevation heights. Low-confidence sets retain the outline workflow. Check the drawing references and review heights, overlapping roof sections, finishes and cuts before use. Version 14 and existing share URLs are unchanged. Recovery checkpoint 6247a25b59fa55fff298eccd9e736a3d19539860 includes the earlier outline reader. Restore those source files and both generated pages together.

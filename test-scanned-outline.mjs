@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {scannedOutline} from './dist/scanned-outline.mjs';
-import {scanDimensions,scanRoofSheets} from './dist/scan-building.mjs';
+import {scanContext,scanDimensions,scanRoofSheets} from './dist/scan-building.mjs';
 import {buildPlanProject} from './dist/plan-building.mjs';
 import {createProjectState,parseProject} from './dist/project.mjs';
 import {readReportModel} from './dist/report-import.mjs';
@@ -9,6 +9,23 @@ import {portableModel} from './dist/portable-model.mjs';
 import {distance,project,FT} from './dist/geometry.mjs';
 
 assert(WebAssembly.validate(readFileSync(new URL('share/openjpeg.wasm',import.meta.url))));
+// A downsampled PDF image can be enlarged on the final drawing canvas.
+// Simulate the two smoothing modes selected by the reader at different DPIs.
+for(const smoothing of [true,false]){
+ const ctx=scanContext({getContext:()=>({
+  imageSmoothingEnabled:smoothing,
+  getTransform(){return {a:1,b:0,c:0,d:1};},
+  drawImage(){return this.imageSmoothingEnabled;}
+ })});
+ const image={width:800,height:400};
+ assert.equal(ctx.drawImage(image,0,0,800,400,0,0,1500,750),false);
+ assert.equal(ctx.drawImage(image,0,0,1400,700),false);
+ assert.equal(ctx.drawImage(image,0,0,400,200),smoothing);
+ assert.equal(ctx.drawImage(image,0,0),smoothing);
+ ctx.getTransform=()=>({a:0,b:2,c:-2,d:0});
+ assert.equal(ctx.drawImage(image,0,0),false);
+ assert.equal(ctx.imageSmoothingEnabled,smoothing);
+}
 const width=600,height=450,data=new Uint8ClampedArray(4*width*height).fill(255);
 const image={width,height,data};
 const ink=(left,top,w,h)=>{

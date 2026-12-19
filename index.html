@@ -12118,6 +12118,25 @@ const {buildAerialModel}=use("aerial-model");
 const {scannedOutline}=use("scanned-outline");
 const {inspectScan,readScanSet,grayScan}=use("scan-set");
 
+// PDF.js can enlarge a subsampled scan and smooth the text differently
+// depending on display zoom. Keep the 1x sampling rule for the analysis
+// canvases only. Thin strokes in fractional scales must remain separate.
+function scanContext(canvas){
+ const ctx=canvas.getContext('2d',{willReadFrequently:true});
+ const draw=ctx.drawImage;
+ ctx.drawImage=function(image,...args){
+  const sw=args.length===8?args[2]:image.width,sh=args.length===8?args[3]:image.height;
+  const dw=args.length>=4?args.at(-2):sw,dh=args.length>=4?args.at(-1):sh;
+  const {a,b,c,d}=this.getTransform();
+  const enlarged=Math.max(Math.abs(dw/sw)*Math.hypot(a,b),Math.abs(dh/sh)*Math.hypot(c,d))>4/3;
+  const smooth=this.imageSmoothingEnabled;
+  if(enlarged)this.imageSmoothingEnabled=false;
+  try{return draw.call(this,image,...args);}
+  finally{if(enlarged)this.imageSmoothingEnabled=smooth;}
+ };
+ return ctx;
+}
+
 async function scanRoofSheets(doc,signal,onProgress){
  // Keep peak memory bounded. Other sheets can be traced one at a time.
  const limit=Math.min(doc.pages.length,16);
@@ -12128,9 +12147,10 @@ async function scanRoofSheets(doc,signal,onProgress){
   onProgress('Looking for a roof outline on scan '+number+' of '+limit+'…');
   const canvas=document.createElement('canvas');
   try{
+   const ctx=scanContext(canvas);
    await doc.renderPage(number,canvas,{maxSide:2000,markup:false});
    signal.throwIfAborted();
-   const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height);
+   const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
    const result=scannedOutline(pixels);
    index.push(inspectScan(grayScan(pixels),number,doc.pages[number-1].width));
    if(result&&result.score>.015&&(!best||result.score>best.score))best={...result,number};
@@ -12142,9 +12162,10 @@ async function scanRoofSheets(doc,signal,onProgress){
    signal.throwIfAborted();
    const c=document.createElement('canvas');
    try{
+    const ctx=scanContext(c);
     await doc.renderPage(number,c,{maxSide:5000,markup:false});
     signal.throwIfAborted();
-    return grayScan(c.getContext('2d').getImageData(0,0,c.width,c.height));
+    return grayScan(ctx.getImageData(0,0,c.width,c.height));
    }finally{c.width=c.height=0;}
   };
   try{best.exterior=await readScanSet(index,best,render,onProgress);}
@@ -12190,7 +12211,7 @@ function buildScanProject(base,review,newId){
 }
 
 
-return {scanRoofSheets,outlineFromCanvas,scanDimensions,buildScanProject};
+return {scanContext,scanRoofSheets,outlineFromCanvas,scanDimensions,buildScanProject};
 };
 factories["scan-elevations"]=function(){
 function elevationRows(im,band=8,cut=158){
