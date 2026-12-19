@@ -2727,7 +2727,7 @@ function addReviewedDrawing(review) {
  updateEditor();
  void setView('three');
  if(review.automatic){
-  $('#saveStatus').textContent='Automatic draft';
+  $('#saveStatus').textContent=review.exterior?'Scanned exterior · check measurements':'Automatic draft';
   $('.right').scrollTop=0;
   toast(review.notes[0]+'. Check drawing references. Undo restores the previous project.');
  }else toast(part.name+' added with '+review.openings.length+' openings. Undo removes this import.');
@@ -8186,6 +8186,7 @@ return {guessWall,photoRatio,scanWall,projectOpenings};
 factories["plan-building"]=function(){
 const {FT, area, clipX, gableHouseTemplate, project, unproject}=use("geometry");
 const {parseProject, PROJECT_VERSION}=use("project");
+const {buildScannedExterior}=use("scan-exterior");
 const {buildScanProject}=use("scan-building");
 const {buildNetworkProject}=use("network-building");
 
@@ -8239,6 +8240,7 @@ function addLowerRoofs({layout, width, depth, putRoof}) {
 }
 
 function buildPlanProject(current, review, center, newId = () => crypto.randomUUID()) {
+  if(review.exterior)return buildScannedExterior(current,review,newId);
   if(review.scan)return buildScanProject(current,review,newId);
   if(review.network)return buildNetworkProject(current,review,center,newId);
   const width = dimension(review.width, 4, 500, 'east–west width (ft)');
@@ -8939,6 +8941,22 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
       if(!matched&&doc&&!recovered?.ready&&doc.pages.every(page=>!page.lines.length)){
         const candidate=await scanRoofSheets(doc,controller.signal,msg=>setProgress(msg,token));
         if(!alive())return;
+        if(candidate?.exterior){
+          const draft={exterior:candidate.exterior,name:inputs.name.value,fileName:input.name,automatic:true,newProject:true,notes:[]};
+          if(mode==='review'){
+            drawnDraft=draft;
+            const {graph,openings,views,posts}=draft.exterior;
+            modelTitle.textContent=draft.name;
+            modelCounts.textContent=graph.faces.length+' roof planes · '+(openings.length+views.reduce((s,v)=>s+v.upper.length,0))+' opening candidates · '+posts.length+' post candidates';
+            modelHelp.textContent='Build the scanned exterior with multiple pitches, or check the outline below for a simpler roof. Undo restores your current project.';
+            modelInfo.hidden=false;openDraft.hidden=false;
+          }else{
+            try{
+              onBuild(draft);
+              dialog.close('built');return;
+            }catch{ /* Keep the scale and manual controls if validation fails. */ }
+          }
+        }
         scanCandidate=candidate;
         first=scanCandidate?.number||1;
         scanMode=true;scanBox.hidden=toggleScan.hidden=false;review.hidden=calibrate.hidden=true;
@@ -9299,7 +9317,7 @@ async function readPlanPdf(file, { onProgress, signal } = {}) {
       if (!Number.isInteger(number) || number<1 || number>pages.length) throw new Error('Choose a sheet in this PDF.');
       const page = await pdf.getPage(number);
       const base = page.getViewport({scale:1});
-      const scale = Math.min(3,Math.min(maxSide,3200)/Math.max(base.width,base.height));
+      const scale = Math.min(3,Math.min(maxSide,5000)/Math.max(base.width,base.height));
       const viewport = page.getViewport({scale});
       canvas.width = Math.max(1,Math.ceil(viewport.width));
       canvas.height = Math.max(1,Math.ceil(viewport.height));
@@ -12254,10 +12272,12 @@ const {FT,unproject}=use("geometry");
 const {inferAerialRoof}=use("aerial-roof");
 const {buildAerialModel}=use("aerial-model");
 const {scannedOutline}=use("scanned-outline");
+const {inspectScan,readScanSet,grayScan}=use("scan-set");
 
 async function scanRoofSheets(doc,signal,onProgress){
  // Keep peak memory bounded. Other sheets can be traced one at a time.
  const limit=Math.min(doc.pages.length,16);
+ const index=[];
  let best=null;
  for(let number=1;number<=limit;number++){
   signal.throwIfAborted();
@@ -12266,10 +12286,25 @@ async function scanRoofSheets(doc,signal,onProgress){
   try{
    await doc.renderPage(number,canvas,{maxSide:2000,markup:false});
    signal.throwIfAborted();
-   const result=outlineFromCanvas(canvas);
+   const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height);
+   const result=scannedOutline(pixels);
+   index.push(inspectScan(grayScan(pixels),number,doc.pages[number-1].width));
    if(result&&result.score>.015&&(!best||result.score>best.score))best={...result,number};
   }catch{signal.throwIfAborted();}
   finally{canvas.width=canvas.height=0;}
+ }
+ if(best){
+  const render=async number=>{
+   signal.throwIfAborted();
+   const c=document.createElement('canvas');
+   try{
+    await doc.renderPage(number,c,{maxSide:5000,markup:false});
+    signal.throwIfAborted();
+    return grayScan(c.getContext('2d').getImageData(0,0,c.width,c.height));
+   }finally{c.width=c.height=0;}
+  };
+  try{best.exterior=await readScanSet(index,best,render,onProgress);}
+  catch{signal.throwIfAborted();} // A failed detail pass leaves the scaled outline available.
  }
  return best;
 }
@@ -12312,6 +12347,1604 @@ function buildScanProject(base,review,newId){
 
 
 return {scanRoofSheets,outlineFromCanvas,scanDimensions,buildScanProject};
+};
+factories["scan-elevations"]=function(){
+function elevationRows(im,band=8,cut=158){
+ const {width:w,height:h,data}=im;
+ const hits=[],counts=new Int32Array(w);
+ for(let y=0;y<h;y++){
+  let last=0,start=0,score=0,best={score:0};
+  for(let x=0,i=y*w;x<w;x++,i++){
+   if(data[i]<cut)counts[x]++;
+   if(y>=band&&data[i-band*w]<cut)counts[x]--;
+   if(counts[x]){
+    if(x-last>w*.013)start=x,score=0;
+    score++;last=x;
+    if(score>best.score&&score>w*.23)best={score,x0:start,x1:x};
+   }
+  }
+  if(best.score)hits.push({...best,y:y-band/2});
+ }
+ const keep=[];
+ hits.sort((a,b)=>b.score-a.score);
+ for(const a of hits)if(!keep.some(b=>Math.abs(a.y-b.y)<w*.003))keep.push(a);
+ return keep;
+}
+function baseLine(image,guess,xmin,span,search=22){
+ const {width:w,data:g}=image;
+ let best={score:-1};
+ for(let left=guess-search;left<=guess+search;left++)for(let skew=-Math.round(span*.006);skew<=Math.round(span*.006);skew++){
+  let score=0;
+  for(let dx=0;dx<span;dx+=7){
+   const y=Math.round(left+dx*skew/span),k=y*w+xmin+dx;
+   let ink=Math.max(0,180-g[k]);
+   score+=ink+.4*Math.max(0,150-Math.min(g[k-w],g[k+w]));
+  }
+  if(score>best.score)best={score,left,skew};
+ }
+ let {left,skew}=best;
+ let max=-1,x0=xmin,s=0;
+ for(let x=Math.max(0,xmin-120);x<Math.min(w,xmin+span+120);x++){
+  let y=Math.round(left+skew*(x-xmin)/span),k=y*w+x;
+  const val=Math.min(g[k-w],g[k],g[k+w])<150?1:-2;
+  s+=val;
+  const lost=x-span;
+  if(lost>=Math.max(0,xmin-120)){
+   let t=Math.round(left+skew*(lost-xmin)/span)*w+lost;
+   s-=Math.min(g[t-w],g[t],g[t+w])<150?1:-2;
+   if(s>max){max=s;x0=lost+1;}
+  }
+ }
+ return {x0,x1:x0+span,y:left+skew*(x0-xmin)/span,y1:left+skew*(x0-xmin)/span+skew,ratio:max/span,score:Math.round(best.score/span)};
+}
+function highWindows({image,x0,x1,y,y1=y,feetPerPixel}){
+ const {width:w,data:g}=image,u=1/feetPerPixel;
+ const floor=x=>y+(x-x0)/(x1-x0)*(y1-y);
+ const strokes=[],hits=[];
+ const ink=k=>Math.max(0,185-g[k]);
+ for(let x=Math.ceil(x0);x<=x1;x++){
+  const base=floor(x);
+  let start=0,prev=0,dark=0;
+  const end=Math.floor(base-u*9.6);
+  for(let j=Math.max(0,Math.floor(base-23*u));j<=end+8;j++){
+   const k=j*w+x;
+   const q=j<end?Math.max(ink(k),ink(k-1)*.83,ink(k+1)*.83):0;
+   if(q>22){
+    if(!start)start=j;
+    prev=j;dark+=q;
+   }else if(start&&j-prev>5){
+    const len=prev-start+1;
+    if(len>=u*1.45&&len<=u*7.2&&dark/len>48&&prev<base-10.3*u)
+      strokes.push({x,start,prev,len,s:dark/len});
+    start=prev=dark=0;
+   }
+  }
+ }
+ if(strokes.length>750)return [];
+ const horizontal=(a,b,pos)=>{
+  let best={v:0};
+  for(let y=Math.round(pos-u*.33);y<=pos+u*.33;y++){
+   let s=0;
+   for(let i=a;i<=b;i++)s+=Math.max(ink(y*w+i),ink((y+1)*w+i)*.7);
+   const v=s/(b-a+1)-Math.abs(y-pos)*2;
+   if(v>best.v)best={v,y};
+  }
+  return best;
+ };
+ for(let i=0;i<strokes.length;i++){
+  const a=strokes[i];
+  for(let j=i+1;j<strokes.length;j++){
+   const b=strokes[j],span=b.x-a.x;
+   if(span>u*4.2)break;
+   if(span<1.55*u||Math.abs(a.start-b.start)>u*.28||Math.abs(a.prev-b.prev)>u*.28)continue;
+   if(hits.length>5000)return [];
+   const top=horizontal(a.x,b.x,(a.start+b.start)/2),bottom=horizontal(a.x,b.x,(a.prev+b.prev)/2);
+   if(Math.min(top.v,bottom.v)<40)continue;
+   const height=bottom.y-top.y;
+   if(height<span*.79||height>span*2.7)continue;
+   const mid=(a.x+b.x)/2;
+   const score=a.s+b.s+top.v+bottom.v;
+   hits.push({mid,span,score,t:top.y,b:bottom.y,sill:(floor(mid)-bottom.y)/u,width:span/u,height:height/u});
+  }
+ }
+ const keep=[];
+ for(const row of hits.sort((a,b)=>b.score-a.score)){
+  if(keep.some(r=>Math.abs(row.mid-r.mid)<(r.span+row.span)*.44&&r.t<row.b&&r.b>row.t))continue;
+  keep.push(row);
+ }
+ return keep;
+}
+
+// Long foundation edges are often paired (floor line and grade). A plan
+// and its elevations can have different drawing scales and page order.
+function elevationBands(image){
+ return elevationRows(image).filter(r=>r.y>image.height*.23&&r.y<image.height*.95&&r.x0>image.width*.035);
+}
+function elevationChoices(index,width,depth,scale){
+ const longitudinal=[],lateral=[];
+ for(const sheet of index){
+  const px=sheet.width/(sheet.paperWidth/72*scale);
+  for(const a of sheet.bands){
+   if(Math.abs(a.score/px-width)<width*.075){
+    const grade=sheet.bands.find(b=>(b.y-a.y)/px>.8&&(b.y-a.y)/px<3.5&&Math.abs(b.score/px-width)<width*.075&&Math.abs(a.x0-b.x0)<px*3);
+    if(grade)longitudinal.push({...a,number:sheet.number,px,score:Math.abs(a.score/px-width)});
+   }
+   if(Math.abs(a.score/px-depth)<depth*.055&&a.y/px>depth*.35)lateral.push({...a,number:sheet.number,px,score:Math.abs(a.score/px-depth)});
+  }
+ }
+ // Prefer a pair of elevations on one page to a duplicate cover illustration.
+ const frontBack=longitudinal.filter(a=>longitudinal.some(b=>a.number===b.number&&Math.abs(b.y-a.y)>a.px*16)).sort((a,b)=>a.score-b.score);
+ const chosen=[];
+ for(const r of frontBack){
+  if(!chosen.length||chosen[0].number===r.number&&Math.abs(r.y-chosen[0].y)>r.px*16){chosen.push(r);if(chosen.length===2)break;}
+ }
+ const side=lateral.sort((a,b)=>a.score-b.score).find(r=>!chosen.some(p=>p.number===r.number));
+ if(side)chosen.push({...side,lateral:true});
+ return chosen;
+}
+
+function readElevation(image,band,scale,spanFeet){
+ const span=Math.round(spanFeet*band.px*scale),x=Math.round(band.x0*scale),u=span/spanFeet;
+ const ref=baseLine(image,Math.round(band.y*scale-(band.lateral?1.8*u:0)),x,span,Math.round(u*1.36));
+ if(ref.score<10||ref.x0<0||ref.x1>=image.width)return null;
+ const {width:w,data}=image;
+ const top=Math.max(0,Math.floor(ref.y-u*37));
+ const crop={width:w,height:Math.min(image.height,Math.ceil(ref.y+u*2))-top};
+ crop.data=data.slice(top*w,(top+crop.height)*w);
+ const view={image:crop,...ref,y:ref.y-top,y1:ref.y1-top,feetPerPixel:1/u,number:band.number,lateral:Boolean(band.lateral)};
+ view.upper=highWindows(view).filter(p=>p.score>425);
+ return view;
+}
+
+// Match elevation direction to the projected ridges, then fit a height at
+// the highest long horizontal crest using dark horizontal ink above grade.
+function orientViews(views,graph,width,depth,garageSide){
+ const ridges=graph.joins.filter(e=>e.tag==='Ridge'&&e.owners[0].axis==='x');
+ const wide=views.filter(v=>!v.lateral);
+ const score=(view,reverse)=>{
+  let sum=0;
+  for(const window of view.upper){
+   const a=(window.mid-view.x0)*view.feetPerPixel,x=reverse?width-a:a;
+   const dx=Math.min(...ridges.map(r=>Math.abs(r.m.x-x)));
+   sum+=Math.max(0,3-dx);
+  }
+  return sum;
+ };
+ if(wide.length===2){
+  const [a,b]=wide;
+  const front=score(a,false)+score(b,true)>score(a,true)+score(b,false)?a:b;
+  for(const v of wide)v.side=v===front?'front':'rear';
+ }
+ for(const v of views)if(v.lateral)v.side=garageSide;
+}
+
+function ridgeHeight(view,edge,width,expected){
+ const {x0,y,y1,x1,feetPerPixel:f,image}=view;
+ const u=1/f,w=image.width,d=image.data;
+ const xAt=p=>Math.round(x0+(view.side==='rear'?width-p.x:p.x)*u);
+ const xL=Math.min(xAt(edge.a),xAt(edge.b)),xR=Math.max(xAt(edge.a),xAt(edge.b));
+ if(xL<0||xR>=w||xR-xL<u*4)return null;
+ let best=0,z;
+ const near=Math.round(expected*u);
+ for(let dy=near-Math.round(u*3);dy<near+u*3;dy++){
+  let score=0;
+  for(let x=xL;x<xR;x+=3){
+   const at=x+w*(Math.round(y+(y1-y)*(x-x0)/(x1-x0))-dy);
+   if(Math.min(d[at-w],d[at],d[at+w])<145)score++;
+  }
+  const v=score*3/(xR-xL);
+  if(v>best){best=v;z=dy/u;}
+ }
+ return best>.55?z:null;
+}
+
+
+return {highWindows,elevationBands,elevationChoices,readElevation,orientViews,ridgeHeight};
+};
+factories["scan-exterior"]=function(){
+const {FT,unproject}=use("geometry");
+const {getWalls,validateOpening}=use("walls");
+const {coversStation}=use("porch-posts");
+const {parseProject}=use("project");
+const {ridgeHeight}=use("scan-elevations");
+
+// The roof plan shows visible sheet edges only. Extend a lower canopy
+// beneath the projecting rake to the closest parallel wall support.
+// Keep the upper roof's original edge and its pitch unchanged.
+function registerOverhangs(graph,points){
+ const runs=points.map((a,i)=>({a,b:points[(i+1)%points.length]}));
+ for(const f of graph.faces){
+  if(!f.canopy)continue;
+  const u=f.axis,v=u==='x'?'y':'x',high=f.hi*12/f.pitch;
+  const lo=Math.min(...f.points.map(p=>p[v])),hi=Math.max(...f.points.map(p=>p[v]));
+  const candidates=runs.filter(({a,b})=>Math.abs(a[u]-b[u])<.25&&
+   Math.min(hi,Math.max(a[v],b[v]))-Math.max(lo,Math.min(a[v],b[v]))>.4)
+   .map(({a,b})=>f.dir*(a[u]+b[u])/2-high).filter(n=>n>.05&&n<=3.5);
+  if(!candidates.length)continue;
+  const distance=Math.min(...candidates);
+  f.points=f.points.map(p=>Math.abs(f.dir*p[u]-high)<.25?{...p,[u]:f.dir*(high+distance)}:p);
+  f.peak=Math.max(...f.points.map(p=>zAt(f,p)));
+ }
+ for(const e of graph.joins){
+  if(e.tag!=='Ridge'||!e.owners.every(f=>f.dormer&&f.axis==='x'))continue;
+  const lows=e.owners.map(f=>f.adj.find(t=>!t.e.weight&&t.other.axis==='y'&&Math.abs(t.e.a.y-t.e.b.y)<.15&&t.e.len>2));
+  if(!lows[0]||lows[0].other!==lows[1]?.other)continue;
+  const edge=lows[0].e.m.y,host=lows[0].other;
+  const wall=runs.find(({a,b})=>Math.abs(a.y-b.y)<.2&&Math.abs((a.x+b.x)/2-e.m.x)<1&&
+   Math.abs(a.y-edge)<3.5&&Math.abs(a.x-b.x)>4);
+  if(!wall)continue;
+  const l=Math.min(wall.a.x,wall.b.x),r=Math.max(wall.a.x,wall.b.x);
+  const left=Math.min(...e.owners.flatMap(f=>f.points.map(p=>p.x))),right=Math.max(...e.owners.flatMap(f=>f.points.map(p=>p.x)));
+  if(Math.abs(l-left)>3||Math.abs(right-r)>3)continue;
+  host.points=host.points.map(p=>{
+   if(p.x<left-.2||p.x>right+.2)return p;
+   const x=Math.abs(p.x-left)<.25?l:Math.abs(p.x-right)<.25?r:p.x;
+   const y=Math.abs(p.y-edge)<.25?(wall.a.y+wall.b.y)/2+host.dir*.01:p.y;
+   return {...p,x,y};
+  });
+ }
+}
+// Work in local feet (north up). Fit signed gradients to the hatch
+// direction, rise triangle and the shared crest on the other slope.
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const key=p=>[p.x,p.y].join('/');
+const dot=(a,b)=>a.x*b.x+a.y*b.y;
+const lerp=(a,b,t)=>({x:a.x+t*(b.x-a.x),y:a.y+t*(b.y-a.y)});
+function roofGraph(rings,marks,xy){
+ if(!rings.length||rings.length>64||marks.some(m=>!m||m.pitch<1||m.pitch>24))return null;
+ const nodes=new Map(),edges=new Map();
+ const faces=rings.map((ring,i)=>{
+  const points=ring.map(p=>{
+   if(!nodes.has(key(p)))nodes.set(key(p),{...xy(p),id:nodes.size});
+   return nodes.get(key(p));
+  });
+  const x=points.map(p=>p.x),y=points.map(p=>p.y);
+  return {index:i,points,axis:ring.hatch,pitch:marks[i].pitch,side:marks[i].side,adj:[],
+   mx:(Math.min(...x)+Math.max(...x))/2,my:(Math.min(...y)+Math.max(...y))/2};
+ });
+ for(const f of faces){
+  f.edges=f.points.map((a,i)=>{
+   const b=f.points[(i+1)%f.points.length],k=[a.id,b.id].sort().join(':');
+   if(!edges.has(k))edges.set(k,{a,b,m:lerp(a,b,.5),len:dist(a,b),owners:[]});
+   const edge=edges.get(k);edge.owners.push(f);return edge;
+  });
+ }
+ for(const e of edges.values()){
+  if(e.owners.length>2||e.len<.1)return null;
+  const [a,b]=e.owners;
+  if(!b)continue;
+  a.adj.push({e,other:b});b.adj.push({e,other:a});
+ }
+ for(const f of faces){
+  if(!f.axis)return null;
+  if(f.axis==='x')f.dir=f.side;
+  else{
+   const neighbor=f.adj.filter(({e,other})=>other.axis==='y'&&Math.abs(e.a.y-e.b.y)<.08&&
+    (e.m.y-f.my)*(e.m.y-other.my)<0).sort((a,b)=>b.e.len-a.e.len)[0];
+   if(neighbor)f.dir=Math.sign(neighbor.e.m.y-f.my);
+   else{
+    const eave=f.edges.filter(e=>e.owners.length===1&&Math.abs(e.a.y-e.b.y)<.1).sort((a,b)=>b.len-a.len)[0];
+    if(!eave)return null;
+    f.dir=Math.sign(f.my-eave.m.y);
+   }
+  }
+  f.g={x:0,y:0};f.g[f.axis]=f.dir*f.pitch/12;
+  f.bearing=f.axis==='x'?(f.dir>0?270:90):(f.dir>0?180:0);
+  f.lo=Math.min(...f.points.map(p=>dot(f.g,p)));
+  f.hi=Math.max(...f.points.map(p=>dot(f.g,p)));
+  // A small projection attached at its high edge can pass underneath
+  // another roof. Do not stretch it to the ridge of the gable above.
+  f.canopy=f.pitch<=6&&f.adj.length>0&&f.adj.every(({e,other})=>Math.abs(dot(f.g,e.m)-f.hi)<.2&&other.axis!==f.axis);
+  f.shed=f.adj.length>=3&&f.adj.every(({other})=>other===f.adj[0].other)&&f.adj[0].other.pitch>f.pitch;
+  f.offset=0;
+ }
+ const joins=[];
+ for(const e of edges.values()){
+  const [a,b]=e.owners;
+  if(!b){
+   e.tag=Math.abs(dot(a.g,e.a)-dot(a.g,e.b))<.08?'Eave':'Rake';
+   continue;
+  }
+  const gap=p=>dot(a.g,p)-dot(b.g,p);
+  const mismatch=Math.abs(gap(e.a)-gap(e.b));
+  e.tag='Flashing';
+  if(mismatch>Math.max(.45,.065*e.len)||a.canopy||b.canopy)continue;
+  if(a.axis===b.axis&&a.dir===b.dir&&!a.shed&&!b.shed)continue;
+  if(a.axis!==b.axis&&e.len<1.4)continue;
+  e.tag=a.axis===b.axis?(a.dir===b.dir?'Flashing':'Ridge'):'Valley';
+  e.delta=gap(e.m);
+  e.weight=Math.min(e.len,32)*(e.tag==='Ridge'?4:1);
+  joins.push(e);
+ }
+ const parts=[];
+ const pending=new Set(faces);
+ while(pending.size){
+  const stack=[pending.values().next().value],component=[];
+  while(stack.length){
+   const f=stack.pop();
+   if(!pending.delete(f))continue;
+   component.push(f);
+   for(const {e,other} of f.adj)if(e.weight&&pending.has(other)){
+    other.offset=f.offset+(e.owners[0]===f?e.delta:-e.delta);stack.push(other);
+   }
+  }
+  parts.push(component);
+ }
+ // Weighted least squares for z intercepts. A separate datum is fitted
+ // for each disconnected cap, canopy or stepped wing.
+ for(let pass=0;pass<100;pass++)for(const f of faces){
+  let sum=0,n=0;
+  for(const {e,other} of f.adj)if(e.weight){
+   n+=e.weight;sum+=e.weight*(other.offset+(e.owners[1]===f?e.delta:-e.delta));
+  }
+  if(n)f.offset=sum/n;
+ }
+ for(const comp of parts){
+  const lo=Math.min(...comp.map(f=>f.lo+f.offset)),hi=Math.max(...comp.map(f=>f.hi+f.offset));
+  for(const f of comp)f.offset-=lo;
+  comp.rise=hi-lo;
+ }
+ return {faces,edges:[...edges.values()],nodes:[...nodes.values()],parts,joins};
+}
+
+// A pitch change and a vertical step are different joints. Only project a
+// shared node onto intersection lines when both slopes agree along the seam.
+function alignNodes(graph){
+ for(const p of graph.nodes){
+  let xx=.001,xy=0,yy=.001,bx=0,by=0;
+  for(const e of graph.joins){
+   if(e.a!==p&&e.b!==p)continue;
+   const [a,b]=e.owners;
+   const x=a.g.x-b.g.x,y=a.g.y-b.g.y,gap=b.offset-a.offset-x*p.x-y*p.y;
+   xx+=x*x;xy+=x*y;yy+=y*y;bx+=x*gap;by+=y*gap;
+  }
+  const d=xx*yy-xy*xy,dx=(bx*yy-by*xy)/d,dy=(by*xx-bx*xy)/d;
+  if(Math.hypot(dx,dy)>.85)return false;
+  p.x+=dx;p.y+=dy;
+ }
+ return true;
+}
+function fitRoofHeights(graph,views,width,points){
+ const main=graph.parts.reduce((a,b)=>a.length>b.length?a:b);
+ const ridges=graph.joins.filter(e=>e.tag==='Ridge'&&e.owners[0].axis==='y'&&main.includes(e.owners[0]));
+ const at=(f,p)=>dot(f.g,p)+f.offset;
+ const highest=ridges.sort((a,b)=>at(b.owners[0],b.m)-at(a.owners[0],a.m))[0];
+ let anchor=10,measured=false;
+ if(highest){
+  const rise=at(highest.owners[0],highest.m);
+  const observed=views.filter(v=>!v.lateral).map(v=>ridgeHeight(v,highest,width,rise+10)).filter(Number.isFinite);
+  if(observed.length){
+   anchor=observed.reduce((s,v)=>s+v,0)/observed.length-rise;
+   measured=true;
+  }
+ }
+ for(const f of graph.faces){
+  f.offset+=f.canopy?Math.max(8,anchor+.5):anchor;
+ }
+ if(!alignNodes(graph))return false;
+ for(const f of graph.faces){
+  f.eave=Math.min(...f.points.map(p=>at(f,p)));
+  f.peak=Math.max(...f.points.map(p=>at(f,p)));
+  f.dormer=f.shed||f.axis==='x'&&f.adj.some(({e,other})=>other.axis==='y'&&!other.canopy&&
+   Math.abs(e.a.y-e.b.y)<.08&&e.len>1&&at(f,e.m)-at(other,e.m)>3&&f.eave>anchor+3);
+  f.independent=Boolean(f.canopy||f.dormer);
+ }
+ // Mark the upper part of a height step as independent so automatic
+ // snapping never pulls a projecting eave down onto its lower neighbor.
+ for(const e of graph.edges){
+  const [a,b]=e.owners;
+  if(!b||e.weight||a.independent||b.independent)continue;
+  if(Math.max(...[e.a,e.b].map(p=>Math.abs(at(a,p)-at(b,p))))>.08){
+   (at(a,e.m)>at(b,e.m)?a:b).independent=true;
+  }
+ }
+ if(points)registerOverhangs(graph,points);
+ return {anchor,measured};
+}
+
+const zAt=(face,p)=>dot(face.g,p)+face.offset;
+const feet=n=>Math.round(n*12)/12;
+function addHighWindows(views,graph,walls,pts,width,depth,addWall,addOpening){
+ let count=0;
+ for(const view of views){
+  const side=view.side;
+  if(!side)continue;
+  const vertical=side==='left'||side==='right';
+  const coordinate=p=>vertical?p.y:p.x;
+  const outside=p=>side==='left'?-p.x:side==='right'?p.x:side==='front'?-p.y:p.y;
+  const frontWalls=pts.map((a,i)=>{
+   const b=pts[(i+1)%pts.length];
+   const delta=coordinate(b)-coordinate(a);
+   const forward=side==='front'||side==='right';
+   if((delta>0)!==forward||Math.abs(outside(a)-outside(b))>.35||Math.abs(delta)<1.2)return null;
+   return {a,b,delta,index:i,wall:walls[i],outer:outside(a)};
+  }).filter(Boolean);
+  const groups=new Map();
+  for(const hit of view.upper){
+   const u=(hit.mid-view.x0)*view.feetPerPixel;
+   const position=side==='rear'?width-u:side==='left'?depth-u:u;
+   const match=frontWalls.filter(r=>Math.abs(coordinate(r.a)-position)+Math.abs(coordinate(r.b)-position)<Math.abs(r.delta)+.3)
+    .sort((a,b)=>b.outer-a.outer)[0];
+   if(!match)continue;
+   if(!groups.has(match))groups.set(match,[]);
+   groups.get(match).push({position,width:Math.round(hit.width*2)/2,height:Math.round(hit.height*4)/4,sill:feet(hit.sill)});
+  }
+  for(const [r,list] of groups){
+   // Equal-width lights in the same bank share a head and sill.
+   for(const a of list)for(const b of list){
+    if(a.width===b.width&&Math.abs(a.sill-b.sill)<.15&&Math.abs(a.height-b.height)<.5)a.height=b.height=Math.min(a.height,b.height);
+   }
+   const make=(a,b,row)=>({kind:'Window',sill:row.sill,height:row.height,width:row.width,
+     offset:Math.abs(row.position-coordinate(a))-row.width/2});
+   const direct=list.map(q=>make(r.a,r.b,q));
+   try{
+    for(const o of direct)validateOpening(r.wall,o);
+    for(const o of direct)if(addOpening(r.wall.id,o,side+' elevation'))count++;
+    continue;
+   }catch{ /* Look above a lower projecting roof. */ }
+   if(vertical)continue;
+   const center=list.reduce((s,o)=>s+o.position,0)/list.length;
+   const ridge=graph.joins.filter(e=>e.tag==='Ridge'&&e.owners[0].axis==='x'&&Math.abs(e.m.x-center)<2.5)
+    .sort((a,b)=>Math.abs(a.m.x-center)-Math.abs(b.m.x-center))[0];
+   if(!ridge)continue;
+   const [left,right]=ridge.owners.slice().sort((a,b)=>a.mx-b.mx);
+   const cap=graph.faces.find(f=>f.canopy&&f.adj.some(t=>t.other===left||t.other===right));
+   const originX=ridge.m.x;
+   const half=Math.min(cap?(Math.max(...cap.points.map(p=>p.x))-Math.min(...cap.points.map(p=>p.x)))/2:Math.abs(r.delta)/2,originX-Math.min(...left.points.map(p=>p.x)),Math.max(...right.points.map(p=>p.x))-originX);
+   const edge=side==='front'?-1:1;
+   const y=cap?cap.points.reduce((a,p)=>edge*p.y<edge*a?p.y:a,cap.points[0].y):r.a.y;
+   const a={x:originX+edge*half,y},b={x:originX-edge*half,y};
+   const peakHeight=(left.peak+right.peak)/2;
+   const height=peakHeight-half*left.pitch/12;
+   const below=graph.faces.filter(f=>!f.dormer&&coversStation(f.points,originX,y)).map(f=>zAt(f,{x:originX,y})).filter(h=>h<height);
+   const baseHeight=Math.min(cap?.peak||Math.min(...below,r.wall.height+2),Math.min(...list.map(o=>o.sill))-.1);
+   if(half<1||baseHeight<1||height<baseHeight||height>peakHeight)continue;
+   const id=addWall({name:'Upper gable · '+side,a,b,height,peakHeight,baseHeight});
+   if(id)for(const row of list)if(addOpening(id,make(a,b,row),side+' upper gable'))count++;
+  }
+ }
+ return count;
+}
+
+function addReturns(graph,addWall){
+ let i=0;
+ for(const e of graph.edges){
+  const [p,q]=e.owners;
+  if(!q||e.weight||e.len<1||p.canopy||q.canopy)continue;
+  const [high,low]=zAt(p,e.m)>zAt(q,e.m)?[p,q]:[q,p];
+  // The dormer front is generated with the window bank.
+  if(high.dormer&&!high.shed&&Math.abs(e.a.y-e.b.y)<.2)continue;
+  const height=zAt(high,e.a),endHeight=zAt(high,e.b);
+  const baseHeight=Math.min(height,zAt(low,e.a)),endBaseHeight=Math.min(endHeight,zAt(low,e.b));
+  if(height-baseHeight+endHeight-endBaseHeight<.65)continue;
+  addWall({name:(high.dormer?'Dormer side ':'Roof step ')+(++i),a:e.a,b:e.b,height,endHeight,baseHeight,endBaseHeight});
+ }
+}
+
+function buildScannedExterior(base,review,newId){
+ const {graph,points,posts,openings,views,width,depth,anchor,source}=review.exterior;
+ const project={...base,wallOpenings:[],walls:[],wallFinishes:[],outlines:[],quote:{...base.quote,projectName:review.name}};
+ const toGeo=p=>unproject({x:p.x*FT,y:p.y*FT},base.origin);
+ const faces=project.faces=graph.faces.map(f=>{
+  const type=f.canopy||f.pitch<=3?'Porch':f.dormer?'Dormer':'Main roof';
+  const id=newId(),name=(f.canopy?'Canopy':type)+' '+(f.index+1)+' · '+f.pitch+'/12';
+  // Independent step roofs have separate edit handles. Count each
+  // shared ridge and valley only once in the edge and trim schedules.
+  const edges=f.edges.map(e=>{
+   if((e.tag==='Ridge'||e.tag==='Valley')&&e.owners[1]===f&&e.owners.some(a=>a.independent))return 'Unlabeled';
+   return e.tag;
+  });
+  return {id,name,type,points:f.points.map(toGeo),edges,pitch:f.pitch,bearing:f.bearing,eave:f.eave,
+    ...(f.independent?{independent:true}:{})};
+ });
+ let supportCount=0;
+ for(const post of posts){
+  const f=graph.faces.find(r=>coversStation(r.points,post.x,post.y));
+  if(!f)continue;
+  const face=faces[f.index];
+  const ratio=key=>{
+   const z=f.points.map(p=>p[key]),min=Math.min(...z);
+   return Math.max(0,Math.min(1,(post[key]-min)/(Math.max(...z)-min)));
+  };
+  face.postBasis='bounds';
+  (face.posts??=[]).push({u:ratio('x'),v:ratio('y'),size:Math.max(1,Math.round(post.width*12))});
+  supportCount++;
+ }
+ const part={id:newId(),name:review.name,footprint:points.map(toGeo),stepped:true,wallHeight:Math.max(8,feet(anchor+1.5)),
+  roofFaceIds:graph.faces.filter(f=>(!f.dormer||f.shed)&&(!f.canopy||points.some(p=>coversStation(f.points,p.x,p.y)&&zAt(f,p)<f.peak-.45))).map(f=>faces[f.index].id),
+  planSource:{file:review.fileName,notes:[],openings:[]}};
+ project.building={kind:'multi-gable',parts:[part]};
+ const walls=getWalls(project);
+ function addWall(options){
+  if(dist(options.a,options.b)<1||project.walls.length>=100)return null;
+  const id=newId();
+  project.walls.push({...options,id,a:toGeo(options.a),b:toGeo(options.b)});
+  return id;
+ }
+ let adjusted=0;
+ function addOpening(wallId,row,detail){
+  const w=walls.find(a=>a.id===wallId)||getWalls(project).find(a=>a.id===wallId);
+  if(!w)return false;
+  const {kind,width,height,sill}=row;
+  const opening={id:newId(),kind,width,height,sill,wallId,offset:Math.max(0,Math.min(row.offset,w.widthFeet-width))};
+  for(let i=0;i<16;i++){
+   try{
+    validateOpening(w,opening,project.wallOpenings);
+    project.wallOpenings.push(opening);
+    if(i)adjusted++;
+    part.planSource.openings.push({id:opening.id,detail:detail+(i?' · head adjusted to fit the roof':'')});
+    return true;
+   }catch{
+    if(opening.height<=1.75)break;
+    opening.height=feet(opening.height-1/12);
+   }
+  }
+  return false;
+ }
+ for(const o of openings)addOpening(walls[o.wallIndex].id,o,'Floor plan · sheet '+source.floor);
+ const upper=addHighWindows(views,graph,walls,points,width,depth,addWall,addOpening);
+ addReturns(graph,addWall);
+ const omitted=openings.length+views.reduce((n,v)=>n+v.upper.length,0)-project.wallOpenings.length;
+ const pitches=[...new Set(faces.map(f=>f.pitch))].sort((a,b)=>a-b).map(p=>p+'/12');
+ const total=kind=>project.wallOpenings.filter(o=>o.kind===kind).length;
+ const notes=['Automatic draft · '+faces.length+' roof planes · '+total('Window')+' windows · '+total('Door')+' doors · '+total('Garage door')+' garage doors',
+  'Scanned dimensions are estimates. Check wall cuts, setbacks and openings before ordering.',
+  'Floor sheet '+source.floor+' · '+width.toFixed(1)+' × '+depth.toFixed(1)+' ft. Roof sheet '+source.roof+' · pitches '+pitches.join(', ')+'.',
+  'Elevations on sheets '+[...new Set(views.map(v=>v.number))].join(', ')+' · '+upper+ ' upper windows · '+supportCount+' posts. '+adjusted+' heads adjusted. '+omitted+' candidates omitted.',
+  'Draft from scans. Check sill and head heights, garage levels, roof steps, canopy offsets, concealed openings, wall finishes and all cuts. Unclear heights use similar openings or defaults. Fireplaces and chimney penetrations require separate review. At stepped roofs the matching copy of a shared ridge or valley is left unlabeled to avoid double counting.'];
+ part.planSource.notes=notes;
+ project.quote.notes=notes.join('\n');
+ const draft=parseProject(project);
+ review.notes=notes;
+ return draft;
+}
+
+
+return {roofGraph,fitRoofHeights,buildScannedExterior};
+};
+factories["scan-faces"]=function(){
+const {scannedOutline}=use("scanned-outline");
+
+// Recover connected roof regions from a raster plan. Work on the selected
+// drawing only. Labels grow back to ink centre lines before vectorization so
+// the same physical junction belongs to every incident roof plane.
+function scanRegion(image,outline){
+ const {width,height,data}=image,rgba=data?.length===4*width*height;
+ if(!Number.isInteger(width)||!Number.isInteger(height)||width<24||height<24||
+    (!rgba&&data?.length!==width*height)||width*height>60e6)return null;
+ if(!outline){
+  const scale=Math.min(1,1600/Math.max(width,height)),w=Math.round(width*scale),h=Math.round(height*scale);
+  const pixels=new Uint8ClampedArray(w*h*4);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){
+   const i=(y*w+x)*4,r=Math.floor((x+1)*width/w),b=Math.floor((y+1)*height/h);
+   let sum=0,count=0;
+   for(let row=Math.floor(y*height/h);row<b;row++)for(let col=Math.floor(x*width/w);col<r;col++){
+    const k=row*width+col;
+    sum+=rgba?255-(255-data[4*k])*data[4*k+3]/255:data[k];
+    count++;
+   }
+   pixels[i]=pixels[i+1]=pixels[i+2]=sum/count;
+   pixels[i+3]=255;
+  }
+  outline=scannedOutline({width:w,height:h,data:pixels})?.points.map(({x,y})=>({x:x/scale,y:y/scale}));
+ }
+ if(!Array.isArray(outline)||outline.length<3||outline.length>256||
+    !outline.every(p=>Number.isFinite(p?.x)&&Number.isFinite(p?.y)))return null;
+ const xs=outline.map(p=>p.x),ys=outline.map(p=>p.y);
+ const margin=Math.ceil(Math.max(width,height)*.003);
+ const l=Math.max(0,Math.floor(Math.min(...xs))-margin),r=Math.min(width,Math.ceil(Math.max(...xs))+margin);
+ const t=Math.max(0,Math.floor(Math.min(...ys))-margin),b=Math.min(height,Math.ceil(Math.max(...ys))+margin);
+ if(r<=l||b<=t)return null;
+ const step=Math.ceil(Math.max(r-l,b-t)/2400),w=Math.ceil((r-l)/step)+24,h=Math.ceil((b-t)/step)+24;
+ if(!(w>45&&h>45))return null;
+ const gray=new Uint8Array(w*h).fill(255);
+ for(let y=t;y<b;y++)for(let x=l;x<r;x++){
+  const k=y*width+x,i=(12+Math.floor((y-t)/step))*w+12+Math.floor((x-l)/step);
+  const v=rgba?255-(255-(data[k*4]+data[k*4+1]+data[k*4+2])/3)*data[k*4+3]/255:data[k];
+  if(step===1)gray[i]=v;
+  else gray[i]=Math.max(0,gray[i]-Math.round((255-v)/(step*step)));
+ }
+ return {w,h,gray,left:l-12*step,top:t-12*step,step};
+}
+
+function scanLabels({gray,w,h},rad,threshold){
+ const n=w*h,s=2*rad+1,labels=new Int16Array(n),queue=new Int32Array(n);
+ // Sliding average of local ink coverage rejects fine seams, dimensions
+ // and text, retaining the heavier lines that separate planes.
+ const col=new Int32Array(w);
+ for(let y=0;y<h;y++){
+  let sum=0;
+  for(let x=0;x<w;x++){
+   const i=y*w+x;
+   col[x]+=255-gray[i];
+   if(y>=s)col[x]-=255-gray[i-s*w];
+   sum+=col[x]-(x>=s?col[x-s]:0);
+   if(x>=s&&y>=s&&sum<threshold*s*s)labels[i-rad*(w+1)]=-1;
+  }
+ }
+ const regions=[],minArea=Math.max(24,.00125*n);
+ let next=1;
+ for(let start=w;start<n-w;start++){
+  if(labels[start]!==-1)continue;
+  let size=1,dx=0,dy=0;
+  queue[0]=start;labels[start]=0;
+  for(let j=0;j<size;j++){
+  const k=queue[j];
+   if(labels[k-1]===-1){labels[k-1]=0;queue[size++]=k-1;}
+   if(labels[k+1]===-1){labels[k+1]=0;queue[size++]=k+1;}
+   if(labels[k-w]===-1){labels[k-w]=0;queue[size++]=k-w;}
+   if(labels[k+w]===-1){labels[k+w]=0;queue[size++]=k+w;}
+  }
+  if(size<minArea&&regions.length)continue;
+  if(next>102)return null;
+  for(let j=0;j<size;j++)labels[queue[j]]=next;
+  if(next>1)for(let j=0;j<size;j++){
+   const k=queue[j];
+   if(labels[k-rad]!==next||labels[k+rad]!==next||labels[k-rad*w]!==next||labels[k+rad*w]!==next)continue;
+   dx+=Math.abs(gray[k-rad]-gray[k+rad]);
+   dy+=Math.abs(gray[k-rad*w]-gray[k+rad*w]);
+  }
+  const confidence=Math.abs(dx-dy)/(dx+dy||1);
+  regions.push({size,start,hatch:confidence<.07?null:dx>dy?'y':'x',hatchConfidence:confidence});
+  next++;
+ }
+ if(regions.length<2)return null;
+ // Move all fronts simultaneously. Tiny isolated ink enclosures (letters,
+ // callouts, flues) have no seed and are absorbed by their surroundings.
+ let size=0;
+ for(let k=w;k<n-w;k++)if(labels[k]&&(!labels[k-1]||!labels[k+1]||!labels[k-w]||!labels[k+w]))queue[size++]=k;
+ for(let j=0;j<size;j++){
+  const k=queue[j],id=labels[k];
+  if(!labels[k-1]&&k%w>1){labels[k-1]=id;queue[size++]=k-1;}
+  if(!labels[k+1]&&k%w<w-2){labels[k+1]=id;queue[size++]=k+1;}
+  if(!labels[k-w]&&k>=2*w){labels[k-w]=id;queue[size++]=k-w;}
+  if(!labels[k+w]&&k<n-2*w){labels[k+w]=id;queue[size++]=k+w;}
+ }
+ return {labels,regions};
+}
+
+// Clockwise boundary of a labelled component. Preserve every change of
+// neighbour, even when the adjoining edges form a straight line.
+function scanBoundary({labels,regions},id,w,h,tolerance){
+ let start=regions[id-1].start;
+ while(labels[start-w]===id)start-=w;
+ while(labels[start-1]===id)start--;
+ const line=[],breaks=[],directions=[1,w,-1,-w];
+ let k=start,dir=0;
+ do{
+  const cells=[k,k-1,k-w-1,k-w];
+  let d=(dir+1)%4;
+  for(let j=0;j<3&&(labels[cells[d]]!==id||labels[cells[(d+3)%4]]===id);j++)d=(d+3)%4;
+  line.push({x:k%w,y:Math.floor(k/w),neighbor:labels[cells[(d+3)%4]]});
+  k+=directions[d];dir=d;
+  if(line.length>18*(w+h))return [];
+ }while(k!==start);
+ const n=line.length;
+ for(let i=0;i<n;i++)if(line[i].neighbor!==line[(i+n-1)%n].neighbor)breaks.push(i);
+ if(breaks.length>100)return [];
+ const split=breaks.length>0;
+ if(!split)breaks.push(0);
+ const keep=new Set(breaks),stack=breaks.map((a,i)=>[a,breaks[i+1]??breaks[0]+n]);
+ while(stack.length){
+  const [i,j]=stack.pop(),a=line[i%n],b=line[j%n],dx=b.x-a.x,dy=b.y-a.y;
+  // Ignore a local detour around an annotation on a long straight edge.
+  // This is deliberately conservative for shorter spans and stepped edges.
+  const horizontal=Math.abs(dy)<Math.abs(dx);
+  const straight=Math.min(Math.abs(dx),Math.abs(dy))<=tolerance*1.6;
+  let best=tolerance*tolerance,mid=-1,near=0;
+  for(let q=i+1;q<j;q++){
+   const p=line[q%n],x=p.x-a.x,y=p.y-a.y;
+   const u=Math.max(0,Math.min(1,(x*dx+y*dy)/(dx*dx+dy*dy||1)));
+   const d=(x-u*dx)**2+(y-u*dy)**2;
+   if(d>best||(d===best&&mid>=0&&p.y*w+p.x<line[mid%n].y*w+line[mid%n].x)){mid=q;best=d;}
+   if(Math.abs(horizontal?y-u*dy:x-u*dx)<=tolerance)near++;
+  }
+  if(straight&&near>.75*(j-i)&&best<10*tolerance*tolerance)continue;
+  if(mid>=0){
+   keep.add(mid%n);
+   if(keep.size>100)return [];
+   stack.push([i,mid],[mid,j]);
+  }
+ }
+ const indices=[...keep].sort((a,b)=>a-b);
+ const ring=indices.map((i,j)=>{
+  const end=indices[j+1]??indices[0]+n;
+  const pixels=[];
+  for(let k=i;k<=end;k++)pixels.push(line[k%n]);
+  return {...line[i],fixed:split&&breaks.includes(i),pixels};
+ });
+ return ring;
+}
+
+function fitScanLines(rings,rad,w){
+ const nodes=new Map(),edges=new Set();
+ const getNode=p=>{
+  const key=p.y*w+p.x;
+  if(!nodes.has(key))nodes.set(key,{x:p.x,y:p.y,key,xGroup:null,yGroup:null});
+  return nodes.get(key);
+ };
+ const axis=(v,key)=>v[key]??(v[key]={members:[v],sum:0,weight:0});
+ function join(a,b,key,value,weight){
+  let s=axis(a,key),t=axis(b,key);
+  if(s!==t){
+   if(s.members.length<t.members.length)[s,t]=[t,s];
+   s.weight+=t.weight;s.sum+=t.sum;
+   for(const v of t.members){s.members.push(v);v[key]=s;}
+  }
+  s.weight+=weight;s.sum+=value*weight;
+ }
+ const lines=[];
+ for(const ring of rings)for(let i=0;i<ring.length;i++){
+  const p=ring[i],q=ring[(i+1)%ring.length],a=getNode(p),b=getNode(q);
+  const key=a.key<b.key?a.key+':'+b.key:b.key+':'+a.key;
+  if(edges.has(key))continue;
+  edges.add(key);
+  const {pixels}=p,n=pixels.length,dx=b.x-a.x,dy=b.y-a.y;
+  const keyXY=Math.abs(dx)>Math.abs(dy)?'y':'x';
+  const skip=Math.min(Math.floor(n*.28),rad*5),mid=pixels.slice(skip,n-skip);
+  const values=mid.map(v=>v[keyXY]).sort((u,v)=>u-v),median=values[Math.floor(values.length/2)];
+  const near=values.filter(x=>Math.abs(x-median)<=Math.max(1,rad*.65)).length;
+  const straight=near>.74*values.length||Math.min(Math.abs(dx),Math.abs(dy))<Math.max(1.5,.075*Math.max(Math.abs(dx),Math.abs(dy)));
+  if(straight){
+   join(a,b,keyXY+'Group',median,n);
+  }else lines.push({a,b,mid});
+ }
+ for(const a of nodes.values())for(const coord of ['x','y']){
+  const s=a[coord+'Group'];
+  if(s)a[coord]=Math.round(s.sum/s.weight*10)/10;
+ }
+ // Intersect a fitted diagonal with a known ridge, eave or step line.
+ // Re-estimate free coordinates only, never split a shared junction.
+ const sums=new Map();
+ for(const {a,b,mid} of lines){
+  if(mid.length<rad*4)continue;
+  const k=Math.ceil(mid.length/3);
+  const center=ps=>({x:ps.reduce((t,p)=>t+p.x,0)/k,y:ps.reduce((t,p)=>t+p.y,0)/k});
+  const p=center(mid.slice(0,k)),q=center(mid.slice(-k));
+  for(const v of [a,b]){
+   if(!!v.xGroup===!!v.yGroup)continue;
+   const u=v.xGroup?'x':'y',z=v.xGroup?'y':'x';
+   if(Math.abs(q[u]-p[u])<1)continue;
+   const value=p[z]+(q[z]-p[z])*(v[u]-p[u])/(q[u]-p[u]);
+   if(Math.abs(v[z]-value)>rad*5)continue;
+   const acc=sums.get(v)||{sum:0,n:0};
+   acc.sum+=value;acc.n++;sums.set(v,acc);
+  }
+ }
+ for(const [v,s] of sums)v[v.xGroup?'y':'x']=Math.round(s.sum/s.n*10)/10;
+ return rings.map(r=>r.map(p=>getNode(p)).filter((b,i,list)=>{
+  if(r[i].fixed)return true;
+  const a=list[(i+list.length-1)%list.length],c=list[(i+1)%list.length];
+  const ac=Math.hypot(a.x-c.x,a.y-c.y),deviation=Math.abs((b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x))/(ac||1);
+  return deviation>rad*1.6&&Math.min(Math.hypot(a.x-b.x,a.y-b.y),Math.hypot(c.x-b.x,c.y-b.y))>rad*2.5;
+ }));
+}
+
+function scanFaces(image,outline){
+ const crop=scanRegion(image,outline);
+ if(!crop)return [];
+ const {w,h,left,top,step}=crop;
+ const rad=Math.max(1,Math.round(Math.max(w,h)/660)),partition=scanLabels(crop,rad,80);
+ if(!partition)return [];
+ const result=[],paths=[];
+ for(let i=1;i<partition.regions.length;i++){
+  const line=scanBoundary(partition,i+1,w,h,rad*2.7);
+  if(line.length<3)return [];
+  paths.push(line);
+ }
+ const rings=fitScanLines(paths,rad,w);
+ for(const [i,line] of rings.entries()){
+  const row=partition.regions[i+1];
+  if(line.length<3||line.some((a,j)=>{
+   const b=line[(j+1)%line.length];
+   return Math.hypot(b.x-a.x,b.y-a.y)<rad;
+  }))return [];
+  const ring=line.map(p=>({x:left+step*p.x,y:top+step*p.y}));
+  ring.hatch=row.hatch;ring.hatchConfidence=row.hatchConfidence;
+  result.push(ring);
+ }
+ return result;
+}
+
+return {scanFaces};
+};
+factories["scan-openings"]=function(){
+// Read interruptions of paired exterior wall strokes on a raster floor plan.
+// Pixel coordinates follow the sheet (y down), offsets start at each wall's
+// first corner and all returned dimensions are in feet.
+function wallStrokes(sample,n,scale){
+ const rows=[];
+ for(let y=-Math.round(.6*scale);y<1.3*scale;y++){
+  let count=0;
+  for(let x=0;x<n;x++)if(sample(x,y)<103)count++;
+  rows.push({y,ink:count/n});
+ }
+ // Prefer paired dark framing over thinner dimension and veneer lines.
+ let best=null,score=.06;
+ for(const a of rows)for(const b of rows){
+  const thickness=(b.y-a.y)/scale;
+  if(thickness<.25||thickness>.71)continue;
+  const quality=.55*Math.min(a.ink,b.ink)+.25*b.ink+.2*a.ink-.17*Math.abs(a.y/scale)-.08*Math.abs(thickness-.45);
+  if(quality>score){score=quality;best={outer:a.y,inner:b.y};}
+ }
+ return best;
+}
+
+function openingsAlong(sample,n,scale,{outer,inner}){
+ const thickness=inner-outer;
+ const pad=Math.max(1,Math.round(.055*scale));
+ const dark=(x,row)=>{
+  for(let y=row-pad;y<=row+pad;y++)if(sample(x,y)<103)return true;
+  return false;
+ };
+ const wall=new Uint8Array(n);
+ for(let i=0;i<n;i++)wall[i]=dark(i,outer)&&dark(i,inner);
+ const solid=i=>wall[i-2]+wall[i-1]+wall[i]+wall[i+1]+wall[i+2]>=3;
+ const gaps=[];
+ for(let i=2;i<n-2;){
+  if(solid(i)){i++;continue;}
+  const start=i;
+  while(i<n-2&&!solid(i))i++;
+  const span=i-start;
+  if(span<1.15*scale||span>26*scale||start<=2||i>=n-2)continue;
+  // A room partition may erase one wall stroke. A true opening
+  // interrupts both. Glazing leaves a fine line between the strokes.
+  let intact=0,glazing=0;
+  const bars=[];
+  for(let x=start;x<i;x++){
+   if(dark(x,outer))intact++;
+   let middle=false,total=0;
+   for(let y=1;y<thickness;y++)if(sample(x,outer+y)<216){
+    if(y>=.23*thickness&&y<=.77*thickness)middle=true;
+    total++;
+   }
+   if(middle)glazing++;
+   if(total>=.76*(thickness-1))bars.push(x);
+  }
+  if(intact>.56*span)continue;
+  if(glazing>.57*span){
+   // Split a bank of adjacent windows at lines spanning the full
+   // wall depth. Adjacent jamb strokes belong to one separator.
+   let left=start;
+   for(let j=0;j<bars.length;j++){
+    const l=bars[j];
+    while(j+1<bars.length&&bars[j+1]-bars[j]<.32*scale)j++;
+    const r=bars[j];
+    if(l-left<1.15*scale||i-r<1.15*scale)continue;
+    gaps.push({start:left,end:l,kind:'Window'});
+    left=r+1;
+   }
+   gaps.push({start:left,end:i,kind:'Window'});
+  }else gaps.push({start,end:i,kind:span>6.75*scale?'Garage door':'Door'});
+ }
+ return gaps;
+}
+
+function scanOpenings(image,points,feetPerPixel,elevations=[]){
+ const {data,width,height}=image||{},scale=1/feetPerPixel;
+ if(!Number.isInteger(width)||!Number.isInteger(height)||width<=0||height<=0||
+    !data||data.length!==width*height||!(scale>=9&&scale<=160)||
+    !Array.isArray(points)||points.length<3||points.length>300||
+    !points.every(p=>Number.isFinite(p?.x)&&Number.isFinite(p?.y)&&p.x>=0&&p.y>=0&&p.x<width&&p.y<height))return [];
+ const next=i=>points[(i+1)%points.length];
+ const winding=Math.sign(points.reduce((s,p,i)=>s+p.x*next(i).y-p.y*next(i).x,0));
+ if(!winding)return [];
+ const rows=[];
+ let budget=32000000;
+ for(const [wallIndex,a] of points.entries()){
+  const b=next(wallIndex),dx=b.x-a.x,dy=b.y-a.y,length=Math.hypot(dx,dy);
+  if(length<scale*1.75)continue;
+  const ux=dx/length,uy=dy/length,n=Math.round(length);
+  budget-=n*scale*2;
+  if(budget<0)return [];
+  const sample=(u,v)=>{
+   const x=Math.round(a.x+ux*u-winding*uy*v),y=Math.round(a.y+uy*u+winding*ux*v);
+   return x<0||x>=width||y<0||y>=height?255:data[x+y*width];
+  };
+  const lines=wallStrokes(sample,n,scale);
+  if(!lines)continue;
+  const span=length/scale;
+  let prior=0;
+  for(const {start,end,kind} of openingsAlong(sample,n,scale,lines)){
+   // Restore the jamb stroke and round the clear width to a nominal size.
+   const measured=(end-start+Math.max(1,scale*.08))/scale;
+   const width=Math.round(measured*6)/6;
+   const center=(start+end)/(2*scale);
+   const offset=Math.max(prior,Math.min(span-width,Math.round((center-width/2)*24)/24));
+   if(offset+width>span+1e-6||Math.abs(offset+width/2-center)>.14)continue;
+   // The floor sheet alone does not establish sill and header elevations.
+   const height=kind==='Window'?5:kind==='Garage door'?8:7;
+   rows.push({wallIndex,kind,offset,width,height,sill:kind==='Window'?3:0});
+   prior=offset+width;
+  }
+ }
+ return measuredOpenings(rows,points,feetPerPixel,winding,elevations);
+}
+
+// Match the visible jambs in each projected elevation. A vertical pair
+// must agree on its header, sill, width and position before it can change
+// the floor-plan estimate. The floor line is the common zero datum.
+function elevationHeight(e,center,width,kind){
+ const {data,width:w,height:h}=e.image,scale=1/e.feetPerPixel;
+ const floor=Math.round(e.y+((e.y1??e.y)-e.y)*(center-e.x0)/(e.x1-e.x0)),door=kind!=='Window';
+ const threshold=153,tolerance=Math.max(1,Math.floor(.045*scale));
+ const runs=at=>{
+  const out=[];
+  for(let x=Math.round(at-.58*scale);x<=at+.58*scale;x++){
+   if(x<tolerance||x+tolerance>=w)continue;
+   let start=null,end=0,count=0;
+   for(let z=door?-Math.round(1.8*scale):0;z<=12.5*scale;z++){
+    const y=floor-z,k=x+y*w;
+    let ink=false;
+    if(y>=0&&y<h)for(let d=-tolerance;d<=tolerance;d++)if(data[k+d]<threshold){ink=true;break;}
+    if(ink){
+     if(start===null)start=z;
+     count++;end=z;
+    }else if(start!==null&&z-end>.20*scale){
+     const sill=start/scale,head=end/scale;
+     if(head-sill>=2.35&&head>=5.4&&head<=11.5&&sill<=(door ? .65 : 5)&&count/(end-start)>.78)out.push({x,sill,head});
+     start=null;count=0;
+    }
+   }
+  }
+  return out;
+ };
+ const left=runs(center-width/2),right=runs(center+width/2);
+ let best,score=Infinity;
+ for(const a of left)for(const b of right){
+  const sill=(a.sill+b.sill)/2,head=(a.head+b.head)/2;
+  if(door&&head<6.2||!door&&sill<.25)continue;
+  const d=Math.abs(a.sill-b.sill)+Math.abs(a.head-b.head);
+  const dx=Math.abs((a.x+b.x)/2-center)/scale,dw=Math.abs(b.x-a.x-width)/scale;
+  if(d>.48||dw>.43)continue;
+  const cost=d+.75*dx+dw-.08*(head-sill);
+  if(cost<score){score=cost;best={sill,head,a:a.x,b:b.x};}
+ }
+ if(!best)return null;
+ // Look for a separate transom over a matched frame. A horizontal
+ // trim or eave alone cannot provide the two continuing jambs.
+ const {a,b,sill}=best;
+ let {head}=best;
+ if(!door){
+  let count=0,paired=0,top=0;
+  for(let z=Math.round((head+.35)*scale);z<=Math.min((head+3.2)*scale,floor);z++){
+   const k=(floor-z)*w,margin=Math.round(.13*scale);
+   let l=false,r=false;
+   for(let d=-margin;d<=margin;d++){
+    if(data[k+a+d]<165)l=true;
+    if(data[k+b+d]<165)r=true;
+   }
+   count++;if(l&&r)paired++;
+   if(count<scale*.7||paired/count<.78||!l||!r)continue;
+   let dark=0;
+   for(let x=a;x<=b;x++)if(data[k+x]<165)dark++;
+   if(dark>.67*(b-a)){top=z/scale;break;}
+  }
+  if(top>head&&top<=11.5)head=top;
+ }
+ return {sill,head};
+}
+
+function measuredOpenings(rows,points,feetPerPixel,winding,elevations){
+ if(!Array.isArray(elevations)||!elevations.length)return rows;
+ const usable=elevations.slice(0,12).filter(f=>f?.image?.data&&f.image.data.length===f.image.width*f.image.height&&
+   [f.x0,f.x1,f.y,f.y1??f.y,f.feetPerPixel].every(Number.isFinite)&&f.x0>=0&&f.x0<f.x1&&f.x1<=f.image.width&&
+   f.feetPerPixel>=1/120&&f.feetPerPixel<=1/8);
+ const matches=new Map();
+ let budget=18000000;
+ const xx=points.map(p=>p.x),yy=points.map(p=>p.y);
+ const x0=Math.min(...xx),y0=Math.min(...yy),w=Math.max(...xx)-x0,h=Math.max(...yy)-y0;
+ for(const row of rows){
+  const a=points[row.wallIndex],b=points[(row.wallIndex+1)%points.length];
+  const dx=b.x-a.x,dy=b.y-a.y,length=Math.hypot(dx,dy);
+  const vertical=Math.abs(dx)<Math.abs(dy)*.8;
+  const side=vertical?(dy*winding>0?'right':'left'):(dx*winding>0?'rear':'front');
+  const e=usable.find(f=>f.side===side);
+  if(!e)continue;
+  budget-=40/(e.feetPerPixel**2);
+  if(budget<0)break;
+  const t=(row.offset+row.width/2)/(feetPerPixel*length);
+  const u=vertical?(a.y+dy*t-y0)/h:(a.x+dx*t-x0)/w;
+  const center=e.x0+(e.x1-e.x0)*(side==='rear'||side==='right'?1-u:u);
+  const width=row.width*Math.abs(vertical?dy:dx)/length/e.feetPerPixel;
+  const estimate=elevationHeight(e,center,width,row.kind);
+  if(estimate)matches.set(row,{...estimate,side});
+ }
+ const median=values=>values.sort((a,b)=>a-b)[Math.floor(values.length/2)]||0;
+ const nominal=v=>Math.round(v*6)/6;
+ const observed=[];
+ for(const [row,hit] of matches){
+  const window=row.kind==='Window';
+  // Door thresholds help distinguish a porch line from finished floor.
+  // A sunken garage does not shift adjacent window sills.
+  const thresholds=[];
+  for(const [door,pair] of matches)if(door.kind==='Door'&&pair.side===hit.side&&Math.abs(pair.sill)<.55)thresholds.push(pair.sill);
+  row.sill=window?nominal(Math.max(0,hit.sill-median(thresholds))):0;
+  row.height=nominal(hit.head-hit.sill);
+  observed.push(row);
+ }
+ // A side return may be hidden by a projecting wing. Infer only from
+ // repeated, matching window sizes that agree on both vertical dimensions.
+ for(const row of rows)if(!matches.has(row)){
+  const peers=observed.filter(p=>p.kind===row.kind&&p.width===row.width);
+  if(row.kind==='Window'&&peers.length>=2){
+   const sill=median(peers.map(p=>p.sill)),height=median(peers.map(p=>p.height));
+   if(peers.every(p=>Math.abs(p.height-height)<.5&&Math.abs(p.sill-sill)<.5)){
+    row.sill=sill;row.height=height;
+   }
+  }
+ }
+ return rows;
+}
+
+return {scanOpenings};
+};
+factories["scan-posts"]=function(){
+// Square, hollow column symbols on a floor plan. The wall outline, positions
+// and returned sizes all use page pixels. Only aligned supports of similar
+// size outside the enclosed rooms are candidates for porch posts.
+function scanPosts({width:w,height:h,data},outline,feetPerPixel){
+ const rgba=data?.length===4*w*h;
+ if(!Number.isInteger(w)||!Number.isInteger(h)||w<50||h<50||w*h>36e6||(!rgba&&data?.length!==w*h)||
+    !Number.isFinite(feetPerPixel)||feetPerPixel<=0||!Array.isArray(outline)||outline.length<3||outline.length>300||
+    !outline.every(p=>Number.isFinite(p?.x)&&Number.isFinite(p?.y)))return [];
+ const px=1/feetPerPixel,min=Math.max(5,.36*px),max=Math.min(150,1.4*px);
+ if(min>=max)return [];
+ const xs=outline.map(p=>p.x),ys=outline.map(p=>p.y),padding=Math.ceil(px*24);
+ const left=Math.max(1,Math.floor(Math.min(...xs))-padding),right=Math.min(w-1,Math.ceil(Math.max(...xs))+padding);
+ const top=Math.max(1,Math.floor(Math.min(...ys))-padding),end=Math.min(h-1,Math.ceil(Math.max(...ys))+padding);
+ const open=new Uint8Array(w*h),items=[];
+ const dark=i=>rgba?data[4*i+3]>180&&(data[4*i]+data[4*i+1]+data[4*i+2])<336:data[i]<112;
+ for(let y=top;y<end;y++)for(let i=y*w+left;i<y*w+right;i++)if(!dark(i))open[i]=1;
+ // Backtrack through visited cells to bound scratch storage at one byte
+ // per pixel even for a sheet with a single large white background.
+ const back=[0,0,1,-1,w,-w];
+ for(let start=top*w;start<end*w;start++){
+  if(open[start]!==1)continue;
+  let k=start,count=1,x0=start%w,x1=x0,y0=Math.floor(start/w),y1=y0;
+  open[k]=0;
+  for(;;){
+   if(open[k-1]===1)open[--k]=2;
+   else if(open[k+1]===1)open[++k]=3;
+   else if(open[k-w]===1)open[k-=w]=4;
+   else if(open[k+w]===1)open[k+=w]=5;
+   else if(k===start)break;
+   else {k+=back[open[k]];continue;}
+   const x=k%w;
+   x0=Math.min(x0,x);x1=Math.max(x1,x);y1=Math.max(y1,Math.floor(k/w));count++;
+  }
+  const a=x1-x0+1,b=y1-y0+1;
+  if(Math.min(a,b)<min||Math.max(a,b)>max||Math.abs(a-b)>.17*Math.max(a,b)||count<.85*a*b)continue;
+  const x=(x0+x1)/2,y=(y0+y1)/2;
+  // Dimension tags often appear as square frames around a letter. Test the
+  // middle separately so corner leaders may cross a genuine post symbol.
+  let marks=0,samples=0;
+  for(let v=Math.ceil(y-b*.26);v<=y+b*.26;v++)for(let u=Math.ceil(x-a*.26);u<=x+a*.26;u++){
+   if(dark(v*w+u))marks++;
+   samples++;
+  }
+  if(marks>.08*samples)continue;
+  let edge=Infinity,inside=false;
+  for(let j=0;j<outline.length;j++){
+   const p=outline[j],q=outline[(j+1)%outline.length],dx=q.x-p.x,dy=q.y-p.y;
+   if((p.y>y)!==(q.y>y)&&p.x+(y-p.y)*dx/dy>x)inside=!inside;
+   const s=Math.max(0,Math.min(1,((x-p.x)*dx+(y-p.y)*dy)/(dx*dx+dy*dy||1)));
+   edge=Math.min(edge,(x-p.x-s*dx)**2+(y-p.y-s*dy)**2);
+  }
+  if(inside||edge>(px*24)**2||edge<(.4*px)**2)continue;
+  // Nominal post width includes the drafting stroke around the opening.
+  const width=(a+b)/2+Math.max(1,px*.075);
+  items.push({x,y,width});
+  if(items.length>300)return [];
+ }
+ const aligned=items.filter(p=>items.some(q=>{
+  const dx=Math.abs(p.x-q.x),dy=Math.abs(p.y-q.y);
+  return Math.min(dx,dy)<px*.18&&Math.max(dx,dy)>px*3&&Math.max(dx,dy)<px*30&&Math.abs(p.width-q.width)<px*.16;
+ }));
+ return aligned.length<=64?aligned:[];
+}
+
+return {scanPosts};
+};
+factories["scan-set"]=function(){
+const {scanWallScore,scanWalls}=use("scan-walls");
+const {scanOpenings}=use("scan-openings");
+const {scanFaces}=use("scan-faces");
+const {scanPosts}=use("scan-posts");
+const {scanScale,readSlopeMarks}=use("scan-symbols");
+const {elevationBands,elevationChoices,readElevation,orientViews}=use("scan-elevations");
+const {roofGraph,fitRoofHeights}=use("scan-exterior");
+
+function grayScan({width,height,data}){
+ const d=new Uint8Array(width*height);
+ for(let i=0;i<d.length;i++)d[i]=data[i*4+1];
+ return {width,height,data:d};
+}
+function inspectScan(gray,number,paperWidth){
+ return {number,paperWidth,width:gray.width,floor:scanWallScore(gray),bands:elevationBands(gray)};
+}
+
+function bounds(pts){
+ const xs=pts.map(p=>p.x),ys=pts.map(p=>p.y);
+ const x=Math.min(...xs),y=Math.max(...ys);
+ return {x,y,width:Math.max(...xs)-x,depth:y-Math.min(...ys)};
+}
+
+async function readScanSet(index,choice,render,onProgress){
+ const fs=index.filter(a=>a.number!==choice.number&&a.floor>.5).sort((a,b)=>b.floor-a.floor)[0];
+ const rs=index.find(a=>a.number===choice.number);
+ if(!fs||!rs||!rs.paperWidth)return null;
+ onProgress('Measuring the printed scales and roof pitch symbols…');
+ let roof=await render(rs.number);
+ const roofScale=scanScale(roof);
+ if(!roofScale)return null;
+ const rf=rs.paperWidth/72*roofScale/roof.width;
+ const outline=choice.points.map(p=>({x:p.x*roof.width/rs.width,y:p.y*roof.width/rs.width}));
+ const rings=scanFaces(roof,outline);
+ if(rings.length<2||rings.length>64||rings.some(r=>!r.hatch))return null;
+ const marks=readSlopeMarks(roof,rings);
+ roof=null;
+ if(marks.some(a=>!a))return null;
+ onProgress('Tracing the floor plan and checking the exterior wall openings…');
+ const floor=await render(fs.number),floorScale=scanScale(floor);
+ if(!floorScale)return null;
+ const result=scanWalls(floor);
+ if(!result||result.score<.5)return null;
+ const ff=fs.paperWidth/72*floorScale/floor.width;
+ const floorBox=bounds(result.points),roofBox=bounds(rings.flat());
+ const width=floorBox.width*ff,depth=floorBox.depth*ff;
+ const dx=(roofBox.width*rf-width)/2,dy=(roofBox.depth*rf-depth)/2;
+ if(Math.min(width,depth)<8||Math.max(width,depth)>500||Math.min(dx,dy)<-.5||Math.max(dx,dy)>8)return null;
+ const floorPoint=p=>({x:(p.x-floorBox.x)*ff,y:(floorBox.y-p.y)*ff});
+ const points=result.points.map(floorPoint);
+ const posts=scanPosts(floor,result.points,ff).map(p=>({...floorPoint(p),width:p.width*ff}));
+ const graph=roofGraph(rings,marks,p=>({x:(p.x-roofBox.x)*rf-dx,y:(roofBox.y-p.y)*rf-dy}));
+ if(!graph)return null;
+ onProgress('Matching front, rear and side elevations with the traced roof…');
+ const bands=elevationChoices(index,width,depth,floorScale),views=[];
+ let prev=null,page=null;
+ for(const band of bands){
+  if(prev!==band.number)page=await render(band.number);
+  prev=band.number;
+  const view=readElevation(page,band,page.width/index.find(s=>s.number===band.number).width,band.lateral?depth:width);
+  if(view)views.push(view);
+ }
+ page=null;
+ if(views.filter(v=>!v.lateral).length!==2)return null;
+ const ground=scanOpenings(floor,result.points,ff);
+ const garage=ground.find(o=>o.kind==='Garage door');
+ const side=garage&&points[garage.wallIndex].x>width/2?'right':'left';
+ orientViews(views,graph,width,depth,side);
+ const fit=fitRoofHeights(graph,views,width,points);
+ if(!fit||!fit.measured)return null;
+ const openings=scanOpenings(floor,result.points,ff,views);
+ if(!openings.length||openings.length>200)return null;
+ for(const view of views)delete view.image;
+ return {graph,points,posts,openings,views,width,depth,anchor:fit.anchor,source:{floor:fs.number,roof:rs.number}};
+}
+
+
+return {grayScan,inspectScan,readScanSet};
+};
+factories["scan-symbols"]=function(){
+function hRuns({width:w,height:h,data:d},min,max,cut){
+ const lines=[];
+ for(let y=1;y<h;y++)for(let i=y*w;i<(y+1)*w;i++){
+  if(d[i]>=cut)continue;
+  let j=i;
+  while(j<(y+1)*w&&d[j]<cut)j++;
+  if(j-i>=min&&j-i<=max)lines.push({x:i%w,y,len:j-i});
+  i=j;
+ }
+ return lines;
+}
+function titles(image){
+ const {width:w,height:h,data:d}=image;
+ const hits=[];
+ for(const {x,y,len} of hRuns(image,w*.036,w*.16,170)){
+  if(y>w*.96||y<55||y>h-60||x<w*.03||x+len>w*.9)continue;
+  let lo=x+len,hi=x,lines=0,band=0,blank=0;
+  for(let k=-2;k<len+2;k++){
+   let filled=false;
+   for(let j=5;j<=24;j++)if(d[(y+j)*w+x+k]<145){filled=true;break;}
+   if(filled){lo=Math.min(lo,x+k);hi=Math.max(hi,x+k);lines++;}
+   for(let j=-44;j<-5;j++)if(d[(y+j)*w+x+k]<145){band++;break;}
+   if(d[(y+3)*w+x+k]>180)blank++;
+  }
+  if(lines<len*.22||lines>len*.8||band<len*.7||blank<len*.8||Math.abs((hi+lo)-(2*x+len))>len*.12||hi-lo>len*.88)continue;
+  hits.push({x,y,len,lo,hi});
+ }
+ return hits;
+}
+// Read common 1/4 and 1/8 architectural scales from an underlined caption.
+// Require the leading one, fraction slash, paired quote strokes and the
+// terminal foot/inch notation. A missing scale is never treated as zero.
+function scanScale(image){
+ const {width:w,data:d}=image,found=new Set();
+ for(const {x,y,len,lo,hi} of titles(image)){
+  const runs=[];
+  for(let i=lo-4;i<=hi+9;i++){
+   let t=50,b=0;
+   for(let j=4;j<=44;j++)if(d[(y+j)*w+i]<150){t=Math.min(j,t);b=j;}
+   if(!b)continue;
+   let r=runs.at(-1);
+   if(r&&i===r.end+1){r.end=i;r.t=Math.min(r.t,t);r.b=Math.max(r.b,b);}
+   else runs.push({x:i,end:i,t,b});
+  }
+  const narrow=(r,h)=>r&&r.end-r.x<h*.28&&r.b-r.t<h*.55;
+  for(let i=2;i<runs.length-7;i++){
+   const one=runs[i],h=one.b-one.t+1;
+   if(h<9||h>29||one.end-one.x>h*.22||one.x-lo<(hi-lo)*.35||one.x-lo>(hi-lo)*.54)continue;
+   const q=[i+2,i+3].find(j=>narrow(runs[j],h)&&narrow(runs[j+1],h)&&Math.abs(runs[j].t-one.t)<h*.24);
+   if(!q||!narrow(runs.at(-1),h)||!narrow(runs.at(-2),h))continue;
+   const digit=runs[q-1],side=Math.min(h,digit.end-digit.x+1);
+   if(digit.end-one.end<1.25*h||digit.end-one.end>2*h||side<h*.6||digit.b-digit.t<h*.75)continue;
+   const ink=(l,r,t,b)=>{
+    let c=0;
+    for(let j=t;j<=b;j++)for(let k=l;k<=r;k++)if(d[(y+j)*w+k]<165)c++;
+    return c;
+   };
+   const l=digit.end-side+1;
+   const slash=ink(one.end+1,l,one.t+Math.floor(h*.4),one.b);
+   if(slash<.3*h)continue;
+   // Eight has a broad top loop. Four starts at a narrow apex.
+   let top=0;
+   for(let j=digit.t;j<digit.t+h*.23;j++)top=Math.max(top,ink(l,digit.end,j,j));
+   if(top>side*.56)found.add(8);
+   else if(top<side*.50)found.add(4);
+  }
+ }
+ return found.size===1?[...found][0]:null;
+}
+
+function findMarks({width:w,height:h,data:g},limit=150) {
+ if(g?.length!==w*h||w*h>26000000)return [];
+ const marks=[];
+ for(let y=1;y<h-3;y++)for(let i=y*w+1;i<(y+1)*w-3;i++){
+  if(g[i]>=limit)continue;
+  let j=i;while(g[j]<limit&&j<(y+1)*w-1)j++;
+  const len=j-i;
+  if(len>=Math.max(14,w*.004)&&len<=Math.min(90,w*.015)){
+   const x=i%w;
+   for(let side of [1,-1]){
+    const x0=side===1?x+1:x+len-2;
+    let H=0;
+    for(let r=0;r<len*1.6;r++){
+     const t=(y+r)*w+x0;
+     if(Math.min(g[t-1],g[t],g[t+1])>=limit)break;
+     H++;
+    }
+    if(H>=5&&H<1.55*len){
+     const L=len-3;
+     let good=0,bad=0;
+     for(let k=1;k<L;k++){
+      const p=(y+Math.round((1-k/L)*(H-2)+.5))*w+x0+k*side;
+      if(Math.min(g[p-w],g[p],g[p+w])<limit)good++;
+      if(g[p-w*4]<limit)bad++;
+     }
+     if(good>L*.68&&bad<L*.65)marks.push({x,y,len,H,side,score:(good-bad)/L});
+     if(marks.length>5000)return [];
+    }
+   }
+  }
+  i=j;
+ }
+ return marks;
+}
+function fit(g,w,a){
+ // Ignore the corners, where all three strokes can merge. Fit the diagonal
+ // using the darkest pixels, rejecting nearby dimension marks and hatching.
+ const len=a.len-2,ox=a.x+(a.side===1?1:a.len-2),oy=a.y+.5;
+ let slope=-(a.H-2)/len,base=a.H-2,error;
+ for(let pass=0;pass<3;pass++){
+  let n=0,s=0,t=0,ss=0,st=0,tt=0;
+  for(let x=4;x<len-3;x++){
+   let expected=base+slope*x,weight=0,at=0;
+   if(expected<2.7)continue;
+   for(let k=Math.round(oy+expected)-3;k<=oy+expected+3;k++){
+    const strength=Math.max(0,200-g[k*w+ox+a.side*x]);
+    const value=strength*Math.min(1,2/Math.abs(k-expected-oy));
+    weight+=value;at+=value*(k-oy);
+   }
+   if(weight<70)continue;
+   const y=at/weight;
+   n++;s+=x;t+=y;ss+=x*x;st+=x*y;tt+=y*y;
+  }
+  if(n<8)return null;
+  slope=(n*st-s*t)/(n*ss-s*s);base=(t-slope*s)/n;
+  error=Math.sqrt(Math.max(0,(tt-base*t-slope*st)/n));
+ }
+ const measured=-12*slope;
+ return {...a,rise:measured,error};
+}
+
+function within(p,ring){
+ let odd=false;
+ for(let a=ring.at(-1),i=0;i<ring.length;a=ring[i++]){
+  const b=ring[i];
+  if((a.y>p.y)!==(b.y>p.y)&&p.x<a.x+(p.y-a.y)*(b.x-a.x)/(b.y-a.y))odd=!odd;
+ }
+ return odd;
+}
+function readSlopeMarks(image,rings){
+ const {data:g,width:w}=image;
+ // The recurring run of the pitch symbols is the same physical length
+ // across a sheet. Vote across separate roof planes to reject text strokes.
+ const byFace=rings.map(()=>[]),votes=new Map();
+ for(const a of findMarks(image)){
+  if(a.score<.56)continue;
+  const center={x:a.x+a.len/2,y:a.y+a.H*.35};
+  const index=rings.findIndex(r=>within(center,r));
+  if(index<0)continue;
+  const fitLine=fit(g,w,a);
+  if(!fitLine||fitLine.rise<1||fitLine.rise>20||fitLine.error>1.2||Math.abs(12*a.H/a.len-fitLine.rise)>2)continue;
+  byFace[index].push(fitLine);
+  for(let length=a.len-2;length<=a.len+2;length++){
+   if(!votes.has(length))votes.set(length,new Set());
+   votes.get(length).add(index);
+  }
+ }
+ const run=[...votes.keys()].sort((a,b)=>votes.get(b).size-votes.get(a).size)[0];
+ return byFace.map(list=>{
+  const hits=list.filter(a=>Math.abs(a.len-run)<=Math.max(3,run*.1));
+  if(!hits.length)return null;
+  const best=hits.sort((a,b)=>b.score-a.score)[0];
+  if(hits.some(a=>Math.abs(a.x-best.x)>run||Math.abs(a.y-best.y)>run))return null;
+  const ratio=12*(Math.max(...hits.map(a=>a.H))-2)/(run-2);
+  const rise=hits.reduce((s,a)=>s+a.rise,0)/hits.length;
+  const pitch=Math.round(.55*rise+.45*ratio);
+  return {pitch,side:best.side,x:best.x,y:best.y,measured:rise,ratio};
+ });
+}
+
+
+return {scanScale,readSlopeMarks};
+};
+factories["scan-walls"]=function(){
+// Scan grayscale or RGBA architectural sheets for exterior double-line walls.
+// Work in a reduced image, retaining dark ink at window and door jambs.
+function extract(image,sensitivity=107){
+ const {width,height,data}=image||{};
+ if(!Number.isInteger(width)||!Number.isInteger(height)||width<80||height<80||
+    width*height>25000000||!data||![width*height,4*width*height].includes(data.length))return null;
+ const step=Math.max(1,Math.round(Math.max(width,height)/2500));
+ const w=Math.floor(width/step),h=Math.floor(height/step),mask=new Uint8Array(w*h);
+ const rgba=data.length===width*height*4;
+ for(let y=0;y<h*step;y++){
+  const row=Math.floor(y/step)*w;
+  for(let x=0,i=y*width*(rgba?4:1);x<w*step;x++,i+=rgba?4:1){
+   if(data[i]<sensitivity&&(!rgba||data[i+1]<sensitivity&&data[i+2]<sensitivity&&data[i+3]>175))
+    mask[row+Math.floor(x/step)]=1;
+  }
+ }
+ // Allow a pixel of scan wobble and two-pixel dropouts along a stroke.
+ function strokes(vertical){
+  const cols=vertical?h:w,rows=vertical?w:h,along=vertical?w:1,across=vertical?1:w;
+  const raw=[];
+  for(let y=1;y<rows-1;y++){
+   let a=0,b=0,t=0;
+   for(let x=0,k=y*across;x<cols+3;x++,k+=along){
+    if(x<cols&&(mask[k]||mask[k+across]||mask[k-across])){
+     if(!t)a=x;
+     b=x;t++;
+    }else if(t&&x-b>2){
+     if(t>=12&&b-a<cols*.9&&t>.78*(b-a)){
+      let delta=0,total=0;
+      for(let z=y*across+a*along;z<=y*across+b*along;z+=along){
+       delta+=mask[z+across]-mask[z-across];
+       total+=mask[z+across]+mask[z-across]+mask[z];
+      }
+      if(Math.abs(delta/total)<.6)raw.push({y:y+delta/total,a,b});
+      if(raw.length>12000)return [];
+     }
+     t=0;
+    }
+   }
+  }
+  return raw;
+ }
+ return {hor:strokes(false),ver:strokes(true),w,h,step,mask};
+}
+
+// Strong parallel strokes with white space between them form candidate walls.
+// Along either orientation a,b delimit a run and y is its transverse position.
+function bands(lines,{w,mask},vertical,wide=false){
+ const blocks=[];
+ const maxGap=wide?300:225,limit=wide?17:10.5;
+ let checks=0;
+ for(let i=0;i<lines.length;i++)for(let j=i+1;j<lines.length;j++){
+  const p=lines[i],q=lines[j],width=q.y-p.y;
+  if(width>limit)break;
+  if(++checks>1500000)return [];
+  const a=Math.max(p.a,q.a),b=Math.min(p.b,q.b);
+  if(width<(wide?3.85:4.2)||b-a<10)continue;
+  let clean=0;
+  const from=Math.round(p.y)+2,to=Math.round(q.y)-2;
+  for(let z=from;z<=to;z++)for(let s=a;s<=b;s++)if(!mask[vertical?z+s*w:s+z*w])clean++;
+  if(clean<(to-from+1)*(b-a+1)*.79)continue;
+  blocks.push({a,b,y:(p.y+q.y)/2,width,source:b-a});
+  if(blocks.length>8000)return [];
+ }
+ // Bridge openings between aligned jambs. Record visible support separately.
+ blocks.sort((p,q)=>p.a-q.a||p.y-q.y);
+ const chain=[];
+ for(const t of blocks){
+  let hit=null;
+  for(let i=chain.length-1;i>=0;i--){
+   const c=chain[i],gap=t.a-c.b;
+   if(gap>maxGap||Math.abs(t.y-c.y)>(gap<=4?1.65:.9)||Math.abs(t.width-c.width)>1.9)continue;
+   hit=c;break;
+  }
+  if(!hit){chain.push(t);continue;}
+  hit.source+=Math.max(0,t.b-Math.max(hit.b,t.a));
+  hit.b=Math.max(hit.b,t.b);
+ }
+ // A corner window can leave only the outer stroke visible at one end.
+ for(const t of chain){
+  if(t.b-t.a>40||t.width<5)continue;
+  for(const e of lines){
+   if(e.y<t.y-limit)continue;
+   if(e.y>t.y+limit)break;
+   if(Math.abs(Math.abs(e.y-t.y)-t.width/2)>.9||e.b-e.a<13)continue;
+   if(e.a>t.b+8&&e.a<=t.b+maxGap*.72&&e.b-t.b<maxGap)t.b=e.b;
+   if(e.b<t.a-8&&e.b>=t.a-maxGap*.72&&t.a-e.a<maxGap)t.a=e.a;
+  }
+ }
+ return chain.filter(t=>t.b-t.a>32&&(t.source>=14||t.width>7)).sort((p,q)=>p.y-q.y);
+}
+
+// Connect wall centerlines at corners and junctions. Opposed free ends
+// that meet at 45 degrees can close a chamfered bay.
+function envelope(H,V,wide){
+ if(H.length*V.length>120000)return [];
+ const vertices=[],snap=wide?19:12;
+ const vertex=(x,y)=>{const v={x,y,links:[]};vertices.push(v);return v};
+ const link=(a,b,t)=>{if(a!==b){a.links.push({v:b,t});b.links.push({v:a,t});}};
+ const between=(l,z)=>z>=l.a-snap&&z<=l.b+snap;
+ for(const l of H.concat(V))l.nodes=[];
+ for(const l of H)for(const c of V){
+  if(!between(c,l.y)||!between(l,c.y))continue;
+  const v=vertex(c.y,l.y);l.nodes.push(v);c.nodes.push(v);
+  if(vertices.length>4000)return [];
+ }
+ for(const [list,prop] of [[H,'x'],[V,'y']])for(const l of list){
+  const nodes=l.nodes.sort((a,b)=>a[prop]-b[prop]);
+  for(let j=1;j<nodes.length;j++)link(nodes[j-1],nodes[j],l.width);
+  l.ends=[l.a,l.b].filter(z=>!nodes.some(p=>Math.abs(p[prop]-z)<16));
+ }
+ const diagonal=[];
+ for(const l of H)for(const c of V)for(const x of l.ends)for(const y of c.ends){
+  const dx=x-c.y,dy=l.y-y,d=Math.max(Math.abs(dx),Math.abs(dy));
+  if(d<25||d>215||Math.abs(Math.abs(dx)-Math.abs(dy))>6+d*.07)continue;
+  if((x===l.a?dx<0:dx>0)||(y===c.a?dy>0:dy<0))continue;
+  diagonal.push({l,c,x,y,d});
+ }
+ const occupied=new Set();
+ function connect(line,node,first){
+  if(line.nodes.length)link(node,first?line.nodes[0]:line.nodes.at(-1),line.width);
+  if(first)line.nodes.unshift(node);else line.nodes.push(node);
+ }
+ for(const {l,c,x,y} of diagonal.sort((a,b)=>a.d-b.d)){
+  if(occupied.has(l.y+','+x)||occupied.has(y+','+c.y))continue;
+  const u=vertex(x,l.y),v=vertex(c.y,y);
+  connect(l,u,x===l.a);connect(c,v,y===c.a);link(u,v,(l.width+c.width)/2);
+  occupied.add(l.y+','+x);occupied.add(y+','+c.y);
+ }
+ // Discard dangling branches. The winding of the largest outside loop
+ // differs from that of the room loops, even at multiway junctions.
+ for(const v of vertices){
+  let a=v;
+  while(a.links.length===1){
+   const b=a.links.pop().v;
+   b.links=b.links.filter(q=>q.v!==a);
+   a=b;
+  }
+ }
+ const angle=(a,b)=>Math.atan2(b.y-a.y,b.x-a.x);
+ for(const a of vertices)a.links.sort((b,c)=>angle(a,b.v)-angle(a,c.v));
+ let largest=[],best=0;
+ for(const a of vertices)for(const q of a.links){
+  if(q.used)continue;
+  let p=a,edge=q,sum=0;
+  const points=[];
+  while(edge&&!edge.used){
+   edge.used=true;
+   const b=edge.v;
+   sum+=p.y*b.x-p.x*b.y;
+   points.push({x:p.x,y:p.y,t:edge.t});
+   const i=b.links.findIndex(z=>z.v===p);
+   edge=b.links[(i+b.links.length-1)%b.links.length];
+   p=b;
+  }
+  if(p===a&&sum>best){best=sum;largest=points;}
+ }
+ return largest.filter((p,i)=>Math.abs(cross(largest.at(i-1),p,largest[(i+1)%largest.length]))>.05);
+}
+function cross(a,b,c){
+ return (b.x-a.x)*(c.y-b.y)-(b.y-a.y)*(c.x-b.x);
+}
+
+// Offset each centerline to the outer face and intersect adjacent lines.
+function outside(points,step){
+ const lines=points.map(({x,y,t},i)=>{
+  const b=points[(i+1)%points.length],dx=b.x-x,dy=b.y-y,d=Math.hypot(dx,dy);
+  return {x:x-dy/d*t/2,y:y+dx/d*t/2,dx,dy};
+ });
+ return lines.map(({x,y,dx,dy},i)=>{
+  const a=lines.at(i-1);
+  const cross=dx*a.dy-dy*a.dx;
+  const c=((a.x-x)*a.dy-(a.y-y)*a.dx)/cross;
+  return {x:(x+c*dx+.5)*step,y:(y+c*dy+.5)*step};
+ });
+}
+function quality(points,w,h){
+ const n=points.length;
+ if(n<4||n>120)return 0;
+ let area=0;
+ for(let i=0;i<n;i++){
+  const a=points[i],b=points[(i+1)%n];
+  if(!(a.x>0&&a.x<w&&a.y>0&&a.y<h)||Math.hypot(a.x-b.x,a.y-b.y)<5)return 0;
+  for(let j=i+2;j<n;j++){
+   if(!i&&j===n-1)continue;
+   const c=points[j],d=points[(j+1)%n];
+   if(Math.max(a.x,b.x)<Math.min(c.x,d.x)||Math.max(c.x,d.x)<Math.min(a.x,b.x)||
+      Math.max(a.y,b.y)<Math.min(c.y,d.y)||Math.max(c.y,d.y)<Math.min(a.y,b.y))continue;
+   if(cross(a,b,c)*cross(a,b,d)<=0&&cross(c,d,a)*cross(c,d,b)<=0)return 0;
+  }
+  area+=a.y*b.x-a.x*b.y;
+ }
+ const fraction=area/(2*w*h);
+ return fraction<.055||fraction>.82?0:Math.min(1,Math.sqrt(fraction/.4));
+}
+
+// Rank thumbnails by long, isolated pairs in both directions. Extra lines
+// beside a pair often represent foundation details, hatching or a table.
+function support(r,H,V){
+ const {w,h,mask}=r;
+ function sum(lines,v){
+  const d=v?w:1,f=v?1:w;let total=0;
+  for(const t of lines){
+   if(t.b-t.a<50||t.y<21||t.y>(v?w:h)-21)continue;
+   let clear=0,n=0;
+   const lo=Math.round(t.y-t.width/2),hi=Math.round(t.y+t.width/2);
+   for(let z=t.a;z<=t.b;z+=2){
+    let ok=true;
+    for(let k=2;k<=11;k++){
+     if(mask[d*z+f*(lo-k)]||mask[d*z+f*(hi+k)]){ok=false;break;}
+    }
+    n++;if(ok)clear++;
+   }
+   if(clear/n>.45)total+=t.source*clear/n;
+  }
+  return total;
+ }
+ return Math.min(1,Math.min(sum(H,false),sum(V,true))/(1.5*Math.max(w,h)));
+}
+function scanWallScore(image){
+ const r=extract(image,105);
+ if(!r)return 0;
+ const score=support(r,bands(r.hor,r,false),bands(r.ver,r,true));
+ return score>.3?score:Math.max(score,.75*support(r,bands(r.hor,r,false,true),bands(r.ver,r,true,true)));
+}
+
+// Return exterior vertices counterclockwise as viewed on the drawing,
+// in original sheet pixels, or null when no defensible perimeter closes.
+function scanWalls(image){
+ const r=extract(image);
+ if(!r)return null;
+ for(const wide of [false,true]){
+  const H=bands(r.hor,r,false,wide),V=bands(r.ver,r,true,wide);
+  const evidence=support(r,H,V);
+  if(evidence<.2)continue;
+  const contour=envelope(H,V,wide);
+  if(contour.length<4||contour.length>120)continue;
+  const points=outside(contour,r.step),strength=quality(points,image.width,image.height);
+  if(strength)return {points,score:Math.sqrt(strength*evidence)};
+ }
+ return null;
+}
+
+return {scanWallScore,scanWalls};
 };
 factories["scanned-outline"]=function(){
 // Isolated ink contours on scanned roof sheets, in preview pixels. No file

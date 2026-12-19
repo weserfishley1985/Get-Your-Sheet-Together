@@ -716,7 +716,7 @@ function addReviewedDrawing(review) {
  updateEditor();
  void setView('three');
  if(review.automatic){
-  $('#saveStatus').textContent='Automatic draft';
+  $('#saveStatus').textContent=review.exterior?'Scanned exterior · check measurements':'Automatic draft';
   $('.right').scrollTop=0;
   toast(review.notes[0]+'. Check drawing references. Undo restores the previous project.');
  }else toast(part.name+' added with '+review.openings.length+' openings. Undo removes this import.');

@@ -2,10 +2,12 @@ import {FT,unproject} from './geometry.mjs';
 import {inferAerialRoof} from './aerial-roof.mjs';
 import {buildAerialModel} from './aerial-model.mjs';
 import {scannedOutline} from './scanned-outline.mjs';
+import {inspectScan,readScanSet,grayScan} from './scan-set.mjs';
 
 export async function scanRoofSheets(doc,signal,onProgress){
  // Keep peak memory bounded. Other sheets can be traced one at a time.
  const limit=Math.min(doc.pages.length,16);
+ const index=[];
  let best=null;
  for(let number=1;number<=limit;number++){
   signal.throwIfAborted();
@@ -14,10 +16,25 @@ export async function scanRoofSheets(doc,signal,onProgress){
   try{
    await doc.renderPage(number,canvas,{maxSide:2000,markup:false});
    signal.throwIfAborted();
-   const result=outlineFromCanvas(canvas);
+   const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height);
+   const result=scannedOutline(pixels);
+   index.push(inspectScan(grayScan(pixels),number,doc.pages[number-1].width));
    if(result&&result.score>.015&&(!best||result.score>best.score))best={...result,number};
   }catch{signal.throwIfAborted();}
   finally{canvas.width=canvas.height=0;}
+ }
+ if(best){
+  const render=async number=>{
+   signal.throwIfAborted();
+   const c=document.createElement('canvas');
+   try{
+    await doc.renderPage(number,c,{maxSide:5000,markup:false});
+    signal.throwIfAborted();
+    return grayScan(c.getContext('2d').getImageData(0,0,c.width,c.height));
+   }finally{c.width=c.height=0;}
+  };
+  try{best.exterior=await readScanSet(index,best,render,onProgress);}
+  catch{signal.throwIfAborted();} // A failed detail pass leaves the scaled outline available.
  }
  return best;
 }

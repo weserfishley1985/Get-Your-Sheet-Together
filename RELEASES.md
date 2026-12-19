@@ -1,5 +1,11 @@
 # Release record
 
+## Automatic exteriors from scans — December 18, 2026
+
+R3. **Build from PDF** reads compatible raster sheets directly, with no stored model or filename lookup. The scanner matches printed scales, pitched roof faces, floor walls, openings, supports and elevation heights. Low-confidence sets retain the outline workflow. Check the drawing references and review heights, overlapping roof sections, finishes and cuts before use. Version 14 and existing share URLs are unchanged. Recovery checkpoint 6247a25b59fa55fff298eccd9e736a3d19539860 includes the earlier outline reader. Restore those source files and both generated pages together.
+
+Verified with a local ten-sheet scan and a renamed, reordered subset containing only the floor, roof and elevation sheets. The two imports produced identical roof polygons, pitch assignments and opening dimensions. Also tested Undo, saved models, PDF report reopening, legacy share links, blank startup and map workflows. All 63 Node suites passed. Page quality, layouts, scale captions, projection heights and hidden openings can affect results. Synthetic fixtures are included. Private plan sets are excluded.
+
 ## Scanned plans and dormer walls — December 18, 2026
 
 R3. The hosted PDF reader now decodes JPEG 2000 sheets via OpenJPEG. The image-only workflow previews a proposed outline, accepts scale or measured width and creates a first-pass exterior. Opening scans with a portable model offers a separate editable import. Public paths and the blank start remain unchanged. No customer drawings or project examples are bundled with this change.

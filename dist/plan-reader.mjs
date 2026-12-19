@@ -141,7 +141,7 @@ export async function readPlanPdf(file, { onProgress, signal } = {}) {
       if (!Number.isInteger(number) || number<1 || number>pages.length) throw new Error('Choose a sheet in this PDF.');
       const page = await pdf.getPage(number);
       const base = page.getViewport({scale:1});
-      const scale = Math.min(3,Math.min(maxSide,3200)/Math.max(base.width,base.height));
+      const scale = Math.min(3,Math.min(maxSide,5000)/Math.max(base.width,base.height));
       const viewport = page.getViewport({scale});
       canvas.width = Math.max(1,Math.ceil(viewport.width));
       canvas.height = Math.max(1,Math.ceil(viewport.height));

@@ -8,7 +8,11 @@ The main planner starts with an empty project on the **Locate & trace** map ever
 
 ## Scanned blueprints
 
-Choose **Build from PDF** to work from the original drawings. When a plan set contains no searchable text, the planner looks for a large, closed outline on the first 16 sheets. Check the highlighted sheet. You can select any sheet, use **Auto-trace sheet**, or choose **Trace corners** and mark up to 36 corners in order.
+Choose **Build from PDF** and select the original drawing set. The planner processes it locally. On supported image-only PDFs it checks the first 16 sheets for matching floor, roof and elevation views. It reads pitch triangles, roof boundaries, seam directions, wall lines, opening marks and printed scale labels. It then builds an editable exterior including detected gables, dormers, canopies, windows, doors, garage doors and porch posts. Use **Drawing references** to review the estimated dimensions and source sheets. **Undo** returns to the previous project.
+
+The automatic scan workflow works best on straight, high-contrast drawings with bold closed roof faces, directional hatching, proportional pitch triangles, paired wall strokes and clearly framed elevations with visible grade lines. It recognizes underlined scale captions for ⅛″ and ¼″ per foot. Keep the original paper size. It needs a matching pair of elevations on a sheet to confirm height and scale. It estimates wall and opening heights where a porch or roof hides the elevation. Verify steps, returns, overhangs, sills, headers, trim and cuts. Review fireplaces, chimneys, penetrations and masonry separately. Interior framing is outside the exterior draft.
+
+If the evidence is insufficient, the planner offers a simpler outline. Check the highlighted sheet. You can select any sheet, use **Auto-trace sheet**, or choose **Trace corners** and mark up to 36 corners in order.
 
 Choose the scale printed below the roof drawing. If the scan was resized, enter the measured full left-to-right width of the highlighted outline in feet instead. Check the resulting depth, roof form, pitch and eave height, then select **Build outline in 3D**. The planner uses this perimeter for the walls and estimates the roof using one pitch. A title block or other drawing can resemble a roof. Review the result against the plan, especially mixed pitches, porch setbacks, dormers and openings. Use **Enter measurements instead** for manual entry.
 

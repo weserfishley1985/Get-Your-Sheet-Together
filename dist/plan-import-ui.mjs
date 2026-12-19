@@ -432,6 +432,22 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
       if(!matched&&doc&&!recovered?.ready&&doc.pages.every(page=>!page.lines.length)){
         const candidate=await scanRoofSheets(doc,controller.signal,msg=>setProgress(msg,token));
         if(!alive())return;
+        if(candidate?.exterior){
+          const draft={exterior:candidate.exterior,name:inputs.name.value,fileName:input.name,automatic:true,newProject:true,notes:[]};
+          if(mode==='review'){
+            drawnDraft=draft;
+            const {graph,openings,views,posts}=draft.exterior;
+            modelTitle.textContent=draft.name;
+            modelCounts.textContent=graph.faces.length+' roof planes · '+(openings.length+views.reduce((s,v)=>s+v.upper.length,0))+' opening candidates · '+posts.length+' post candidates';
+            modelHelp.textContent='Build the scanned exterior with multiple pitches, or check the outline below for a simpler roof. Undo restores your current project.';
+            modelInfo.hidden=false;openDraft.hidden=false;
+          }else{
+            try{
+              onBuild(draft);
+              dialog.close('built');return;
+            }catch{ /* Keep the scale and manual controls if validation fails. */ }
+          }
+        }
         scanCandidate=candidate;
         first=scanCandidate?.number||1;
         scanMode=true;scanBox.hidden=toggleScan.hidden=false;review.hidden=calibrate.hidden=true;
