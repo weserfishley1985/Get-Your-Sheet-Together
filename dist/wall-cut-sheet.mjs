@@ -32,13 +32,15 @@ function orderBasis(state,settings) {
 function finishNote(row) {
   if(!row.finish)return '';
   const extent=row.finish.height===null?'Full-height masonry':'Masonry up to '+feet(row.finish.height)+' above the floor';
-  const datum=row.panels.length?' Measure strip heights and vertical cut coordinates from the top of the masonry.':' No siding strips on this wall.';
+  const datum=!row.panels.length?' No siding strips on this wall.':row.infill||row.baseHeight>=row.finish.height?'':' Measure strip heights and vertical cut coordinates from the top of the masonry.';
   return extent+' · '+measure(row.masonryArea)+' sq ft excluded from siding.'+datum;
 }
 
 function wallBasis(row,state,settings) {
   const panels=row.panels.length?basis+' '+orderBasis(state,settings):'';
-  return [finishNote(row),panels].filter(Boolean).join(' ');
+  const raised=row.infill?'Start with the low end of this wall and measure heights from the low corner of each strip.':
+    row.baseHeight&&!(row.finish?.height>row.baseHeight)?'Measure vertical cuts from the wall base '+feet(row.baseHeight)+' above the floor.':'';
+  return [finishNote(row),raised,panels].filter(Boolean).join(' ');
 }
 
 // A material key uses the installed cells on each side of the transition.
@@ -122,7 +124,7 @@ function panelDetails(row,panel,settings) {
     ['Required length including allowance',inches(panel.rawLengthInches)],
     ['Total end allowance',inches(settings.allowance)]
   ];
-  if(row.finish?.height)data.push(['Strip base above floor',feet(row.finish.height)],['Vertical cut reference','Top of masonry']);
+  if(panel.baseHeightFeet)data.push(['Strip base above floor',feet(panel.baseHeightFeet)],['Vertical cut reference',row.infill?'Low corner':row.finish?.height===panel.baseHeightFeet?'Top of masonry':'Raised wall base']);
   const stats='<dl class="ws-data">'+data.map(([label,value])=>'<div><dt>'+xml(label)+'</dt><dd>'+xml(value)+'</dd></div>').join('')+'</dl>';
   const warnings=[];
   if(panel.oversize)warnings.push('Over maximum panel length of '+feet(settings.maxLength)+'. Review before ordering.');

@@ -27,7 +27,17 @@ export function verifyReportModel(raw,pages){
 
 export async function readReportModel(doc){
   const first=doc.pages[0]?.lines || [];
-  if(!isPlannerReport(first))return null;
+  if(!isPlannerReport(first)){
+    // A scan can carry a separate editable attachment. Offer it explicitly
+    // without implying that its dimensions were verified against the sheets.
+    if(doc.pages.every(page=>!page.lines.length)&&doc.modelAttachment){
+      try{
+        const bytes=await doc.modelAttachment();
+        if(bytes)return {project:readPortableModel(bytes),notice:'These scans include an attached model. Check it against the drawings before using quantities.'};
+      }catch{ /* Invalid attachments must not prevent reading the scans. */ }
+    }
+    return null;
+  }
   // Never feed cut table rows to the generic door and window parser.
   try {
     const bytes=await doc.modelAttachment();

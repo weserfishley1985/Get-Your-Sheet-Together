@@ -109,6 +109,8 @@ export async function readPlanPdf(file, { onProgress, signal } = {}) {
   const task = pdfjs.getDocument({
     data, isEvalSupported:false, enableXfa:false, maxImageSize:32000000,
     canvasMaxAreaInBytes:64000000, stopAtErrors:true, useSystemFonts:true,
+    wasmUrl:globalThis.location?.protocol==='file:' ? 'https://cdn.jsdelivr.net/npm/pdfjs-dist@5.4.624/wasm/' :
+      new URL(/\/(?:dist|share)\/(?:index\.html)?$/.test(location.pathname)?'../share/':'./share/',location.href).href,
     useWorkerFetch:false
   });
   let destroyed = false;
@@ -134,17 +136,18 @@ export async function readPlanPdf(file, { onProgress, signal } = {}) {
       pages.push({number,width:viewport.width,height:viewport.height,lines,annotations});
       page.cleanup();
     }
-    async function renderPage(number,canvas,{markup=true}={}) {
+    async function renderPage(number,canvas,{markup=true,maxSide=2200}={}) {
       if (destroyed) throw new Error('Reopen the PDF to view its sheets.');
       if (!Number.isInteger(number) || number<1 || number>pages.length) throw new Error('Choose a sheet in this PDF.');
       const page = await pdf.getPage(number);
       const base = page.getViewport({scale:1});
-      const scale = Math.min(3,2200/Math.max(base.width,base.height));
+      const scale = Math.min(3,Math.min(maxSide,3200)/Math.max(base.width,base.height));
       const viewport = page.getViewport({scale});
       canvas.width = Math.max(1,Math.ceil(viewport.width));
       canvas.height = Math.max(1,Math.ceil(viewport.height));
       const annotationMode=markup?pdfjs.AnnotationMode.ENABLE:pdfjs.AnnotationMode.DISABLE;
-      await page.render({canvas,viewport,annotationMode,background:'#ffffff'}).promise;
+      try { await page.render({canvas,viewport,annotationMode,background:'#ffffff'}).promise; }
+      finally { page.cleanup(); }
       return {scale,width:canvas.width,height:canvas.height};
     }
     async function modelAttachment(){

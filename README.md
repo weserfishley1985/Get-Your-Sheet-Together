@@ -6,6 +6,14 @@ Build a 3D exterior from blueprints or house photos, or trace the roof over aeri
 
 The main planner starts with an empty project on the **Locate & trace** map every time it loads. Use **Open project or plans** to resume a saved project. Save your work before refreshing. Links to shared projects open the project they were created for.
 
+## Scanned blueprints
+
+Choose **Build from PDF** to work from the original drawings. When a plan set contains no searchable text, the planner looks for a large, closed outline on the first 16 sheets. Check the highlighted sheet. You can select any sheet, use **Auto-trace sheet**, or choose **Trace corners** and mark up to 36 corners in order.
+
+Choose the scale printed below the roof drawing. If the scan was resized, enter the measured full left-to-right width of the highlighted outline in feet instead. Check the resulting depth, roof form, pitch and eave height, then select **Build outline in 3D**. The planner uses this perimeter for the walls and estimates the roof using one pitch. A title block or other drawing can resemble a roof. Review the result against the plan, especially mixed pitches, porch setbacks, dormers and openings. Use **Enter measurements instead** for manual entry.
+
+If an image-only PDF includes an editable planner attachment named `roof-planner-model.json`, choose **Open project or plans** and then **Open saved 3D model**. The planner checks the model format and imports the geometry at a neutral location. Compare the model to the sheets to confirm it matches the current drawing revision. **Build from PDF** still works independently of any attachments. Use **Save project** to retain your changes.
+
 ## Fine-tune an automatic outline
 
 Find the address, choose **Auto-outline** and click inside the roof. Check the selected property before accepting it. Use **Original** to compare the mapped footprint with the suggested outline. **Fine-tune** opens a temporary editor in either map workflow.
@@ -160,7 +168,7 @@ No open-source license has been granted. All rights are reserved unless the repo
 
 ## Import building plans (development)
 
-Choose **Import building plans** and select a PDF, PNG, JPEG or WebP. Digital PDFs are read locally with PDF.js 5.4.624 (Apache 2.0), loaded on demand from cdnjs, with PDF.js support resources from jsDelivr. These hosts receive library requests. The drawing bytes stay in the browser. Use a current browser with internet access to load the PDF reader. Images can be reviewed independently.
+Choose **Import building plans** and select a PDF, PNG, JPEG or WebP. The hosted planner reads PDFs in your browser using PDF.js 5.6.205 and OpenJPEG from this site. The downloaded HTML uses PDF.js 5.4.624 from cdnjs and support files from jsDelivr. These hosts receive library requests. The drawing bytes stay in the browser. Use a current browser with internet access to load the PDF reader. Images can be reviewed independently.
 
 Review the building dimensions, roof form, direction, pitch and opening references. For an elevation, choose its exterior side, check the wall span and eave height, and mark the lower-left floor corner and opposite upper-right eave corner. The detector proposes rectangular openings in that view. Each opening can be edited, excluded or removed. Confirm the review before generating a building. The destination control can append to a clear area at the map center or start a new project. Undo restores the previous model.
 
@@ -175,7 +183,7 @@ In **Panels & 3D**, open **Wall panel settings & quantities**, set the effective
 
 **Match lengths within 1 inch** groups blanks on each individual wall or roof plane. The longest required blank in a group is at most one inch longer than the shortest, before rounding. Each group orders the longest blank rounded up to a whole inch. A blank within the stock limit stays within that limit. Strip locations, installed profiles and opening dimensions remain the field-cut reference. The order includes full-height blanks around openings and effective coverage width for partial edge strips.
 
-Saving uses project format 13. Versions 2–12 open with the original siding assumptions. Rebuild from original plans to run the latest recognition, or set the finishes manually on an older project. Projects from versions 2–7 open with length matching off to preserve their estimates. New projects start with length matching on.
+Saving uses project format 14 with support for elevated dormer walls, sloped sides and gable peaks. Use the current planner to open new files. The planner reads project versions 2–13. Versions 2–12 open with the original siding assumptions. Rebuild from original plans to run the latest recognition, or set the finishes manually on an older project. Projects from versions 2–7 open with length matching off to preserve their estimates. New projects start with length matching on.
 
 ## Panel profiles and finishes
 

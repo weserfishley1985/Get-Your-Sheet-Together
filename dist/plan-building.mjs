@@ -1,5 +1,6 @@
 import {FT, area, clipX, gableHouseTemplate, project, unproject} from './geometry.mjs';
 import {parseProject, PROJECT_VERSION} from './project.mjs';
+import {buildScanProject} from './scan-building.mjs';
 import {buildNetworkProject} from './network-building.mjs';
 
 const sides = ['South', 'East', 'North', 'West'];
@@ -52,6 +53,7 @@ function addLowerRoofs({layout, width, depth, putRoof}) {
 }
 
 export function buildPlanProject(current, review, center, newId = () => crypto.randomUUID()) {
+  if(review.scan)return buildScanProject(current,review,newId);
   if(review.network)return buildNetworkProject(current,review,center,newId);
   const width = dimension(review.width, 4, 500, 'east–west width (ft)');
   const depth = dimension(review.depth, 4, 500, 'north–south depth (ft)');

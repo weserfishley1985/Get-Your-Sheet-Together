@@ -60,7 +60,9 @@ function modelSnapshot(source) {
     const id = 'wall-'+(i+1), a = relocate(wall.a), b = relocate(wall.b);
     linkWall(wall.id,id);
     checkWall(a,b);
-    return {id,a,b,name:label(wall.name,'Wall '+(i+1)),height:wall.height};
+    const row={id,a,b,name:label(wall.name,'Wall '+(i+1)),height:wall.height};
+    for(const key of ['baseHeight','endBaseHeight','endHeight','peakHeight'])if(wall[key]!==undefined)row[key]=wall[key];
+    return row;
   });
   const sections = parts.map((part,i)=>{
     const id = part.id ? 'section-'+(i+1) : 'building-'+i;
@@ -117,7 +119,7 @@ export function readPortableModel(raw) {
     checkSize(raw);
     raw = JSON.parse(raw);
   } else if (raw && typeof raw==='object') checkSize(JSON.stringify(raw));
-  if (![11,12,PROJECT_VERSION].includes(raw?.version)) throw Error('Unsupported embedded model version.');
+  if (![11,12,13,PROJECT_VERSION].includes(raw?.version)) throw Error('Unsupported embedded model version.');
   // Reapply the same allowlist even if a third party supplied the attachment.
   return portableModel(raw);
 }

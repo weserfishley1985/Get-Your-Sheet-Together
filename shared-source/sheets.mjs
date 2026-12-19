@@ -135,7 +135,7 @@ export function setupSheets({getBytes, getReader, fileName, title}) {
       download.hidden = false;
       const reader = await getReader();
       if (ticket !== generation) return;
-      load = reader.getDocument({data:new Uint8Array(bytes), isEvalSupported:false, enableXfa:false, useSystemFonts:true});
+      load = reader.getDocument({data:new Uint8Array(bytes), isEvalSupported:false, enableXfa:false, useSystemFonts:true, wasmUrl:new URL('./',location.href).href, useWorkerFetch:false});
       const documentPDF = await load.promise;
       if (ticket !== generation) return;
       pdf = documentPDF;

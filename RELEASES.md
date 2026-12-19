@@ -1,5 +1,13 @@
 # Release record
 
+## Scanned plans and dormer walls — December 18, 2026
+
+R3. The hosted PDF reader now decodes JPEG 2000 sheets via OpenJPEG. The image-only workflow previews a proposed outline, accepts scale or measured width and creates a first-pass exterior. Opening scans with a portable model offers a separate editable import. Public paths and the blank start remain unchanged. No customer drawings or project examples are bundled with this change.
+
+Project format 14 supports raised wall bases, sloped dormer cheeks and centered gables. Window sills retain their finished-floor reference. Wall cuts are measured from the low corner. The current reader accepts versions 2 through 14. Before rolling back to fa6d4effa81df774834ec7e10da63800e08042ab, retain the current reader for newer project files. The older planner cannot open version 14.
+
+Verified 59 Node suites, a ten-sheet JPEG 2000 import, scaled 3D build, Undo, native and portable model round trips, blank startup at three viewport sizes, previous shared links, and desktop and phone map tests. The outline estimate needs review for mixed pitches, setbacks and openings.
+
 ## Blank planner startup — December 18, 2026
 
 R2. The main page and downloadable planner open on the aerial map at step one with a blank address, no building and zero quantities. Removed the workshop image shown during loading. The shared viewer initializes from the shared project. Project format 13 and saved files are unchanged. Rollback checkpoint d3f75b5538782500b5854919a60490a6bf293e58.

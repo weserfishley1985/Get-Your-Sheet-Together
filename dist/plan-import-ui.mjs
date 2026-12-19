@@ -1,3 +1,4 @@
+import {scanRoofSheets,scanDimensions,outlineFromCanvas} from './scan-building.mjs';
 import {readPlanPdf} from './plan-reader.mjs';
 import {readReportModel} from './report-import.mjs';
 import {lookupDrawingCopy} from './reviewed-plans.mjs';
@@ -167,6 +168,75 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
   let activeFile=null,mode='review';
   let generation=0,previewVersion=0,controller=null,doc=null,image=null,imageUrl='',pageNumber=1;
   let rows=[],notes=[],canvas=null,corners=[],picking=false,cursor=null,reviewReady=false,matched=false,rectangles=[];
+  const scanBox=el('section'),scanFields=el('div',undefined,'pi-fields');
+  const scanHint=el('p',undefined,'pi-help'),scanSummary=el('p',undefined,'pi-status'),scanError=el('p',undefined,'pi-error');
+  scanError.setAttribute('role','alert');
+  let scanMode=false,manualTrace=false,scanPoints=[],scanCandidate=null;
+  const traceButton=button('Trace corners',()=>{
+    manualTrace=true;scanPoints=[];updateScan();surface.focus({preventScroll:true});
+  });
+  const undoTrace=button('Undo point',()=>{scanPoints.pop();updateScan();});
+  const findTrace=button('Auto-trace sheet',()=>{
+    if(!canvas)return;
+    scanCandidate=outlineFromCanvas(canvas);useTrace();
+  });
+  const actions=el('div',undefined,'pi-actions');
+  actions.append(findTrace,traceButton,undoTrace);
+  const scaleField=field(scanFields,'Printed scale','text',[
+    ['8','⅛″ = 1 ft'],['4','¼″ = 1 ft'],['5.333333333333333','3/16″ = 1 ft'],
+    ['16','1/16″ = 1 ft'],['2','½″ = 1 ft'],['width','Known width']
+  ]);
+  const scanWidth=field(scanFields,'Full outline width (ft)','number');
+  const scanShape=field(scanFields,'Roof estimate','text',[['hip','Hip'],['gable-long','Gable · long ridge'],['gable-short','Gable · short ridge'],['flat','Flat']]);
+  const scanPitch=field(scanFields,'Pitch (rise per 12)','number');
+  const scanEave=field(scanFields,'Low eave (ft)','number');
+  const scanName=field(scanFields,'Project name','text');scanName.maxLength=46;
+  const fromScan=button('Build outline in 3D',()=>{
+    try{
+      if(!canvas||!scanMode||scanPoints.length<3)throw Error('Mark at least three corners on the roof plan.');
+      const scan={points:scanPoints,width:Number(scanWidth.value),shape:scanShape.value,pitch:Number(scanPitch.value),eave:Number(scanEave.value),sheet:pageNumber};
+      if(!scan.shape||!scanWidth.value)throw Error('Select a scale or enter the full width and choose a roof estimate.');
+      onBuild({scan,automatic:true,newProject:true,name:scanName.value.trim(),notes:['Scanned outline with estimated roof planes']});
+      dialog.close('built');
+    }catch(e){scanError.textContent=e.message;}
+  });
+  fromScan.classList.add('primary');
+  const toggleScan=button('Enter measurements instead',()=>{
+    scanMode=!scanMode;review.hidden=scanMode;calibrate.hidden=scanMode;
+    scanBox.hidden=!scanMode;
+    toggleScan.textContent=scanMode?'Enter measurements instead':'Use scanned outline';
+    cancelCalibration();if(scanMode)updateScan();
+  });
+  scanBox.append(el('h3','Build from a scanned outline'),scanHint,actions,scanFields,scanSummary,
+    el('p','Check the highlighted shape and scale. The walls follow this outline. One pitch is used to estimate the roof. Overhangs, dormers and openings need separate review. Undo restores the previous project.','pi-help'),
+    scanError,fromScan);
+  body.append(scanBox);preview.append(toggleScan);
+  function useTrace(){
+    manualTrace=false;scanPoints=scanCandidate?.points.slice()||[];
+    scanWidth.value=scaleField.value='';updateScan();
+  }
+  function updateScan(){
+    scanError.textContent=scanSummary.textContent='';
+    undoTrace.disabled=!manualTrace||!scanPoints.length;
+    fromScan.disabled=!canvas||scanPoints.length<3;
+    scanHint.textContent=manualTrace?'Click around the roof perimeter in order. The final side closes automatically.':
+      scanPoints.length?'Check the '+scanPoints.length+' corners on sheet '+pageNumber+'. Select the printed scale or enter the full left-to-right width.':
+      'Choose the roof sheet and trace its corners. No isolated outline was found here.';
+    scanPitch.disabled=scanShape.value==='flat';
+    if(scanPitch.disabled)scanPitch.value='0';
+    const box=scanPoints.length>=3?scanDimensions(scanPoints):null;
+    if(scaleField.value&&scaleField.value!=='width'){
+      scanWidth.value=box&&canvas?(box.width*doc.pages[pageNumber-1].width/canvas.width/72*Number(scaleField.value)).toFixed(2):'';
+    }
+    if(box?.width&&Number(scanWidth.value)>0)
+      scanSummary.textContent=Number(scanWidth.value).toFixed(2)+' × '+(Number(scanWidth.value)*box.depth/box.width).toFixed(2)+' ft overall';
+    drawOverlay();
+  }
+  scanWidth.addEventListener('input',()=>{scaleField.value='width';});
+  scanShape.addEventListener('change',()=>{if(scanShape.value!=='flat'&&scanPitch.value==='0')scanPitch.value='';updateScan();});
+  scanFields.addEventListener('input',updateScan);
+  scanBox.classList.add('pi-scan');
+  style.textContent+='.pi-scan .pi-fields{gap:12px}.pi-scan button.primary{width:100%;min-height:44px}.pi-scan label{min-width:0}.pi-scan input,.pi-scan select{min-width:0}.pi-sheet.is-tracing{cursor:crosshair}';
   function setStatus(message){status.textContent=message;}
   function setProgress(message,token){if(token===generation)setStatus(message);}
   function clearPreview() {
@@ -183,6 +253,8 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
     imageUrl='';rectangles=[];clearPreview();
   }
   function reset() {
+    scanMode=manualTrace=false;scanPoints=[];scanCandidate=null;scanBox.hidden=toggleScan.hidden=true;
+    toggleScan.textContent='Enter measurements instead';scanShape.value='hip';scanPitch.value='4';scanPitch.disabled=false;scanEave.value='10';
     drawnDraft=null;openDraft.hidden=true;
     releaseSource();activeFile=null;savedExample=null;openExample.hidden=true;rows=[];notes=[];rowsArea.replaceChildren();evidenceList.replaceChildren();pagePicker.replaceChildren();
     file.parentElement.hidden=false;changeFile.hidden=true;
@@ -356,8 +428,20 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
       }
       const count=doc?.pages.length||(image?1:0);
       for(let i=1;i<=count;i++){const opt=el('option',isPdf?'Sheet '+i:'Image');opt.value=String(i);pagePicker.append(opt);}
-      pagePicker.value='1';preview.hidden=!count;
-      if(count) await showSheet(1);
+      let first=1;
+      if(!matched&&doc&&!recovered?.ready&&doc.pages.every(page=>!page.lines.length)){
+        const candidate=await scanRoofSheets(doc,controller.signal,msg=>setProgress(msg,token));
+        if(!alive())return;
+        scanCandidate=candidate;
+        first=scanCandidate?.number||1;
+        scanMode=true;scanBox.hidden=toggleScan.hidden=false;review.hidden=calibrate.hidden=true;
+        scanName.value=inputs.name.value;
+        recovered.reason='Scanned PDF · '+count+' sheet'+(count===1?'':'s')+'. Check the outline and scale. Roof shape, pitch and eave height are estimates.'+
+          (count>16?' The first 16 sheets were searched. Select any other sheet to trace it.':'');
+        listNotes([]);
+      }
+      pagePicker.value=String(first);preview.hidden=!count;
+      if(count)await showSheet(first);
       if(!alive())return;
       if(count && canvas) setStatus(matched?summary:recovered?.reason||'Drawing ready. Check each proposed measurement and opening.');
     } catch(err) {
@@ -367,13 +451,18 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
   }
   async function showSheet(number) {
     pageNumber=number;clearPreview();const version=previewVersion;
+    fromScan.disabled=true;
     const target=el('canvas');instructions.textContent='';
     try{
-      if(doc)await doc.renderPage(number,target);
+      if(doc)await doc.renderPage(number,target,toggleScan.hidden?{}:{maxSide:2000});
       else if(image){const scale=Math.min(1,2400/Math.max(image.naturalWidth,image.naturalHeight));target.width=Math.max(1,Math.round(image.naturalWidth*scale));target.height=Math.max(1,Math.round(image.naturalHeight*scale));target.getContext('2d').drawImage(image,0,0,target.width,target.height);}
       else return;
       if(version!==previewVersion)return;
       canvas=target;surface.replaceChildren(canvas,overlay);overlay.setAttribute('viewBox','0 0 '+canvas.width+' '+canvas.height);
+      if(!toggleScan.hidden){
+        if(number!==scanCandidate?.number)scanCandidate=outlineFromCanvas(canvas);
+        useTrace();
+      }
       drawOverlay();syncControls();
     }catch(err){if(version===previewVersion)setStatus('The sheet preview could not render. '+err.message);}
   }
@@ -425,8 +514,13 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
     overlay.append(s);return s;
   }
   function drawOverlay() {
+    surface.classList.toggle('is-tracing',scanMode&&manualTrace);
     overlay.replaceChildren();if(!canvas)return;
     const scale=canvas.width/(surface.clientWidth||600);
+    if(scanMode&&scanPoints.length){
+      svgShape('polygon',{points:scanPoints.map(p=>p.x+','+p.y).join(' '),stroke:'#0081ac',fill:'#00bad6','fill-opacity':.18,'stroke-width':2*scale});
+      for(const p of scanPoints)svgShape('circle',{cx:p.x,cy:p.y,r:2.8*scale,fill:'#ffb62e',stroke:'#182e46','stroke-width':scale});
+    }
     const rect=(x,y,w,h,color)=>svgShape('rect',{x,y,width:w,height:h,stroke:color,fill:'none','stroke-width':2*scale});
     for(const item of rectangles) {
       const number=rows.indexOf(item.entry)+1;
@@ -518,6 +612,12 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
   file.addEventListener('change',()=>{const selected=file.files[0];file.value='';if(selected)void routeFile(selected,mode);});
   pagePicker.addEventListener('change',()=>showSheet(Number(pagePicker.value)));
   surface.addEventListener('click',event=>{
+    if(canvas&&scanMode&&manualTrace){
+      if(scanPoints.length>=36){scanError.textContent='Use up to 36 corners.';return;}
+      const b=canvas.getBoundingClientRect();
+      scanPoints.push({x:(event.clientX-b.left)*canvas.width/b.width,y:(event.clientY-b.top)*canvas.height/b.height});
+      updateScan();return;
+    }
     if(!canvas||!picking)return;
     const b=canvas.getBoundingClientRect();
     mark({x:Math.max(0,Math.min(canvas.width,Math.round((event.clientX-b.left)*canvas.width/b.width))),y:Math.max(0,Math.min(canvas.height,Math.round((event.clientY-b.top)*canvas.height/b.height)))});

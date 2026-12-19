@@ -110,23 +110,24 @@ export function wallPanelLayout(state){
    if(!strip.length)continue;
    const overlapping=wall.openings.filter(o=>o.offset<end&&o.offset+o.width>start);
    const profile=topProfile(wall,start,end),installedWidthInches=(end-start)*12;
-   const profilePoints=band?aboveBand(profile,band*12):profile;
-   // Infill blank dimensions are measured from the low corner of each
-   // strip. Installed mesh cells retain absolute heights above the floor.
-   const base=wall.infill?wall.baseHeight+start*wall.baseSlope:0;
-   if(base)for(const p of profilePoints)p.y-=base*12;
+   // Use the same low corner for top cuts and window cuts. Installed
+   // mesh cells retain absolute heights above the finished floor.
+   const bottom=(wall.baseHeight||0)+start*(wall.baseSlope||0);
+   const base=Math.max(band,bottom);
+   const profilePoints=base?aboveBand(profile,base*12):profile;
    const peakInches=profilePoints.reduce((max,p)=>Math.max(max,p.y),0),height=peakInches/12;
    const rawLengthInches=measuredPanelInches(peakInches+settings.allowance,1e-7);
-   const cutouts=overlapping.flatMap(o=>openingCuts(band?{...o,sill:o.sill-band}:o,start,installedWidthInches,profilePoints));
+   const cutouts=overlapping.flatMap(o=>openingCuts(base?{...o,sill:o.sill-base}:o,start,installedWidthInches,profilePoints));
    if(wall.infill){
-    const rise=Math.min(profilePoints.at(-1).y,wall.baseSlope*installedWidthInches);
-    cutouts.push({openingId:wall.id+'-base',kind:'Lower roof',cutType:'slope cut',edges:['bottom','right'],
-     headLeftInches:0,headRightInches:rise,xInches:0,yInches:0,widthInches:installedWidthInches,heightInches:rise,
-     points:[{x:0,y:0},{x:installedWidthInches,y:0},{x:installedWidthInches,y:rise}]});
+    const x=(base-bottom)*12/wall.baseSlope;
+    const rise=Math.min(profilePoints.at(-1).y,wall.baseSlope*(installedWidthInches-x));
+    if(rise>INCH_TOLERANCE)cutouts.push({openingId:wall.id+'-base',kind:'Lower roof',cutType:'slope cut',edges:['bottom','right'],
+     headLeftInches:0,headRightInches:rise,xInches:x,yInches:0,widthInches:installedWidthInches-x,heightInches:rise,
+     points:[{x,y:0},{x:installedWidthInches,y:0},{x:installedWidthInches,y:rise}]});
    }
    panels.push({id:`${wall.id}:panel-${i+1}`,stripNumber:i+1,startFeet:start,endFeet:end,installedWidthInches,
     rawLengthInches,profilePoints,cutouts,cutReview:profileNeedsReview||overlapping.some(o=>unfit.has(o)),a:at(start),b:at(end),height,
-    ...(band?{baseHeightFeet:band}:{}),cells:strip});
+    ...(base?{baseHeightFeet:base}:{}),cells:strip});
   }
   standardizePanelLengths(panels,{enabled:state.settings?.groupPanelLengths===true,maxLengthFeet:settings.maxLength});
   rows.push({...wall,edge:index+1,cutReview:profileNeedsReview||unfit.size>0,panels,count:panels.length,length:panels.reduce((n,p)=>Math.max(n,p.length),0),

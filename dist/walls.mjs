@@ -83,6 +83,25 @@ export function getWalls(state){
   const result={...wall,a,b,widthFeet:distance(a,b)/FT,openings:(state.wallOpenings||[]).filter(o=>o.wallId===wall.id)};
   if(finishes.has(wall.id))result.finish=finishes.get(wall.id);
   if(roofs&&result.widthFeet>0)result.profile=roofWallProfile(result,roofs);
+  // A raised gable has its peak at midspan. Read both cheek directions
+  // from the low end so each panel uses the lower left corner as datum.
+  const {widthFeet:w,peakHeight:peak,baseHeight:base=0,endBaseHeight:end=base}=result;
+  if(base!==end&&w>0){
+   if(base>end){
+    result.a=b;result.b=a;result.outward=-1;
+    if(result.endHeight!==undefined)[result.height,result.endHeight]=[result.endHeight,result.height];
+   }
+   result.infill=true;
+   result.baseHeight=Math.min(base,end);
+   result.endBaseHeight=Math.max(base,end);
+   result.baseSlope=Math.abs(end-base)/w;
+  }
+  const {height:h,endHeight:k=h}=result;
+  if(peak!==undefined)result.profile={needsReview:false,segments:[
+   {left:0,right:w/2,topLeft:h,topRight:peak},
+   {left:w/2,right:w,topLeft:peak,topRight:k}
+  ]};
+  else if(h!==k)result.profile={needsReview:false,segments:[{left:0,right:w,topLeft:h,topRight:k}]};
   return result;
  });
 }
@@ -165,6 +184,8 @@ export function wallCellCorners(cell){
 }
 export function validateOpening(wall,opening,others=[]){
  const {offset,width,height,sill,endHeight=height}=opening,end=offset+width;
+ if(wall.infill)throw Error('Choose a wall with a level base for doors or windows.');
+ if(wall.baseHeight&&sill<wall.baseHeight-1e-6)throw Error('The sill must be at or above the raised wall base, '+wall.baseHeight+' ft above the floor.');
  if(![offset,width,height,endHeight,sill].every(Number.isFinite)||offset<0||width<=0||height<=0||endHeight<=0||sill<0||end>wall.widthFeet+1e-6||wallSpans(wall).some(seg=>{
   const left=Math.max(seg.left,offset),right=Math.min(seg.right,end);
   return right>left&&[left,right].some(x=>openingHeadAt(opening,x)>topAt(seg,x)+1e-6);
@@ -208,6 +229,7 @@ export function wallFinishCells(wall,start=0,end=wall.widthFeet){
 // the cell averages give exact areas and each opening is deducted once.
 function splitWallCells(wall,start,end,band){
  const siding=[],masonry=[];
+ const baseAt=x=>(wall.baseHeight||0)+x*(wall.baseSlope||0);
  for(const seg of wallSpans(wall)){
   const lo=Math.max(seg.left,start),hi=Math.min(seg.right,end);if(hi-lo<1e-8)continue;
   const holes=wall.openings.filter(o=>o.offset<hi&&o.offset+o.width>lo).sort((a,b)=>a.sill-b.sill);
@@ -216,6 +238,7 @@ function splitWallCells(wall,start,end,band){
    if((h0-band)*(h1-band)<0)breaks.add(left+(right-left)*(band-h0)/(h1-h0));
   };
   if(band)splitBand(lo,hi,topAt(seg,lo),topAt(seg,hi));
+  if(band&&wall.infill)splitBand(lo,hi,baseAt(lo),baseAt(hi));
   for(const o of holes){
    for(const x of [o.offset,o.offset+o.width])if(x>lo&&x<hi)breaks.add(x);
    const left=Math.max(lo,o.offset),right=Math.min(hi,o.offset+o.width);
@@ -226,8 +249,7 @@ function splitWallCells(wall,start,end,band){
   for(let i=1;i<xs.length;i++){
    const left=xs[i-1],right=xs[i],mid=(left+right)/2;
    const h0=topAt(seg,left),h1=topAt(seg,right);
-   let bottomLeft=wall.infill?wall.baseHeight+left*wall.baseSlope:0;
-   let bottomRight=wall.infill?wall.baseHeight+right*wall.baseSlope:0;
+   let bottomLeft=baseAt(left),bottomRight=baseAt(right);
    const put=(cells,bottomLeft,bottomRight,topLeft,topRight)=>{
     if(Math.max(topLeft-bottomLeft,topRight-bottomRight)<=1e-8)return;
     cells.push({left,right,bottomLeft,bottomRight,bottom:(bottomLeft+bottomRight)/2,
