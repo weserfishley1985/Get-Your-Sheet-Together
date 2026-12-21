@@ -66,6 +66,13 @@ export function panelSchedule(state,summary){
  return {roof,wall,layout,total:roof.qty+wall.qty,matched:!!state.settings.groupPanelLengths,
   ...(chimneys.length?{chimneys:chimneys.map(({id,footprint})=>({id,footprint}))}:{})};
 }
+// Keep ordinary feet labels and show fractional foot dimensions such as
+// masonry courses in inches instead of long decimal expansions.
+function baseLabel(feet){
+ if(Number.isInteger(feet))return feet+' ft';
+ const inches=Number((feet*12).toFixed(3));
+ return inches+(inches===1?' inch':' inches');
+}
 function csvCell(value){
  const text=String(value??'');
  return '"'+(/^\s*[=+@-]|^[\t\r\n]/.test(text)?"'":'')+text.replace(/"/g,'""')+'"';
@@ -76,7 +83,7 @@ export function cutListCsv(schedule){
   for(const surface of group.surfaces)for(const g of surface.groups){
    const s=surface.spec?{...group,...surface.spec,settings:surface.settings}:group;
    const status=[g.oversize?'EXCEEDS MAX LENGTH':'',g.review?'REVIEW WALL GEOMETRY':'',g.chimney?'CHIMNEY '+g.chimney+' - FULL BLANK, VERIFY FLASHING AND FIELD CUT':'','FIELD VERIFY'].filter(Boolean).join(' / ');
-   const basis=surface.infill?'Gable infill. Verify top and lower roof slope cuts.':surface.raised&&!(surface.base>surface.raised)?'Raised wall. Measure opening cuts from '+surface.raised+' ft above floor.':surface.base?'Siding begins '+surface.base+' ft above floor at masonry. Measure opening cuts from there.':s.kind==='wall'?'Full-height blank. See wall cut sheets for top cuts and openings.':'Sloped roof blank.';
+   const basis=surface.infill?'Gable infill. Verify top and lower roof slope cuts.':surface.raised&&!(surface.base>surface.raised)?'Raised wall. Measure opening cuts from '+baseLabel(surface.raised)+' above floor.':surface.base?'Siding begins '+baseLabel(surface.base)+' above floor at masonry. Measure opening cuts from there.':s.kind==='wall'?'Full-height blank. See wall cut sheets for top cuts and openings.':'Sloped roof blank.';
    rows.push([csvCell(surface.name),s.settings.width,(g.inches/12).toFixed(4),g.qty,csvCell(status),csvCell(s.label),
     csvCell(s.name),csvCell(s.gauge),csvCell(s.pan),csvCell(s.finish),g.inches,csvCell(g.numbers),g.withOpenings,
     s.settings.allowance,s.settings.maxLength,csvCell(basis+' '+(s.settings.offsetInches?shiftNote(s.settings)+' · '+surface.edgeNote+'. ':'')+(schedule.matched?'Lengths matched within 1 inch per surface.':'Rounded up to whole inches.'))].join(','));
@@ -109,7 +116,7 @@ export function showPanelCutList({state,schedule,showDialog,exportCuts,exportCut
  if(!total&&!layout.masonryArea){showDialog('Panel cut list','<p>Add a roof or wall to calculate cuts.</p>');return;}
  const walls=wall.surfaces.map((w,i)=>{
   if(!w.qty&&!w.masonryArea)return '';
-  const finish=w.masonryArea?'<p class="cl-spec">Masonry '+(w.base?'up to '+w.base+' ft':'to roofline')+' · '+w.masonryArea.toFixed(1)+' ft² excluded from siding</p>':'';
+  const finish=w.masonryArea?'<p class="cl-spec">Masonry '+(w.base?'up to '+baseLabel(w.base):'to roofline')+' · '+w.masonryArea.toFixed(1)+' ft² excluded from siding</p>':'';
   return '<section class="cl-wall" data-wall="'+i+'"><div class="cl-wall-head"><h4>'+escapeText(w.name)+
    ' <span>· '+w.qty+' panels</span></h4><button data-sheets="'+i+'" aria-label="Cut sheets for '+escapeText(w.name)+'">'+(w.qty?'Cut sheets':'View finish')+'</button></div>'+
    (wall.mixed?'<p class="cl-spec">'+escapeText([w.spec.name,w.settings.width+'″',w.spec.pan,w.spec.gauge,w.spec.finish].filter(Boolean).join(' · '))+'</p>':'')+

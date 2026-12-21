@@ -8,6 +8,7 @@ import {createProjectState,parseProject} from './dist/project.mjs';
 import {getWalls} from './dist/walls.mjs';
 import {summarize} from './dist/geometry.mjs';
 import {wallPanelLayout} from './dist/wall-panels.mjs';
+import {panelSchedule,cutListCsv} from './dist/panel-cut-list.mjs';
 import {portableModel} from './dist/portable-model.mjs';
 
 // Draw a different warehouse with a shorter office. No drawing file, network,
@@ -61,6 +62,9 @@ for(const p of [project,parseProject(JSON.parse(JSON.stringify(project))),portab
  assert.equal(getWalls(p).filter(w=>w.name.startsWith('Office /')).length,3);
  assert.equal(p.wallOpenings[0].height,12);
 }
+const cuts=panelSchedule(project,summarize(project.faces,project.origin,project.settings));
+cuts.wall.surfaces.find(s=>s.qty).base=26/12;
+assert.ok(cutListCsv(cuts).includes('Siding begins 26 inches above floor at masonry.'));
 const changed=await readMetalDraft(sheets({shop:120,drain:8,overhead:14}),'unseen.pdf');
 assert.equal(changed.ready.width,170);
 assert.equal(changed.ready.openings[0].height,14);
