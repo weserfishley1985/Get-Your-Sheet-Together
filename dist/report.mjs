@@ -108,7 +108,9 @@ export function quoteTotals(state,summary,edgeTotals={},cached){
   const oldRate=key==='Roof'?quote.materialPricePerSqFt:quote.trimPrices?.[key];
   const rate=(legacy?oldRate:setting?.rate)??0;
   if(!units.includes(unit)||!Number.isFinite(rate)||rate<0||rate>10000)throw Error('Check the rate and unit for '+description+'.');
-  const edge=!panel&&unit==='lf'&&(legacy||!item.enabled);
+  // Only a previously priced edge needs the old basis. Unpriced rows must
+  // show fitted runs immediately, even before the first rate is entered.
+  const edge=!panel&&unit==='lf'&&(!item.enabled||(legacy&&rate>0));
   const quantity=edge?item.edge:item[unit];
   const unitLabel=unit==='sqft'?'sq ft blanks':unit==='piece'?(panel?'panels':'stock pieces'):
    panel?'linear ft blanks':edge?'linear ft of edge':'linear ft installed';

@@ -1,5 +1,13 @@
 # Release record
 
+## Show fitted trim before pricing — December 21, 2026
+
+R3 follow-up. Unpriced casing, fascia and other applied trim now show their fitted quantities immediately. An older quote that already charges for measured edges retains its prior basis. No project format change.
+
+**PASS.** On the preceding hosted build, a blank project imported the original ten-sheet drawing from PDF, resolved all three remaining opening heights, fitted 11 ridge caps and 30 window casings and showed 307 stock pieces with a two-inch lap. Desktop and mobile-width calculator checks and a 118-page priced takeoff agreed on category totals, tax and total. The initial unpriced trim display issue found there now has regression coverage. All twelve V8 suites passed again. **NOT VERIFIED** at commit time on the new hosted build or in the field.
+
+**Rollback.** Restore the report module, tests and both generated viewers from edf8d8087866d18b3b28e345a7628a1c65e1f9a2 to undo this display correction.
+
 ## Opening schedules and takeoff pricing — December 21, 2026
 
 R3 calculation change. Format 15 now allows optional item rates on editable quotes. Previous quotes keep their roof and edge basis until a unit or price changes. Portable models omit prices. Use Project & quote → Price calculator or the shortcut in Live Takeoff. Rates are USD per square foot, linear foot or panel for ordered blanks. For trim use installed linear feet or calculated stock pieces with laps. Measured hips, valleys and flashing have length only. Select trim in Building trim for casing, fascia and stock counts. Blank rates are excluded. Totals add rounded line amounts, additional items and optional tax. Check excluded runs, field dimensions and supplier units before ordering.
