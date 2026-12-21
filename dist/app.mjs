@@ -1,3 +1,4 @@
+import {canSetSouthDepth,setSouthDepth} from "./metal-building.mjs";
 import {setupMaterialZones} from './material-zones.mjs';
 import {setupPricing} from './pricing-controls.mjs';
 import {tuneRoof} from './outline-tuner.mjs';
@@ -439,7 +440,7 @@ function render(){
    const [summary,warning,measurements]=ref.notes;
    const n=state.wallFinishes?.length||0;
    const materials=n?'<span>Masonry excluded on '+n+' wall section'+(n===1?'':'s')+'</span>':'';
-   const fit=ref.notes.find(s=>s.includes('wall sections fitted ·'));
+   const fit=ref.notes.find(s=>s.includes('wall sections fitted ·')||s.startsWith('Canopies · '));
    result.innerHTML='<strong>'+esc(summary)+'</strong><span>'+esc(measurements||'')+'</span>'+(fit?'<span>'+esc(fit)+'</span>':'')+materials+esc(warning||'')+'<span>Review drawing references →</span>';
   }
  }
@@ -819,6 +820,36 @@ function positionImportResult(){
  else $('.right .metrics').before(autoBuildResult);
 }
 positionImportResult();phoneWidth.addEventListener('change',positionImportResult);
+function depthEditor(part){
+ const south=part.planSource.southProjection;
+ if(!south||!canSetSouthDepth(state,part))return '';
+ const label=south.confirmed?'Update supplier depth':'Enter supplier depth';
+ const value=south.confirmed?'Current supplier depth':'Estimated depth';
+ return '<details class="sp-review"><summary>'+label+'</summary>'+
+   '<p>'+value+' · '+feet(south.depth)+'. Use the horizontal distance from the south wall to the outside roof edge. The ridge stays fixed.</p>'+
+   '<form class="sp-form"><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'+
+   '<label>Feet<input type="number" name="depthFeet" min="0" step="1" required inputmode="numeric"></label>'+
+   '<label>Inches<input type="number" name="depthInches" min="0" max="11.9999" step="0.0001" value="0" required inputmode="decimal"></label></div>'+
+   '<p role="alert" hidden></p><button class="full primary" type="submit">Apply supplier depth</button></form></details>';
+}
+function hookDepthForm(form,part){
+ form.onsubmit=event=>{
+  event.preventDefault();
+  const depth=form.elements.depthFeet.valueAsNumber+form.elements.depthInches.valueAsNumber/12;
+  try{
+   const next=setSouthDepth(state,part.id,depth);
+   checkpoint();
+   state=next;
+   $('#dialog').close();
+   render();updateEditor();
+   toast('South projection updated. Check the revised cut list. Undo restores the last depth.');
+  }catch(error){
+   const message=form.querySelector('[role="alert"]');
+   message.hidden=false;
+   message.textContent=error.message;
+  }
+ };
+}
 drawingReferences.onclick = () => {
  const parts = (state.building?.parts || []).filter(part => part.planSource);
  if (!parts.length) return toast('Import a plan to see its sheet references.');
@@ -838,7 +869,7 @@ drawingReferences.onclick = () => {
   }).join('');
   const list=notes=>'<ul>'+notes.map(note=>'<li>'+esc(note)+'</li>').join('')+'</ul>';
   const index=ref.notes.findIndex(note=>note.startsWith('Overhangs at import'));
-  return '<h3>'+esc(part.name)+'</h3><p>'+esc(ref.file)+'</p>'+
+  return '<h3>'+esc(part.name)+'</h3><p>'+esc(ref.file)+'</p>'+depthEditor(part)+
    (inferred.length?'<details open><summary>Check '+inferred.length+' inferred opening heights</summary><ul>'+inferred.join('')+'</ul></details>':'')+
    (scheduled.length?'<details open><summary>'+scheduled.length+' opening heights from the schedule at import</summary><ul>'+scheduled.join('')+'</ul></details>':'')+
    list(index<0?ref.notes:ref.notes.slice(0,index))+
@@ -847,6 +878,8 @@ drawingReferences.onclick = () => {
  }).join('');
  showDialog('Drawing references','<button id="checkFinishes" class="full">Review wall finishes</button>'+html);
  $('#checkFinishes').onclick=reviewWallFinishes;
+ const linked=parts.filter(p=>canSetSouthDepth(state,p));
+ $('#dialogContent .sp-form').forEach((form,i)=>hookDepthForm(form,linked[i]));
 };
 
 // The hosted bundle includes the local PDF writer. Keep print available independently.

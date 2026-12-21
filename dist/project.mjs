@@ -182,6 +182,11 @@ export function parseProject(input){
      file:cleanText(ref.file,160), notes:ref.notes.map(note=>cleanText(note,500)),
      openings:ref.openings.map(row=>({id:cleanText(row.id,100),detail:cleanText(row.detail,240)}))
     };
+    const south=ref.southProjection;
+    if(south&&section.roofFaceIds?.includes(south.faceId)){
+     section.planSource.southProjection={faceId:south.faceId,depth:finite(south.depth,.01,1500,'south projection depth'),
+      confirmed:south.confirmed===true};
+    }
    }
    return section;
   })};

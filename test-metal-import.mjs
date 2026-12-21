@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {analyzeBlueprint} from './dist/auto-building.mjs';
 import {readMetalEnvelope} from './dist/metal-envelope.mjs';
-import {readMetalDraft} from './dist/metal-building.mjs';
+import {resolveCanopies} from './dist/metal-dimensions.mjs';
+import {readMetalDraft,setSouthDepth} from './dist/metal-building.mjs';
 import {buildPlanProject} from './dist/plan-building.mjs';
 import {recognizePlan} from './dist/plan-recognition.mjs';
 import {createProjectState,parseProject} from './dist/project.mjs';
@@ -75,4 +76,75 @@ assert.equal(recognizePlan(testDoc.pages).values.pitch,3);
 assert.equal(recognizePlan(testDoc.pages.slice(0,1)).values.pitch,undefined);
 const c=new AbortController();c.abort();
 await assert.rejects(analyzeBlueprint(testDoc,'cancelled.pdf',{signal:c.signal}));
+
+// A different building with a stepped south roof. Both the delegation text and
+// a real dimension have to be associated with the adjacent witness, not some
+// other matching dimension on the sheet.
+function extension(text){
+ const doc=sheets(), page=doc.pages.find(p=>p.number===83), paths=doc.paths;
+ const pt=(x,y)=>({x:100+x*9,y:100+y*9});
+ const v=(t,x,y)=>({text:t,x,y:y+1.5,axis:'y',right:x+3,height:8});
+ for(const [start,n] of [[0,10],[10,47],[57,43]]){
+  const x=100+(start+n/2)*9-1.5;
+  page.lines.push({text:n+"'"+'-0"',x,right:x+3,height:8,axis:'x',y:980});
+ }
+ page.lines.push(v(text,50,869.5),v('11\'-0"',32,1135));
+ doc.paths=async n=>{
+  const all=await paths(n);
+  if(n!==83)return all;
+  all.pop();
+  for(const [x,y,X,Y] of [[0,80,10,80],[10,80,10,91],[10,91,57,91],[57,91,57,80],[57,80,100,80]])all.push([pt(x,y),pt(X,Y)]);
+  all.push([{x:52,y:814},{x:52,y:925}]);
+  return all;
+ };
+ return doc;
+}
+assert.equal((await readMetalEnvelope(extension('11\'-0"'))).projection.status,'printed');
+assert.equal((await readMetalEnvelope(extension('13\'-0"'))).projection.status,'conflict');
+assert.equal((await readMetalEnvelope(extension('11\'-0" ±'))).projection.status,'estimated');
+const delegated=await readMetalDraft(extension('PER PEMB'),'unrelated.pdf');
+assert.equal(delegated.ready.metal.projection.status,'manufacturer');
+const model=buildPlanProject(createProjectState(),delegated.ready,{lat:0,lng:0});
+const part=model.building.parts[0],old=model.faces[1],next=setSouthDepth(model,part.id,12.5);
+assert.equal(old.eave-next.faces[1].eave,1.5*old.pitch/12);
+assert.equal(next.building.parts[0].planSource.southProjection.confirmed,true);
+assert.ok(next.quote.notes.includes('12\'-6" from user-entered supplier'));
+assert.equal(model.building.parts[0].planSource.southProjection.depth,11);
+assert.equal(JSON.stringify(old.points.slice(4)),JSON.stringify(next.faces[1].points.slice(4)));
+assert.throws(()=>setSouthDepth(model,part.id,0));
+assert.throws(()=>setSouthDepth(model,part.id,99));
+const modified=parseProject(model);modified.faces[1].bearing=190;
+assert.throws(()=>setSouthDepth(modified,part.id,10));
+
+// Register a smaller corner from two reflected ceiling plans with additional
+// detail scales. The upper and lower runs differ from the architectural set.
+function ceiling(high){
+ const lines=[],k=9,D=high?6:3;
+ function mark(text,x,y,axis='x',n){
+  lines.push({text,x,y,right:x+10,height:10,axis,n});
+ }
+ function dim(axis,n,at,row){
+  mark(n+"'"+'-0"',axis==='x'?at-5:row,axis==='y'?at+5:row,axis,n);
+ }
+ mark((high?'SECOND':'FIRST')+' FLOOR REFLECTED CEILING PLAN',30,1000);
+ mark('1/8"=1\'-0"',32,1015);
+ mark('1/2"=1\'-0"',980,1015);
+ mark('STEEL CANOPY',980,570);
+ dim('x',40,600-20*k,40);dim('x',D,600+D/2*k,40);
+ dim('y',D,200-D/2*k,800);dim('y',60,200+30*k,800);
+ dim('y',42,200+21*k,760);
+ let prev=0;
+ for(const n of high?[31,9]:[7,22,11]){dim('x',n,600-(prev+n/2)*k,90);prev+=n;}
+ prev=0;
+ for(const n of high?[35,7]:[15,16,11]){dim('y',n,200+(prev+n/2)*k,720);prev+=n;}
+ return {number:high?59:57,width:1200,height:1100,lines};
+}
+const lower=ceiling(false),upper=ceiling(true),roofSheet=testDoc.pages[2];
+const verify=()=>resolveCanopies([lower,upper],p=>p.lines.filter(l=>l.n),roofSheet,{north:31,east:35,depth:6},
+  [{side:'North',length:22,depth:3,start:121},{side:'East',length:16,depth:3,start:15}],150,100,60);
+assert.equal(verify().upperSheet,59);
+assert.ok(verify().decks.every(d=>d.dimensioned&&d.sheet===57));
+lower.lines=lower.lines.filter(l=>l.n!==11||l.axis!=='x');
+assert.equal(verify().decks[0].dimensioned,false);
+assert.equal(verify().decks[1].dimensioned,true);
 console.log('Warehouse and office import passed');

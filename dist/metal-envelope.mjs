@@ -1,3 +1,4 @@
+import {southDimensions,resolveCanopies} from './metal-dimensions.mjs';
 // Orthogonal two-bay buildings with a common ridge and a stepped return.
 // Work in drawing points until the scale, dimension chains and CAD outline agree.
 const near=(a,b,t=.08)=>Math.abs(a-b)<=t;
@@ -71,33 +72,42 @@ function footprint(paths,scale,width,depth,shop,officeDepth){
  }
  return null;
 }
-function printed(dims,axis,val){
- const matches=unique(dims.filter(d=>d.axis===axis&&near(d.n,val,.055)).map(d=>d.n));
- return matches.length===1?matches[0]:null;
-}
-function southExtension(shape,shop,depth,dims){
+
+function southExtension(shape,shop,depth,dims,roof){
  const {rows,cols}=shape;
  if(edge(rows,depth,0,shop))return null;
  const possible=rows.filter(l=>l.at>depth+.5&&l.lo>.1&&l.hi<shop-.1&&l.hi-l.lo>1);
  for(const l of possible.slice(0,60)){
   if(!edge(rows,depth,0,l.lo)||!edge(rows,depth,l.hi,shop)||
      !edge(cols,l.lo,depth,l.at)||!edge(cols,l.hi,depth,l.at))continue;
-  const x=printed(dims,'x',l.lo),length=printed(dims,'x',l.hi-l.lo),tail=printed(dims,'x',shop-l.hi);
-  if(x&&length&&tail&&near(x+length+tail,shop,.01))return {x,length,depth:inch(l.at-depth)};
+  const measured=southDimensions(roof,dims,shape,shop,depth,l);
+  if(measured)return measured;
  }
  return false;
 }
 function cornerCanopy(shape,width,shop,officeDepth,dims){
- const {rows,cols}=shape;
+ const {rows,cols,frame}=shape;
+ // A depth label has to span the wall and the fascia, not just match
+ // a number occurring elsewhere on the roof plan.
+ function printed(axis,start,end){
+  const horizontal=axis==='x';
+  const anchor=horizontal?frame.x:frame.y;
+  const matches=dims.filter(d=>d.axis===axis&&!/±|\+\/-/.test(d.text)&&
+   (horizontal?d.y<frame.y:d.x>frame.x+width*frame.scale)&&
+   near(d.n,end-start,.055)&&near(horizontal?(d.x+d.right)/2:d.y-(d.right-d.x)/2,
+     anchor+(start+end)/2*frame.scale,.65));
+  const values=unique(matches.map(m=>m.n));
+  return values.length===1?values[0]:null;
+ }
  // A complete outside L has two square returns to the wall. Ignore the
  // shorter inner flashing path and verify both projections in the dimensions.
  for(const l of rows.filter(l=>l.at<-.1&&l.lo>shop&&l.lo<width&&l.hi>width).slice(0,50)){
-  const depth=printed(dims,'y',-l.at),north=printed(dims,'x',width-l.lo);
-  if(!depth||!north||!near(depth,l.hi-width)||!near(printed(dims,'x',l.hi-width)??-1,depth)||
+  const depth=printed('y',l.at,0),north=printed('x',l.lo,width);
+  if(!depth||!north||!near(depth,l.hi-width)||!near(printed('x',width,l.hi)??-1,depth)||
       !edge(cols,l.lo,l.at,0))continue;
   const run=cols.find(v=>near(v.at,l.hi)&&near(v.lo,l.at)&&v.hi>0&&v.hi<officeDepth);
   if(!run||!edge(rows,run.hi,width,l.hi))continue;
-  const east=printed(dims,'y',run.hi);
+  const east=printed('y',0,run.hi);
   if(east)return {north,east,depth};
  }
  return null;
@@ -230,24 +240,29 @@ export async function readMetalEnvelope(doc){
  const cmu=unique(pages.filter(p=>has(p,/^T O CMU$/)).flatMap(p=>levels(p,/^T O CMU$/).map(l=>l.n)));
  const base=has(elevation,/CMU BASE/)&&cmu.length===1?cmu[0]:0;
  if(!base)notes.push('CMU base height could not be verified. Check siding at grade.');
- const projection=southExtension(shape,shop,depth,dims);
- if(projection===false)return null;
- if(projection)notes.push('South projection depth '+projection.depth+' ft measured at roof plan scale. Verify with the building supplier.');
+ const south=southExtension(shape,shop,depth,dims,roof);
+ if(south===false)return null;
+ const projection=south?.projection||null;
+ if(south)notes.push(...south.notes);
  let upper=cornerCanopy(shape,width,shop,officeDepth,dims),lower=[];
  if(upper){
-  const traces=deckTraces(shape,upper,width);
+  const resolved=resolveCanopies(pages,dimensions,roof,upper,deckTraces(shape,upper,width),width,shop,officeDepth);
+  const traces=resolved.decks;
+  notes.push(...resolved.notes);
   const section=canopySection(orthogonal(await doc.paths(elevation.number)).h,levels(elevation,/^B O CANOPY$/),upper,traces);
   if(section){
-   upper={...upper,height:section.high+section.t,thickness:section.t};
+   upper={...upper,height:section.high+section.t,thickness:section.t,ceilingSheet:resolved.upperSheet};
    const pitch=deckDrain(pages);
    if(pitch)lower=traces.map((d,i)=>{
     const thickness=inch(section.edges[i]-d.depth*pitch/12);
     return {...d,height:section.low+thickness,thickness,pitch};
    }).filter(d=>d.thickness>0);
-   notes.push('Canopy edges and fascia depths are scaled estimates. Check steel framing, drain pitches and the membrane canopy slope.');
+   const levelNote='Sheet '+elevation.number+' · Canopy undersides '+section.high+' ft upper and '+section.low+' ft lower.';
+   notes.push(levelNote+(pitch?' Lower deck pitch '+(pitch===.25?'1/4':pitch)+':12.':''));
+   notes.push('Fascia heights are estimated from elevations. Upper membrane shown level. Check framing and tapered insulation before ordering.');
   }else upper=null;
  }
- if(has(elevation,/CANOPY/)&&(!upper||!lower.length))notes.push('Some canopy details could not be confirmed. Check all entry roofs.');
+ if(has(elevation,/CANOPY/)&&(!upper||lower.length!==2))notes.push('Some canopy details could not be confirmed. Check all entry roofs.');
  return {width,depth,shop,officeDepth,...solutions[0],peak,parapet,pitch,base,projection,upper,lower,frame,notes,
   sheets:{floor:floor.number,roof:roof.number,elevation:elevation.number}};
 }

@@ -1,5 +1,13 @@
 # Release record
 
+## Canopy and south projection dimensions
+
+Build from PDF now matches the office canopy to dimension chains on the first and second reflected ceiling plans, including separate plan scales on sheets with enlarged details. The lower deck locations, lengths and projections are taken from closed, matching strings. The upper L reports outside runs including the corner. Drawing references list sheet numbers, underside heights, pitch and remaining estimates.
+
+The stepped south roof uses the width and both offsets from its own roof dimension chain. A numeric depth needs an aligned dimension line. A manufacturer reference, conflict or missing measurement keeps the estimated depth flagged. To apply a later confirmation, open Drawing references and enter the supplier depth. The exterior edge and low eave move together to keep the ridge fixed. Undo restores prior geometry. The original PDF and project are not part of this release.
+
+Verified in 14 local test suites plus a 25-sheet PDF. Tests include a different building, a detached dimension label, revisions to chain lengths, conflicting depths, missing labels, manual confirmation and preservation of the ridge. Fascia heights and upper drainage still require framing or supplier details.
+
 ## Build warehouse and office projects from dimensioned PDFs
 
 R3. Build from PDF now correlates first-floor and roof dimensions, material keys, ridge marks and elevation heights for an orthogonal warehouse with an attached east office wing. Matching plans include scheduled exterior doors, elevation glazing, hatched wood bands and recognized canopy and parapet sections. Metal coverage defaults to 18-inch MS200, 16-inch Board and Batten and 12-inch SmoothWall with 1.5-inch depth. Change these in Roof & wall materials. Size and location estimates still need field checks. Drain details no longer provide a main roof pitch. Format 16 accepts optional per-edge wall labels and still reads earlier projects. No model lookup, source uploads or external analysis service was added.

@@ -4,7 +4,7 @@
 import {readMetalEnvelope} from './metal-envelope.mjs';
 import {readMetalDoors} from './metal-doors.mjs';
 import {readMetalWindows} from './metal-windows.mjs';
-import {FT,unproject} from './geometry.mjs';
+import {FT,project,unproject} from './geometry.mjs';
 import {getWalls,validateOpening} from './walls.mjs';
 import {createProjectState,parseProject} from './project.mjs';
 import {getPanelProfile} from './panel-catalog.mjs';
@@ -105,6 +105,9 @@ export function buildMetalProject(base,review,newId=()=>crypto.randomUUID()){
   // The shop walls follow the metal planes. Office walls end at the parapet.
   roofFaceIds:faces.filter(f=>!f.covering).map(f=>f.id),porchWalls:[5,6,7],
   planSource:{file:review.fileName,notes:review.notes.slice(0,60),openings:[]}};
+ if(e.projection&&e.projection.status!=='printed'){
+  part.planSource.southProjection={faceId:faces[1].id,depth:e.projection.depth,confirmed:false};
+ }
  const office=[5,6,7].map(i=>({wallId:wallId(i),profileId:'smoothwall-1-5',width:12,
    panStyle:'flat',gauge:'24 ga',color:'#788990',colorName:'Zinc gray (study)'}));
  const roof=getPanelProfile('ms-200','roof');
@@ -129,6 +132,55 @@ export function buildMetalProject(base,review,newId=()=>crypto.randomUUID()){
   part.planSource.openings.push({id:op.id,detail:row.source});
  }
  return parseProject(model);
+}
+
+// A supplier-deferred overhang can be updated without re-importing the
+// drawing. Keep the ridge, adjacent eaves, horizontal offsets and pitch fixed.
+// Do not reshape a plane that the user has subsequently redrawn.
+function roofReturn(state,part){
+ const record=part?.planSource?.southProjection;
+ if(!record||!part.roofFaceIds?.includes(record.faceId))return null;
+ const face=state.faces.find(f=>f.id===record.faceId);
+ if(!face||face.bearing!==180||face.covering||face.points.length!==9||face.pitch<=0||
+    face.edges.slice(0,5).join()!=='Eave,Rake,Eave,Rake,Eave'||face.edges[7]!=='Ridge')return null;
+ const pts=face.points.map(p=>project(p,state.origin));
+ const [a,b,c,d,e,f,j,g,h]=pts;
+ const same=(v,w)=>Math.abs(v-w)<.0001;
+ if(![b,e,f].every(p=>same(p.y,a.y))||!same(b.x,c.x)||!same(d.x,e.x)||!same(c.y,d.y)||
+    !same(f.x,j.x)||!same(f.x,g.x)||!same(g.y,h.y)||!same(h.x,a.x)||!(a.x<b.x&&b.x<e.x&&e.x<f.x&&g.y>a.y)||
+    Math.abs((b.y-c.y)/FT-record.depth)>.001)return null;
+ return {pts,face,record};
+}
+export function canSetSouthDepth(state,part){
+ return Boolean(roofReturn(state,part));
+}
+export function setSouthDepth(source,partId,depth){
+ const state=parseProject(source);
+ const part=state.building?.parts?.find(p=>p.id===partId);
+ const match=roofReturn(state,part);
+ if(!match)throw Error('The projection was edited. Check the roof shape in Plan.');
+ const {pts,face,record}=match;
+ const wallDepth=(pts[7].y-pts[0].y)/FT;
+ const eave=face.eave+(record.depth-depth)*face.pitch/12;
+ if(!Number.isFinite(depth)||depth<.01||depth>=wallDepth||eave<0)
+   throw Error('Enter a positive depth shorter than the roof run from the ridge to the wall.');
+ const notes=part.planSource.notes;
+ const i=notes.findIndex((s,j)=>j>2&&s.startsWith('South projection depth '));
+ if(i<0)throw Error('Missing roof dimension reference.');
+ const previous=notes[i],warning=notes[1];
+ for(const k of [2,3])face.points[k]=unproject({x:pts[k].x,y:pts[1].y-depth*FT},state.origin);
+ face.eave=eave;
+ record.depth=depth;record.confirmed=true;
+ const inches=Number((depth*12).toFixed(4)),ft=Math.floor(inches/12);
+ const size=ft+"'"+(inches%12?'-'+Number((inches%12).toFixed(4))+'"':'');
+ notes[i]='South projection depth '+size+' from user-entered supplier dimensions.';
+ notes[1]='South depth updated to '+size+'. Check canopy framing, openings and long roof runs.';
+ const quote=state.quote.notes;
+ state.quote.notes=quote.replace(previous,notes[i]).replace(warning,notes[1]);
+ if(!quote.includes(previous))state.quote.notes=(notes[i]+' '+state.quote.notes).slice(0,5000);
+ const next=parseProject(state);
+ if(!canSetSouthDepth(next,next.building.parts.find(p=>p.id===partId)))throw Error('Check projection geometry.');
+ return next;
 }
 
 export async function readMetalDraft(doc,filename,step=()=>{}){
@@ -160,8 +212,13 @@ export async function readMetalDraft(doc,filename,step=()=>{}){
  if(!doors.length)unresolved.push('No exterior doors could be matched to the schedule.');
  if(!count('Window'))unresolved.push('No glazed openings could be confirmed on the elevations.');
  if(skipped.length)unresolved.push(skipped.length+' opening candidates omitted. Check the marked positions and sizes.');
- const caution=unresolved[0]||'Check the projection, rough openings, canopy details and long roof runs before ordering.';
+ const pending=env.projection&&env.projection.status!=='printed';
+ const caution=pending?'South projection about '+dec(env.projection.depth)+' ft deep. '+(env.projection.status==='manufacturer'?'Confirm with the building manufacturer.':'Check the roof dimensions.')+' Review long roof runs.':
+  unresolved[0]||'Check rough openings, canopy framing and long roof runs before ordering.';
  const source='Floor sheet '+sheets.floor+' · roof sheet '+sheets.roof+' · elevation sheet '+sheets.elevation;
+ const fmt=n=>Number.isInteger(n)?n+'′':Math.floor(n)+'′ '+Number(((n%1)*12).toFixed(3))+'″';
+ const fitted=env.lower.filter(d=>d.dimensioned).map(d=>d.side+' '+fmt(d.length)+' × '+fmt(d.depth));
+ if(env.upper?.ceilingSheet)fitted.push('Upper L '+fmt(env.upper.depth)+' deep');
  const panels='Editable defaults · 18″ MS200 on warehouse roof, 16″ Board and Batten on warehouse walls and 12″ × 1½″ SmoothWall on office walls. Confirm gauges, pan finishes and colors.';
  const trim='Trim estimate covers ridge, rake and eave only. Allow separately for parapet caps, drainage, canopy fascia, fins, casings, soffits and flashings.';
  const blank='Lengths are continuous roof runs. Review runs above the panel limit for field forming or approved end laps. No splices or end allowances included.';
@@ -169,13 +226,14 @@ export async function readMetalDraft(doc,filename,step=()=>{}){
   'Automatic draft · '+draft.faces.length+' roof planes · '+count('Window')+' windows · '+count('Door')+' doors · '+count('Garage door')+' garage doors',
   caution,
   'Warehouse '+shop+' × '+depth+' ft · office '+dec(width-shop)+' × '+officeDepth+' ft · main pitch '+pitch+'/12',
+  ...(fitted.length?['Canopies · '+fitted.join(' · ')]:[]),
   source,panels,blank,trim,
   'Ridge '+dec(ridgeY)+' ft from north. Office parapet '+dec(parapet)+' ft. Membrane and deck surfaces excluded from metal roofing.',
   ...(base?['Masonry starts at grade and extends '+Math.round(base*12)+' inches on the warehouse.']:[]),
   ...env.notes,...unresolved,...skipped.map(mark=>'Review omitted opening '+mark)
  ])].slice(0,60);
  review.quoteNotes=['Preliminary estimate. Verify at the site. '+source+'. '+review.notes[2]+'.',caution,
-  ...env.notes,panels,blank,trim].join(' ').slice(0,1900);
+  ...env.notes,panels,blank,trim].join(' ').slice(0,4500);
  buildMetalProject(createProjectState(),review);
  return {ready:review,newProject:true,notes:review.notes,openings:review.openings,
    values:{width,depth,wallHeight:parapet,roofType:'mixed',pitch}};

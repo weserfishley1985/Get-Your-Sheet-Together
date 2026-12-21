@@ -2282,6 +2282,7 @@ function createAerialTiles(L,options){
 return {createAerialTiles};
 };
 factories["app"]=function(){
+const {canSetSouthDepth,setSouthDepth}=use("metal-building");
 const {setupMaterialZones}=use("material-zones");
 const {setupPricing}=use("pricing-controls");
 const {tuneRoof}=use("outline-tuner");
@@ -2723,7 +2724,7 @@ function render(){
    const [summary,warning,measurements]=ref.notes;
    const n=state.wallFinishes?.length||0;
    const materials=n?'<span>Masonry excluded on '+n+' wall section'+(n===1?'':'s')+'</span>':'';
-   const fit=ref.notes.find(s=>s.includes('wall sections fitted ·'));
+   const fit=ref.notes.find(s=>s.includes('wall sections fitted ·')||s.startsWith('Canopies · '));
    result.innerHTML='<strong>'+esc(summary)+'</strong><span>'+esc(measurements||'')+'</span>'+(fit?'<span>'+esc(fit)+'</span>':'')+materials+esc(warning||'')+'<span>Review drawing references →</span>';
   }
  }
@@ -3103,6 +3104,36 @@ function positionImportResult(){
  else $('.right .metrics').before(autoBuildResult);
 }
 positionImportResult();phoneWidth.addEventListener('change',positionImportResult);
+function depthEditor(part){
+ const south=part.planSource.southProjection;
+ if(!south||!canSetSouthDepth(state,part))return '';
+ const label=south.confirmed?'Update supplier depth':'Enter supplier depth';
+ const value=south.confirmed?'Current supplier depth':'Estimated depth';
+ return '<details class="sp-review"><summary>'+label+'</summary>'+
+   '<p>'+value+' · '+feet(south.depth)+'. Use the horizontal distance from the south wall to the outside roof edge. The ridge stays fixed.</p>'+
+   '<form class="sp-form"><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'+
+   '<label>Feet<input type="number" name="depthFeet" min="0" step="1" required inputmode="numeric"></label>'+
+   '<label>Inches<input type="number" name="depthInches" min="0" max="11.9999" step="0.0001" value="0" required inputmode="decimal"></label></div>'+
+   '<p role="alert" hidden></p><button class="full primary" type="submit">Apply supplier depth</button></form></details>';
+}
+function hookDepthForm(form,part){
+ form.onsubmit=event=>{
+  event.preventDefault();
+  const depth=form.elements.depthFeet.valueAsNumber+form.elements.depthInches.valueAsNumber/12;
+  try{
+   const next=setSouthDepth(state,part.id,depth);
+   checkpoint();
+   state=next;
+   $('#dialog').close();
+   render();updateEditor();
+   toast('South projection updated. Check the revised cut list. Undo restores the last depth.');
+  }catch(error){
+   const message=form.querySelector('[role="alert"]');
+   message.hidden=false;
+   message.textContent=error.message;
+  }
+ };
+}
 drawingReferences.onclick = () => {
  const parts = (state.building?.parts || []).filter(part => part.planSource);
  if (!parts.length) return toast('Import a plan to see its sheet references.');
@@ -3122,7 +3153,7 @@ drawingReferences.onclick = () => {
   }).join('');
   const list=notes=>'<ul>'+notes.map(note=>'<li>'+esc(note)+'</li>').join('')+'</ul>';
   const index=ref.notes.findIndex(note=>note.startsWith('Overhangs at import'));
-  return '<h3>'+esc(part.name)+'</h3><p>'+esc(ref.file)+'</p>'+
+  return '<h3>'+esc(part.name)+'</h3><p>'+esc(ref.file)+'</p>'+depthEditor(part)+
    (inferred.length?'<details open><summary>Check '+inferred.length+' inferred opening heights</summary><ul>'+inferred.join('')+'</ul></details>':'')+
    (scheduled.length?'<details open><summary>'+scheduled.length+' opening heights from the schedule at import</summary><ul>'+scheduled.join('')+'</ul></details>':'')+
    list(index<0?ref.notes:ref.notes.slice(0,index))+
@@ -3131,6 +3162,8 @@ drawingReferences.onclick = () => {
  }).join('');
  showDialog('Drawing references','<button id="checkFinishes" class="full">Review wall finishes</button>'+html);
  $('#checkFinishes').onclick=reviewWallFinishes;
+ const linked=parts.filter(p=>canSetSouthDepth(state,p));
+ $('#dialogContent .sp-form').forEach((form,i)=>hookDepthForm(form,linked[i]));
 };
 
 // The hosted bundle includes the local PDF writer. Keep print available independently.
@@ -3243,7 +3276,166 @@ if(!$('#shareBar'))setupGoogleTest({
 
 return {};
 };
+factories["metal-dimensions"]=function(){
+// Dimension chains for stepped metal roofs and two levels of entry cover.
+// Page coordinates are PDF points. Distances passed to the modeller are feet.
+const near=(a,b,t=.01)=>Math.abs(a-b)<=t;
+const one=values=>values.length===1?values[0]:null;
+const centre=l=>l.axis==='y'?l.y-(l.right-l.x)/2:(l.x+l.right)/2;
+const row=l=>l.axis==='y'?l.x:l.y;
+const exact=d=>d.n>0&&!/±|\+\/-/.test(d.text);
+function label(n){
+ const ticks=Math.round(n*12*16),ft=Math.floor(ticks/192),rest=ticks%192;
+ return ft+"'"+(rest?'-'+(rest/16)+'"':'');
+}
+function sheet(p){
+ const number=p.lines.find(l=>l.x>p.width*.88&&l.y>p.height*.85&&/^[A-Z]\d+(?:\.\d+)+$/i.test(l.text));
+ return number?number.text+' (sheet '+p.number+')':'Sheet '+p.number;
+}
+// Read a chain from a named datum in either direction. A segment is accepted
+// only if its printed midpoint agrees with the sum of the preceding segments.
+// Adjacent dimensions must be on the same baseline and close the full span.
+function spans(dims,axis,origin,direction,scale,total,accept){
+ const bands=[];
+ for(const d of dims){
+  if(!exact(d)||d.axis!==axis||!accept(d)||d.n>=total)continue;
+  const start=direction*(centre(d)-origin)/scale-d.n/2;
+  if(start*scale<-.65||(start+d.n-total)*scale>.65)continue;
+  let band=bands.find(b=>near(b.at,row(d),.5));
+  if(!band){band={at:row(d),list:[]};bands.push(band);}
+  band.list.push({start,n:d.n});
+ }
+ const out=[];
+ for(const {list} of bands){
+  let at=0;
+  const run=[];
+  for(const d of list.sort((a,b)=>a.start-b.start)){
+   if(!near(at,d.start,.65/scale)){run.length=0;break;}
+   run.push({start:at,length:d.n});at+=d.n;
+  }
+  if(run.length>1&&near(at,total,.001))out.push(run);
+ }
+ return out;
+}
+function checkedLine(shape,d,axis,start,finish,band=.65){
+ const {x,y,scale}=shape.frame,base=axis==='x'?x:y,offset=axis==='x'?y:x;
+ const at=row(d),lines=axis==='x'?shape.rows:shape.cols;
+ // The text baseline sits just inside the dimension line. Permit the short
+ // line overruns beyond the ticks but not a longer grid or an overall string.
+ return lines.some(l=>{
+  const lo=base+l.lo*scale,hi=base+l.hi*scale;
+  return near(offset+l.at*scale,at,d.height*band)&&lo<=start+.5&&hi>=finish-.5&&
+   start-lo<d.height*1.5&&hi-finish<d.height*1.5;
+ });
+}
+function southDimensions(roof,dims,shape,shop,depth,edge){
+ const {x,y,scale}=shape.frame,wall=y+depth*scale,end=y+edge.at*scale;
+ const stations=spans(dims,'x',x,1,scale,shop,d=>d.y>end).filter(run=>run.length===3&&
+  near(run[1].start,edge.lo,.08)&&near(run[1].start+run[1].length,edge.hi,.08));
+ const chain=one(stations);
+ if(!chain)return null;
+ const [left,middle,right]=chain;
+ const drawn=edge.at-depth;
+ const aligned=(d,band=.65)=>d.axis==='y'&&(d.x<x||d.x>x+shop*scale)&&
+   near(centre(d),(wall+end)/2,.65)&&checkedLine(shape,d,'y',wall,end,band);
+ const delegated=roof.lines.some(l=>/^(?:PER |BY |SEE )?(?:PEMB|MANUFACTURER|MFR|SUPPLIER)\b/i.test(l.text)&&aligned(l,1.45));
+ const labels=dims.filter(d=>exact(d)&&aligned(d));
+ const value=one([...new Set(labels.map(l=>l.n))]);
+ const conflict=labels.length&&(!value||!near(value,drawn,.08)||delegated);
+ const printed=!delegated&&!conflict&&value;
+ const status=conflict?'conflict':delegated?'manufacturer':printed?'printed':'estimated';
+ const projection={x:left.length,length:middle.length,depth:printed||Math.round(drawn*12)/12,status};
+ const note=sheet(roof)+' · South projection '+label(middle.length)+' wide, '+label(left.length)+
+   ' from the west end and '+label(right.length)+' from the east end.';
+ const reason=conflict?'Conflicting dimensions. Verify depth before ordering.':
+   delegated?'The roof plan defers depth to the metal building manufacturer.':'No matching depth dimension. Verify before ordering.';
+ return {projection,notes:[note,printed?'South projection depth '+label(printed)+' dimensioned on '+sheet(roof)+'.':
+  'South projection depth about '+label(projection.depth)+' from the outline only. '+reason]};
+}
+
+// On a reflected ceiling sheet the plan may share a page with unrelated
+// details. Use the scale by the plan title, not a scale from a detail.
+function planView(page){
+ const title=page.lines.find(l=>/^(?:FIRST|SECOND|1ST|2ND|GROUND|UPPER|LOWER)(?: FLOOR| LEVEL)? REFLECTED CEILING PLAN$/i.test(l.text));
+ if(!title||!page.lines.some(l=>/\bCANOPY\b/i.test(l.text)))return null;
+ const scale=one(page.lines.filter(l=>l.x>=title.x-title.height&&l.x<=title.right+title.height&&l.y>title.y&&
+  l.y<=title.y+title.height*2.5).map(l=>l.text.replace(/[\s\\]/g,'').match(/^(\d+)\/(\d+)"=1'(?:-0")?$/)).filter(Boolean));
+ if(!scale)return null;
+ const k=72*Number(scale[1])/Number(scale[2]);
+ if(!Number.isFinite(k)||k<1||k>72)return null;
+ return {scale:k,upper:/^(SECOND|2ND|UPPER)/i.test(title.text)};
+}
+// Register the northeast corner from two orthogonal outside strings.
+// Each projection depth must occur on both axes. Intervening detail text,
+// interior partitions and the rest of the building cannot set the depth.
+function ceilingFrame(dims,k,officeDepth,width){
+ const H=dims.filter(d=>d.axis==='x'&&exact(d));
+ const V=dims.filter(d=>d.axis==='y'&&exact(d));
+ const frames=[];
+ for(const full of V.filter(v=>near(v.n,officeDepth)).slice(0,8)){
+  const y=centre(full)-officeDepth*k/2;
+  const outside=one(V.filter(v=>near(v.x,full.x,.5)&&near(centre(v)+v.n*k/2,y,.65)));
+  if(!outside)continue;
+  for(const ex of H.filter(h=>near(h.n,outside.n)&&h.y<y-h.n*k&&centre(h)<full.x)){
+   const x=centre(ex)-ex.n*k/2;
+   const span=one(H.filter(h=>near(h.y,ex.y,.5)&&near(centre(h)+h.n*k/2,x,.65)&&h.n<width));
+   if(!span||x>=full.x||x<=0)continue;
+   const north=spans(dims,'x',x,-1,k,span.n,l=>l.y>ex.y&&l.y<y);
+   const east=[];
+   for(const partial of V.filter(v=>v.x>x&&v.x<full.x&&v.n<officeDepth&&near(centre(v)-v.n*k/2,y,.65)).slice(0,16)){
+    const parts=spans(dims,'y',y,1,k,partial.n,l=>l.x>x&&l.x<partial.x);
+    east.push(...parts);
+   }
+   if(north.length||east.length)frames.push({north,east,depth:ex.n});
+  }
+ }
+ return one(frames);
+}
+function resolveCanopies(pages,dimensions,roof,upper,traces,width,shop,officeDepth){
+ const views=[];
+ for(const page of pages){
+  if(page.lines.length>6000)continue;
+  const view=planView(page);
+  if(!view)continue;
+  const dims=dimensions(page);
+  if(dims.length>500)continue;
+  const frame=ceilingFrame(dims,view.scale,officeDepth,width-shop);
+  if(frame)views.push({...frame,upper:view.upper,page});
+ }
+ const high=one(views.filter(v=>v.upper));
+ const agrees=high&&near(high.depth,upper.depth)&&
+  high.north.some(run=>near(run[0].length,upper.north))&&high.east.some(run=>near(run[0].length,upper.east));
+ const origin=sheet(roof)+(agrees?' and '+sheet(high.page):'');
+ const notes=[origin+' · Upper L canopy projects '+label(upper.depth)+' on both sides. Outside runs '+
+  label(upper.north+upper.depth)+' north and '+label(upper.east+upper.depth)+' east, including the corner.'];
+ if(high&&!agrees)notes.push('Upper canopy dimensions disagree between sheets. Check the roof plan.');
+ const low=one(views.filter(v=>!v.upper));
+ const decks=traces.map(trace=>{
+  const north=trace.side==='North';
+  const found=[];
+  if(low&&near(low.depth,trace.depth,.08)){
+   for(const chain of north?low.north:low.east)for(const {length,start} of chain){
+    const station=north?width-start-length:start;
+    if(near(length,trace.length,.08)&&near(station,trace.start,.08))found.push({station,length,start});
+   }
+  }
+  const dim=one(found);
+  if(!dim){
+   notes.push(trace.side+' lower canopy approximately '+label(trace.length)+' by '+label(trace.depth)+
+    '. No matching ceiling dimension chain. Verify the outline.');
+   return {...trace,dimensioned:false};
+  }
+  notes.push(sheet(low.page)+' · '+trace.side+' lower canopy '+label(dim.length)+' by '+label(low.depth)+
+    ', starting '+label(dim.start)+(north?' west':' south')+' of the northeast corner.');
+  return {...trace,start:dim.station,length:dim.length,depth:low.depth,dimensioned:true,sheet:low.page.number};
+ });
+ return {decks,notes,upperSheet:agrees?high.page.number:null};
+}
+
+return {southDimensions,resolveCanopies};
+};
 factories["metal-envelope"]=function(){
+const {southDimensions,resolveCanopies}=use("metal-dimensions");
 // Orthogonal two-bay buildings with a common ridge and a stepped return.
 // Work in drawing points until the scale, dimension chains and CAD outline agree.
 const near=(a,b,t=.08)=>Math.abs(a-b)<=t;
@@ -3317,33 +3509,42 @@ function footprint(paths,scale,width,depth,shop,officeDepth){
  }
  return null;
 }
-function printed(dims,axis,val){
- const matches=unique(dims.filter(d=>d.axis===axis&&near(d.n,val,.055)).map(d=>d.n));
- return matches.length===1?matches[0]:null;
-}
-function southExtension(shape,shop,depth,dims){
+
+function southExtension(shape,shop,depth,dims,roof){
  const {rows,cols}=shape;
  if(edge(rows,depth,0,shop))return null;
  const possible=rows.filter(l=>l.at>depth+.5&&l.lo>.1&&l.hi<shop-.1&&l.hi-l.lo>1);
  for(const l of possible.slice(0,60)){
   if(!edge(rows,depth,0,l.lo)||!edge(rows,depth,l.hi,shop)||
      !edge(cols,l.lo,depth,l.at)||!edge(cols,l.hi,depth,l.at))continue;
-  const x=printed(dims,'x',l.lo),length=printed(dims,'x',l.hi-l.lo),tail=printed(dims,'x',shop-l.hi);
-  if(x&&length&&tail&&near(x+length+tail,shop,.01))return {x,length,depth:inch(l.at-depth)};
+  const measured=southDimensions(roof,dims,shape,shop,depth,l);
+  if(measured)return measured;
  }
  return false;
 }
 function cornerCanopy(shape,width,shop,officeDepth,dims){
- const {rows,cols}=shape;
+ const {rows,cols,frame}=shape;
+ // A depth label has to span the wall and the fascia, not just match
+ // a number occurring elsewhere on the roof plan.
+ function printed(axis,start,end){
+  const horizontal=axis==='x';
+  const anchor=horizontal?frame.x:frame.y;
+  const matches=dims.filter(d=>d.axis===axis&&!/±|\+\/-/.test(d.text)&&
+   (horizontal?d.y<frame.y:d.x>frame.x+width*frame.scale)&&
+   near(d.n,end-start,.055)&&near(horizontal?(d.x+d.right)/2:d.y-(d.right-d.x)/2,
+     anchor+(start+end)/2*frame.scale,.65));
+  const values=unique(matches.map(m=>m.n));
+  return values.length===1?values[0]:null;
+ }
  // A complete outside L has two square returns to the wall. Ignore the
  // shorter inner flashing path and verify both projections in the dimensions.
  for(const l of rows.filter(l=>l.at<-.1&&l.lo>shop&&l.lo<width&&l.hi>width).slice(0,50)){
-  const depth=printed(dims,'y',-l.at),north=printed(dims,'x',width-l.lo);
-  if(!depth||!north||!near(depth,l.hi-width)||!near(printed(dims,'x',l.hi-width)??-1,depth)||
+  const depth=printed('y',l.at,0),north=printed('x',l.lo,width);
+  if(!depth||!north||!near(depth,l.hi-width)||!near(printed('x',width,l.hi)??-1,depth)||
       !edge(cols,l.lo,l.at,0))continue;
   const run=cols.find(v=>near(v.at,l.hi)&&near(v.lo,l.at)&&v.hi>0&&v.hi<officeDepth);
   if(!run||!edge(rows,run.hi,width,l.hi))continue;
-  const east=printed(dims,'y',run.hi);
+  const east=printed('y',0,run.hi);
   if(east)return {north,east,depth};
  }
  return null;
@@ -3476,24 +3677,29 @@ async function readMetalEnvelope(doc){
  const cmu=unique(pages.filter(p=>has(p,/^T O CMU$/)).flatMap(p=>levels(p,/^T O CMU$/).map(l=>l.n)));
  const base=has(elevation,/CMU BASE/)&&cmu.length===1?cmu[0]:0;
  if(!base)notes.push('CMU base height could not be verified. Check siding at grade.');
- const projection=southExtension(shape,shop,depth,dims);
- if(projection===false)return null;
- if(projection)notes.push('South projection depth '+projection.depth+' ft measured at roof plan scale. Verify with the building supplier.');
+ const south=southExtension(shape,shop,depth,dims,roof);
+ if(south===false)return null;
+ const projection=south?.projection||null;
+ if(south)notes.push(...south.notes);
  let upper=cornerCanopy(shape,width,shop,officeDepth,dims),lower=[];
  if(upper){
-  const traces=deckTraces(shape,upper,width);
+  const resolved=resolveCanopies(pages,dimensions,roof,upper,deckTraces(shape,upper,width),width,shop,officeDepth);
+  const traces=resolved.decks;
+  notes.push(...resolved.notes);
   const section=canopySection(orthogonal(await doc.paths(elevation.number)).h,levels(elevation,/^B O CANOPY$/),upper,traces);
   if(section){
-   upper={...upper,height:section.high+section.t,thickness:section.t};
+   upper={...upper,height:section.high+section.t,thickness:section.t,ceilingSheet:resolved.upperSheet};
    const pitch=deckDrain(pages);
    if(pitch)lower=traces.map((d,i)=>{
     const thickness=inch(section.edges[i]-d.depth*pitch/12);
     return {...d,height:section.low+thickness,thickness,pitch};
    }).filter(d=>d.thickness>0);
-   notes.push('Canopy edges and fascia depths are scaled estimates. Check steel framing, drain pitches and the membrane canopy slope.');
+   const levelNote='Sheet '+elevation.number+' · Canopy undersides '+section.high+' ft upper and '+section.low+' ft lower.';
+   notes.push(levelNote+(pitch?' Lower deck pitch '+(pitch===.25?'1/4':pitch)+':12.':''));
+   notes.push('Fascia heights are estimated from elevations. Upper membrane shown level. Check framing and tapered insulation before ordering.');
   }else upper=null;
  }
- if(has(elevation,/CANOPY/)&&(!upper||!lower.length))notes.push('Some canopy details could not be confirmed. Check all entry roofs.');
+ if(has(elevation,/CANOPY/)&&(!upper||lower.length!==2))notes.push('Some canopy details could not be confirmed. Check all entry roofs.');
  return {width,depth,shop,officeDepth,...solutions[0],peak,parapet,pitch,base,projection,upper,lower,frame,notes,
   sheets:{floor:floor.number,roof:roof.number,elevation:elevation.number}};
 }
@@ -3881,7 +4087,7 @@ factories["metal-building"]=function(){
 const {readMetalEnvelope}=use("metal-envelope");
 const {readMetalDoors}=use("metal-doors");
 const {readMetalWindows}=use("metal-windows");
-const {FT,unproject}=use("geometry");
+const {FT,project,unproject}=use("geometry");
 const {getWalls,validateOpening}=use("walls");
 const {createProjectState,parseProject}=use("project");
 const {getPanelProfile}=use("panel-catalog");
@@ -3982,6 +4188,9 @@ function buildMetalProject(base,review,newId=()=>crypto.randomUUID()){
   // The shop walls follow the metal planes. Office walls end at the parapet.
   roofFaceIds:faces.filter(f=>!f.covering).map(f=>f.id),porchWalls:[5,6,7],
   planSource:{file:review.fileName,notes:review.notes.slice(0,60),openings:[]}};
+ if(e.projection&&e.projection.status!=='printed'){
+  part.planSource.southProjection={faceId:faces[1].id,depth:e.projection.depth,confirmed:false};
+ }
  const office=[5,6,7].map(i=>({wallId:wallId(i),profileId:'smoothwall-1-5',width:12,
    panStyle:'flat',gauge:'24 ga',color:'#788990',colorName:'Zinc gray (study)'}));
  const roof=getPanelProfile('ms-200','roof');
@@ -4006,6 +4215,55 @@ function buildMetalProject(base,review,newId=()=>crypto.randomUUID()){
   part.planSource.openings.push({id:op.id,detail:row.source});
  }
  return parseProject(model);
+}
+
+// A supplier-deferred overhang can be updated without re-importing the
+// drawing. Keep the ridge, adjacent eaves, horizontal offsets and pitch fixed.
+// Do not reshape a plane that the user has subsequently redrawn.
+function roofReturn(state,part){
+ const record=part?.planSource?.southProjection;
+ if(!record||!part.roofFaceIds?.includes(record.faceId))return null;
+ const face=state.faces.find(f=>f.id===record.faceId);
+ if(!face||face.bearing!==180||face.covering||face.points.length!==9||face.pitch<=0||
+    face.edges.slice(0,5).join()!=='Eave,Rake,Eave,Rake,Eave'||face.edges[7]!=='Ridge')return null;
+ const pts=face.points.map(p=>project(p,state.origin));
+ const [a,b,c,d,e,f,j,g,h]=pts;
+ const same=(v,w)=>Math.abs(v-w)<.0001;
+ if(![b,e,f].every(p=>same(p.y,a.y))||!same(b.x,c.x)||!same(d.x,e.x)||!same(c.y,d.y)||
+    !same(f.x,j.x)||!same(f.x,g.x)||!same(g.y,h.y)||!same(h.x,a.x)||!(a.x<b.x&&b.x<e.x&&e.x<f.x&&g.y>a.y)||
+    Math.abs((b.y-c.y)/FT-record.depth)>.001)return null;
+ return {pts,face,record};
+}
+function canSetSouthDepth(state,part){
+ return Boolean(roofReturn(state,part));
+}
+function setSouthDepth(source,partId,depth){
+ const state=parseProject(source);
+ const part=state.building?.parts?.find(p=>p.id===partId);
+ const match=roofReturn(state,part);
+ if(!match)throw Error('The projection was edited. Check the roof shape in Plan.');
+ const {pts,face,record}=match;
+ const wallDepth=(pts[7].y-pts[0].y)/FT;
+ const eave=face.eave+(record.depth-depth)*face.pitch/12;
+ if(!Number.isFinite(depth)||depth<.01||depth>=wallDepth||eave<0)
+   throw Error('Enter a positive depth shorter than the roof run from the ridge to the wall.');
+ const notes=part.planSource.notes;
+ const i=notes.findIndex((s,j)=>j>2&&s.startsWith('South projection depth '));
+ if(i<0)throw Error('Missing roof dimension reference.');
+ const previous=notes[i],warning=notes[1];
+ for(const k of [2,3])face.points[k]=unproject({x:pts[k].x,y:pts[1].y-depth*FT},state.origin);
+ face.eave=eave;
+ record.depth=depth;record.confirmed=true;
+ const inches=Number((depth*12).toFixed(4)),ft=Math.floor(inches/12);
+ const size=ft+"'"+(inches%12?'-'+Number((inches%12).toFixed(4))+'"':'');
+ notes[i]='South projection depth '+size+' from user-entered supplier dimensions.';
+ notes[1]='South depth updated to '+size+'. Check canopy framing, openings and long roof runs.';
+ const quote=state.quote.notes;
+ state.quote.notes=quote.replace(previous,notes[i]).replace(warning,notes[1]);
+ if(!quote.includes(previous))state.quote.notes=(notes[i]+' '+state.quote.notes).slice(0,5000);
+ const next=parseProject(state);
+ if(!canSetSouthDepth(next,next.building.parts.find(p=>p.id===partId)))throw Error('Check projection geometry.');
+ return next;
 }
 
 async function readMetalDraft(doc,filename,step=()=>{}){
@@ -4037,8 +4295,13 @@ async function readMetalDraft(doc,filename,step=()=>{}){
  if(!doors.length)unresolved.push('No exterior doors could be matched to the schedule.');
  if(!count('Window'))unresolved.push('No glazed openings could be confirmed on the elevations.');
  if(skipped.length)unresolved.push(skipped.length+' opening candidates omitted. Check the marked positions and sizes.');
- const caution=unresolved[0]||'Check the projection, rough openings, canopy details and long roof runs before ordering.';
+ const pending=env.projection&&env.projection.status!=='printed';
+ const caution=pending?'South projection about '+dec(env.projection.depth)+' ft deep. '+(env.projection.status==='manufacturer'?'Confirm with the building manufacturer.':'Check the roof dimensions.')+' Review long roof runs.':
+  unresolved[0]||'Check rough openings, canopy framing and long roof runs before ordering.';
  const source='Floor sheet '+sheets.floor+' · roof sheet '+sheets.roof+' · elevation sheet '+sheets.elevation;
+ const fmt=n=>Number.isInteger(n)?n+'′':Math.floor(n)+'′ '+Number(((n%1)*12).toFixed(3))+'″';
+ const fitted=env.lower.filter(d=>d.dimensioned).map(d=>d.side+' '+fmt(d.length)+' × '+fmt(d.depth));
+ if(env.upper?.ceilingSheet)fitted.push('Upper L '+fmt(env.upper.depth)+' deep');
  const panels='Editable defaults · 18″ MS200 on warehouse roof, 16″ Board and Batten on warehouse walls and 12″ × 1½″ SmoothWall on office walls. Confirm gauges, pan finishes and colors.';
  const trim='Trim estimate covers ridge, rake and eave only. Allow separately for parapet caps, drainage, canopy fascia, fins, casings, soffits and flashings.';
  const blank='Lengths are continuous roof runs. Review runs above the panel limit for field forming or approved end laps. No splices or end allowances included.';
@@ -4046,19 +4309,20 @@ async function readMetalDraft(doc,filename,step=()=>{}){
   'Automatic draft · '+draft.faces.length+' roof planes · '+count('Window')+' windows · '+count('Door')+' doors · '+count('Garage door')+' garage doors',
   caution,
   'Warehouse '+shop+' × '+depth+' ft · office '+dec(width-shop)+' × '+officeDepth+' ft · main pitch '+pitch+'/12',
+  ...(fitted.length?['Canopies · '+fitted.join(' · ')]:[]),
   source,panels,blank,trim,
   'Ridge '+dec(ridgeY)+' ft from north. Office parapet '+dec(parapet)+' ft. Membrane and deck surfaces excluded from metal roofing.',
   ...(base?['Masonry starts at grade and extends '+Math.round(base*12)+' inches on the warehouse.']:[]),
   ...env.notes,...unresolved,...skipped.map(mark=>'Review omitted opening '+mark)
  ])].slice(0,60);
  review.quoteNotes=['Preliminary estimate. Verify at the site. '+source+'. '+review.notes[2]+'.',caution,
-  ...env.notes,panels,blank,trim].join(' ').slice(0,1900);
+  ...env.notes,panels,blank,trim].join(' ').slice(0,4500);
  buildMetalProject(createProjectState(),review);
  return {ready:review,newProject:true,notes:review.notes,openings:review.openings,
    values:{width,depth,wallHeight:parapet,roofType:'mixed',pitch}};
 }
 
-return {buildMetalProject,readMetalDraft};
+return {buildMetalProject,canSetSouthDepth,setSouthDepth,readMetalDraft};
 };
 factories["auto-building"]=function(){
 // This path accepts only displayed sheets. No model attachments, project
@@ -12274,6 +12538,11 @@ function parseProject(input){
      file:cleanText(ref.file,160), notes:ref.notes.map(note=>cleanText(note,500)),
      openings:ref.openings.map(row=>({id:cleanText(row.id,100),detail:cleanText(row.detail,240)}))
     };
+    const south=ref.southProjection;
+    if(south&&section.roofFaceIds?.includes(south.faceId)){
+     section.planSource.southProjection={faceId:south.faceId,depth:finite(south.depth,.01,1500,'south projection depth'),
+      confirmed:south.confirmed===true};
+    }
    }
    return section;
   })};
