@@ -1,5 +1,13 @@
 # Release record
 
+## Unified roof panel controls — December 21, 2026
+
+R3 · project format 15 unchanged. Roof panels now uses one inline editor for profile, pan, gauge, coverage, finish, maximum length and end allowance. Edits update the existing model and takeoff as they are made. Changing finish preserves the length override. Viewing a reference-only product leaves the installed roof unchanged. Custom profiles, existing color names, six classic colors, visibility, undo and wall catalog controls remain available. No change to the calculation formulas or the blank project start.
+
+**Checks.** Exercised the compiled controls with a simulated DOM in V8. Checked available roof profiles and widths, pan options, catalog and classic finishes, unsupported references, validation, custom settings, undo snapshots, save/reopen and the independent wall picker. A ten-sheet raster replay confirmed that changing and restoring coverage changed and restored roof quantities while wall quantities stayed fixed. Both generated pages use the same editor. Browser layout and touch behavior remain unverified because the Windows browser launcher was unavailable.
+
+**Recovery.** Restore the source modules, template, CSS and both generated pages from 1d2b313d552d3bc17315b7f6b69b3658540f9af1 together.
+
 ## Opening schedules and printed overhangs — December 21, 2026
 
 R3 · project format 15 unchanged. Local image analysis matches obscured floor openings to a ruled schedule and independent evidence from elevations. It recognizes double doors and transom heights and can correct a window span merged with a nearby corner. The review lists marks and sheet numbers. Conflicts, missing measurements and height adjustments retain review flags. Explicit stud-face notes and section dimensions are recorded separately. The roof perimeter and individual plane estimates remain based on the trace. No client files, saved design, lookup by name, remote recognition or new storage.

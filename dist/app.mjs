@@ -10,7 +10,7 @@ import {roofEdgeKey,connectedRoofs,FT,project,unproject,area,distance,validPolyg
 import {createProjectState,snapshotProject,parseProject,REPORT_EDGE_TYPES} from './project.mjs';
 import {REPORT_TYPES,buildReportHtml,reportLogoData,printDocument} from './report.mjs';
 import {setupWallPanelControls} from './wall-panel-controls.mjs';
-import {getPanelProfile,selectedPan} from './panel-catalog.mjs';
+import {getPanelProfile} from './panel-catalog.mjs';
 import {setupPanelCatalog} from './panel-catalog-controls.mjs';
 import {editWallFinishes} from './wall-finish-editor.mjs';
 import {setupWallEditor} from './wall-editor.mjs';
@@ -479,20 +479,24 @@ async function locateAddress(item){clearTimeout(suggestTimer);cancelOutline();co
  located={point,base:state,address:c.address,before:located?.base===state?located.before:state.address};
  state.address=c.address;$('#mapStatus').textContent=c.address;$('#address').value=c.address;renderSuggestions([]);startOutline()}catch(err){$('#searchResults').textContent=`${err.message}. You can still pan and zoom to the roof.`;setSearchOpen(true)}finally{if(serial===searchSerial)$('#searchBtn').disabled=false}}
 $('#address').addEventListener('input',e=>{clearTimeout(suggestTimer);const query=e.target.value.trim();suggestTimer=setTimeout(()=>requestSuggestions(query),250)});$('#address').addEventListener('keydown',e=>{const options=$$('#searchResults button');if(e.key==='ArrowDown'&&options.length){e.preventDefault();options[0].focus()}if(e.key==='Escape')renderSuggestions([])});$('#searchResults').addEventListener('keydown',e=>{const options=$$('#searchResults button'),at=options.indexOf(document.activeElement);if(e.key==='ArrowDown'){e.preventDefault();options[(at+1)%options.length]?.focus()}if(e.key==='ArrowUp'){e.preventDefault();(at<=0?$('#address'):options[at-1]).focus()}if(e.key==='Escape'){renderSuggestions([]);$('#address').focus()}});$('#searchForm').onsubmit=e=>{e.preventDefault();const query=$('#address').value.trim();if(query)locateAddress(suggestions.find(s=>s.text===query)||{text:query})};document.addEventListener('click',e=>{if(!$('#searchForm').contains(e.target)&&!$('#searchResults').contains(e.target))setSearchOpen(false)});
-function settingsToUI(){const s=state.settings;$('#groupPanelLengths').checked=s.groupPanelLengths===true;const standard=[12,16,18,20,32,34,36].includes(s.width);$('#panelWidth').value=standard?String(s.width):'custom';$('#customWidth').value=s.width;$('#customWidthRow').hidden=standard;$('#maxLength').value=s.maxLength;$('#allowance').value=s.allowance;if(![...$('#panelColor').options].some(option=>option.value===s.color))$('#panelColor').add(new Option(state.materials.colorName||'Custom color',s.color));$('#panelColor').value=s.color;$('#autoSnap').checked=s.autoSnap!==false;$('#gridSnap').checked=s.gridSnap!==false;$('#snapTolerance').value=s.snapTolerance??6;$('#snapToleranceValue').textContent=`${num(s.snapTolerance??6,1)} in`;$('#panelType').value=state.materials.panelType;$('#gauge').value=[...$('#gauge').options].some(option=>option.value===state.materials.gauge)?state.materials.gauge:'Custom';$('#showPanels').checked=Boolean(state.ui.showPanels);roofCatalog?.sync();wallCatalog?.sync();wallPanelControls?.sync()}
+function settingsToUI(){
+ const s=state.settings;
+ $('#groupPanelLengths').checked=s.groupPanelLengths===true;
+ $('#autoSnap').checked=s.autoSnap!==false;
+ $('#gridSnap').checked=s.gridSnap!==false;
+ $('#snapTolerance').value=s.snapTolerance??6;
+ $('#snapToleranceValue').textContent=num(s.snapTolerance??6,1)+' in';
+ $('#showPanels').checked=Boolean(state.ui.showPanels);
+ roofCatalog?.sync();
+ wallCatalog?.sync();
+ wallPanelControls?.sync();
+}
 $('#groupPanelLengths').onchange = event => {
  checkpoint();
  state.settings.groupPanelLengths = event.target.checked;
  render();
 };
-function changeSettings(){const width=$('#panelWidth').value==='custom'?+$('#customWidth').value:+$('#panelWidth').value,max=+$('#maxLength').value,allow=+$('#allowance').value;if(!(width>=1&&width<=120&&max>=1&&max<=200&&allow>=0&&allow<=48))return toast('Check the width, length, and allowance limits.');checkpoint();state.settings={...state.settings,width,maxLength:max,allowance:allow,color:$('#panelColor').value};const currentProfile=getPanelProfile(state.settings.profileId,'roof');
- if(currentProfile&&!currentProfile.widths.includes(width)){delete state.settings.profileId;delete state.settings.panStyle;}
- else if(currentProfile&&state.settings.panStyle){
-  const pan=selectedPan(currentProfile,width,state.settings.panStyle);
-  if(pan)state.settings.panStyle=pan.id;
- }
- state.materials.colorName=$('#panelColor').selectedOptions[0]?.textContent||'Custom color';roofCatalog?.sync();$('#customWidthRow').hidden=$('#panelWidth').value!=='custom';render()}
-for(const id of ['panelWidth','customWidth','maxLength','allowance','panelColor'])$('#'+id).onchange=changeSettings;for(const [id,key]of [['panelType','panelType'],['gauge','gauge']])$('#'+id).onchange=e=>{checkpoint();state.materials[key]=String(e.target.value).slice(0,key==='panelType'?80:30);if(key==='panelType'){delete state.settings.profileId;delete state.settings.panStyle;roofCatalog?.sync()}render()};$('#showPanels').onchange=e=>{checkpoint();state.ui.showPanels=e.target.checked;render()};
+$('#showPanels').onchange=e=>{checkpoint();state.ui.showPanels=e.target.checked;render()};
 $('#snapTolerance').oninput=e=>$('#snapToleranceValue').textContent=`${num(+e.target.value,1)} in`;$('#snapTolerance').onchange=e=>{checkpoint();state.settings.snapTolerance=+e.target.value;if(state.settings.autoSnap!==false)solveConnected(true);render()};$('#autoSnap').onchange=e=>{checkpoint();state.settings.autoSnap=e.target.checked;clearSnapPreview();if(e.target.checked)solveConnected(true);render()};$('#gridSnap').onchange=e=>{checkpoint();state.settings.gridSnap=e.target.checked;clearSnapPreview();render();toast(e.target.checked?'Recommended 1 ft grid snapping enabled.':'Grid recommendations off; roof geometry snapping stays available.')};$('#snapJunctions').onclick=()=>{checkpoint();const result=solvePlaneJunctions(state.faces,state.origin,{fixedFaceId:selected,snapTolerance:(state.settings.snapTolerance??6)/12*FT});if(!result.changed)history.pop();render();updateEditor();toast([...result.report,...result.vertexReport].some(j=>j.status!=='aligned')?'Some named plane junctions exceed the safe correction limit and remain highlighted.':result.changed?'Connected roof junctions reconciled from their pitch equations.':'Shared junctions are already aligned.')};
 async function setView(mode){if(mode!=='map'&&tool==='auto')setTool('pan');view=mode;state.ui.view=mode;$('.workspace').classList.toggle('three-mode',mode==='three');$('#map').hidden=mode==='three';$('#three').hidden=mode!=='three';$('#threeTip').hidden=mode!=='three';$('#lock').hidden=mode==='three';for(const [id,m]of [['mapView','map'],['planView','plan'],['threeView','three']])$('#'+id).classList.toggle('active',mode===m);if(mode==='three'){if(map.hasLayer(tiles))map.removeLayer(tiles);await render3D(true)}else{setInspectMode(false);map.invalidateSize();if(mode==='plan'){if(map.hasLayer(tiles))map.removeLayer(tiles);$('#map').classList.add('plan-mode')}else{if(!map.hasLayer(tiles))tiles.addTo(map);$('#map').classList.remove('plan-mode')}render()}}
 $('#mapView').onclick=()=>setView('map');$('#planView').onclick=()=>setView('plan');$('#threeView').onclick=()=>setView('three');
@@ -517,15 +521,26 @@ $('#zoomOut3d').onclick=()=>viewer?.zoomBy?.(1/.65);
 $('#reset3d').onclick=()=>{setInspectMode(false);viewer?.resetCamera?.();};
 $('#three').addEventListener('panel-focus-used',()=>setInspectMode(false));
 
-roofCatalog=setupPanelCatalog({host:$('#panelSettings'),surface:'roof',getCurrent:()=>({...state.settings,colorName:state.materials.colorName}),
- onApply({profile,width,color,colorName,panStyle}){
+roofCatalog=setupPanelCatalog({
+ host:$('#panelSettings'),surface:'roof',
+ getCurrent:()=>({...state.settings,panelType:state.materials.panelType,gauge:state.materials.gauge,colorName:state.materials.colorName}),
+ onInvalid:toast,
+ onApply({profile,panelType,width,panStyle,color,colorName,gauge,maxLength,allowance}){
   checkpoint();
-  Object.assign(state.settings,{profileId:profile?.id||'',panStyle,width,color});
-  if(profile?.maxLength)state.settings.maxLength=profile.maxLength;
-  if(profile)state.materials.panelType=profile.name;
-  state.materials.colorName=colorName;
-  state.ui.showPanels=true;
-  settingsToUI();goStep(5);if(view!=='three')void setView('three');
+  Object.assign(state.settings,{width,color,maxLength,allowance});
+  if(profile)state.settings.profileId=profile.id;else delete state.settings.profileId;
+  if(panStyle)state.settings.panStyle=panStyle;else delete state.settings.panStyle;
+  Object.assign(state.materials,{panelType,gauge,colorName});
+  render();
+ },
+ onView(){
+  if(!state.ui.showPanels){
+   checkpoint();
+   state.ui.showPanels=true;
+   $('#showPanels').checked=true;
+  }
+  goStep(5);
+  if(view!=='three')void setView('three');
  }
 });
 wallCatalog=setupPanelCatalog({host:$('#wallPanelSetup').closest('section'),surface:'wall',getCurrent:()=>({width:36,...state.wallPanels}),
