@@ -5,6 +5,8 @@ import {scanPosts} from './scan-posts.mjs';
 import {scanScale,readSlopeMarks} from './scan-symbols.mjs';
 import {elevationBands,elevationChoices,readElevation,orientViews} from './scan-elevations.mjs';
 import {roofGraph,fitRoofHeights} from './scan-exterior.mjs';
+import {measureOverhangs,roofRegistration} from './scan-overhangs.mjs';
+import {scanChimneys,fitChimneys} from './scan-chimneys.mjs';
 
 export function grayScan({width,height,data}){
  const d=new Uint8Array(width*height);
@@ -34,6 +36,7 @@ export async function readScanSet(index,choice,render,onProgress){
  const rings=scanFaces(roof,outline);
  if(rings.length<2||rings.length>64||rings.some(r=>!r.hatch))return null;
  const marks=readSlopeMarks(roof,rings);
+ const squares=scanChimneys(roof,outline,rf);
  roof=null;
  if(marks.some(a=>!a))return null;
  onProgress('Tracing the floor plan and checking the exterior wall openings…');
@@ -49,7 +52,12 @@ export async function readScanSet(index,choice,render,onProgress){
  const floorPoint=p=>({x:(p.x-floorBox.x)*ff,y:(floorBox.y-p.y)*ff});
  const points=result.points.map(floorPoint);
  const posts=scanPosts(floor,result.points,ff).map(p=>({...floorPoint(p),width:p.width*ff}));
- const graph=roofGraph(rings,marks,p=>({x:(p.x-roofBox.x)*rf-dx,y:(roofBox.y-p.y)*rf-dy}));
+ let shift={x:0,y:0};
+ const roofPoint=p=>({x:(p.x-roofBox.x)*rf-dx+shift.x,y:(roofBox.y-p.y)*rf-dy+shift.y});
+ let graph=roofGraph(rings,marks,roofPoint);
+ if(!graph)return null;
+ shift=roofRegistration(graph,points);
+ if(shift.x||shift.y)graph=roofGraph(rings,marks,roofPoint);
  if(!graph)return null;
  onProgress('Matching front, rear and side elevations with the traced roof…');
  const bands=elevationChoices(index,width,depth,floorScale),views=[];
@@ -70,7 +78,10 @@ export async function readScanSet(index,choice,render,onProgress){
  if(!fit||!fit.measured)return null;
  const openings=scanOpenings(floor,result.points,ff,views);
  if(!openings.length||openings.length>200)return null;
+ onProgress('Measuring overhangs and matching roof penetrations to elevations…');
+ const overhangs=measureOverhangs(graph,points,posts);
+ const chimneys=fitChimneys(squares,roofPoint,graph,views,width,depth,{floor,ff,floorBox});
  for(const view of views)delete view.image;
- return {graph,points,posts,openings,views,width,depth,anchor:fit.anchor,source:{floor:fs.number,roof:rs.number}};
+ return {graph,points,posts,openings,views,width,depth,overhangs,chimneys,anchor:fit.anchor,source:{floor:fs.number,roof:rs.number}};
 }
 

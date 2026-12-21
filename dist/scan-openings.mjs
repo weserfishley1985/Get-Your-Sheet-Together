@@ -103,11 +103,40 @@ export function scanOpenings(image,points,feetPerPixel,elevations=[]){
    if(offset+width>span+1e-6||Math.abs(offset+width/2-center)>.14)continue;
    // The floor sheet alone does not establish sill and header elevations.
    const height=kind==='Window'?5:kind==='Garage door'?8:7;
-   rows.push({wallIndex,kind,offset,width,height,sill:kind==='Window'?3:0});
+   rows.push({wallIndex,kind,offset,width,height,sill:kind==='Window'?3:0,source:'Default height',confidence:'low'});
    prior=offset+width;
   }
  }
- return measuredOpenings(rows,points,feetPerPixel,winding,elevations);
+ return measuredOpenings(rows,points,feetPerPixel,winding,elevations,image);
+}
+
+const nominal=v=>Math.round(v*6)/6;
+const median=values=>values.sort((a,b)=>a-b)[Math.floor(values.length/2)]||0;
+
+// Separate full-width rails from isolated text strokes. Collapse a thick
+// line to its darkest row so frame thickness doesn't add to the height.
+function rails({image:{width:w,height:h,data}},a,b,floor,scale,low,high){
+ const lines=[];
+ let prev=-Infinity;
+ for(let z=Math.round(low*scale);z<=high*scale;z++){
+  const y=floor-z;
+  if(y<0||y>=h)continue;
+  let ink=0,count=0;
+  for(let k=y*w+a;k<=y*w+b;k++){
+   if(data[k]<160)count++;
+   ink+=Math.max(0,160-data[k]);
+  }
+  const coverage=count/(b-a+1);
+  if(coverage<.68)continue;
+  const hit={z:z/scale,coverage,ink};
+  if(prev+1<z)lines.push({...hit,low:hit.z,high:hit.z});
+  else{
+   const current=lines.at(-1);current.high=hit.z;
+   if(ink>current.ink)Object.assign(current,hit);
+  }
+  prev=z;
+ }
+ return lines;
 }
 
 // Match the visible jambs in each projected elevation. A vertical pair
@@ -152,8 +181,8 @@ function elevationHeight(e,center,width,kind){
  if(!best)return null;
  // Look for a separate transom over a matched frame. A horizontal
  // trim or eave alone cannot provide the two continuing jambs.
- const {a,b,sill}=best;
- let {head}=best;
+ const {a,b}=best;
+ let {head,sill}=best;
  if(!door){
   let count=0,paired=0,top=0;
   for(let z=Math.round((head+.35)*scale);z<=Math.min((head+3.2)*scale,floor);z++){
@@ -171,10 +200,100 @@ function elevationHeight(e,center,width,kind){
   }
   if(top>head&&top<=11.5)head=top;
  }
- return {sill,head};
+ const lines=rails(e,a,b,floor,scale,sill-.16,head+.26);
+ const at=(z,tol)=>lines.filter(l=>Math.abs(l.z-z)<=tol).sort((a,b)=>b.ink-a.ink)[0];
+ const lower=at(sill,.1),upper=at(head,.24);
+ let leaf,transom=false;
+ if(door){
+  // The inside line of a double header is the top of the opening.
+  // A second, lower pair may mark the top of a door under a transom.
+  if(lower)sill=lower.high-lower.low<.15?lower.high:lower.z;
+  const close=lines.filter(l=>l.z<=head+.04&&l.z>=head-.29);
+  if(close.length)head=close[0].high-close[0].low<.15?close[0].low:close[0].z;
+  if(kind==='Door'){
+   const divider=lines.find(l=>l.z-sill>=6&&l.coverage>.9&&head-l.z>.85&&head-l.z<3&&
+    lines.some(r=>r.z-l.z>.1&&r.z-l.z<.35&&r.coverage>.85));
+   if(divider){leaf=nominal(divider.z-sill);transom=true;}
+  }
+ }else if(head>best.head){
+  transom=true;
+  // A detached transom may have its own frame above a wide mullion.
+  // Measure the two units separately if both frame limits are visible.
+  const bottom=lines.find(r=>r.z>best.head+.18&&r.z<best.head+.45);
+  const cap=lines.filter(r=>r.z>=head-.08&&r.z<=head+.24).at(-1);
+  if(cap&&bottom){
+   const extra=cap.z-bottom.z;
+   const main=best.head-sill;
+   const sash=Math.abs(main-Math.round(main*2)/2)<.1?Math.round(main*2)/2:nominal(main);
+   const height=sash+nominal(extra);
+   if(extra>1){
+    // A single cap stroke can be an occluding canopy. In that case
+    // retain the observed combined height, registered to the cap.
+    const paired=lines.some(r=>cap.z-r.z>.1&&cap.z-r.z<.26);
+    const measured=nominal(head-sill);
+    sill=cap.z-(paired&&Math.abs(height-measured)<.26?height:measured);
+    head=cap.z;
+   }
+  }
+ }else if(lower&&upper&&Math.abs(upper.z-head)<.06){
+  sill=lower.z;head=upper.z;
+ }
+ const confidence=lower&&upper&&Math.abs(b-a-width)<.25*scale?'high':'medium';
+ // Keep the center of the threshold stroke as a datum for adjoining
+ // openings. Its inside edge above is only for this door's clearance.
+ return {sill,head,leaf,transom,confidence,threshold:lower?.z??sill};
 }
 
-function measuredOpenings(rows,points,feetPerPixel,winding,elevations){
+// Resolve equal-width windows with different heights using the boxed
+// mark printed beside each opening. Compare only within this drawing.
+// The label need not be transcribed and no font samples are stored.
+function windowMark({width:w,height:h,data},x,y,scale){
+ if(scale<15||scale>85)return null;
+ const margin=Math.ceil(2.5*scale),bars=[];
+ for(let j=Math.max(1,y-margin);j<=Math.min(h-1,y+margin);j++){
+  for(let k=Math.max(1,x-margin);k<=Math.min(w-2,x+margin);k++){
+   if(data[j*w+k]>=152)continue;
+   const a=k;
+   while(k<w&&data[j*w+k]<152)k++;
+   if(k-a>scale*.56&&k-a<scale*1.03)bars.push({y:j,a,b:k-1});
+  }
+  if(bars.length>120)return null;
+ }
+ let best;
+ for(const a of bars)for(const b of bars){
+  const dy=b.y-a.y;
+  if(dy<=0||Math.abs(dy-(a.b-a.a+1))>.15*scale||
+    Math.abs(a.a-b.a)>.1*scale||Math.abs(a.b-b.b)>.1*scale)continue;
+  const l=Math.round((a.a+b.a)/2)+1,r=Math.round((a.b+b.b)/2)-1;
+  let covered=0;
+  for(let j=a.y;j<=b.y;j++){
+   for(const k of [j*w+l,j*w+r])if(Math.min(data[k-1],data[k],data[k+1])<170)covered++;
+  }
+  if(covered<1.64*dy)continue;
+  const cost=Math.hypot((l+r)/2-x,(a.y+b.y)/2-y)/scale-covered/dy;
+  if(!best||cost<best.cost)best={l,r,t:a.y,b:b.y,cost};
+ }
+ if(!best)return null;
+ const {l,r,t,b}=best,mx=Math.floor((r-l)*.14),my=Math.floor((b-t)*.14);
+ const pixels=[];
+ let x0=r,x1=l,y0=b,y1=t;
+ for(let j=t+my;j<=b-my;j++)for(let i=l+mx;i<=r-mx;i++){
+  if(data[j*w+i]>=153)continue;
+  x0=Math.min(x0,i);x1=Math.max(x1,i);y0=Math.min(y0,j);y1=Math.max(y1,j);
+  pixels.push([i,j]);
+ }
+ if(x1-x0<scale*.12||y1-y0<scale*.17||pixels.length>(r-l)*(b-t)*.36)return null;
+ const mark=[];
+ for(let j=0;j<7;j++)for(let i=0;i<7;i++){
+  const px=x0+(x1-x0)*i/6,py=y0+(y1-y0)*j/6;
+  let nearest=Infinity;
+  for(const [x,y] of pixels)nearest=Math.min(nearest,(x-px)**2+(y-py)**2);
+  mark.push(Math.max(0,1-Math.sqrt(nearest)/(.086*scale)));
+ }
+ return mark;
+}
+
+function measuredOpenings(rows,points,feetPerPixel,winding,elevations,image){
  if(!Array.isArray(elevations)||!elevations.length)return rows;
  const usable=elevations.slice(0,12).filter(f=>f?.image?.data&&f.image.data.length===f.image.width*f.image.height&&
    [f.x0,f.x1,f.y,f.y1??f.y,f.feetPerPixel].every(Number.isFinite)&&f.x0>=0&&f.x0<f.x1&&f.x1<=f.image.width&&
@@ -190,37 +309,92 @@ function measuredOpenings(rows,points,feetPerPixel,winding,elevations){
   const side=vertical?(dy*winding>0?'right':'left'):(dx*winding>0?'rear':'front');
   const e=usable.find(f=>f.side===side);
   if(!e)continue;
-  budget-=40/(e.feetPerPixel**2);
+  budget-=(40+16*row.width)/(e.feetPerPixel**2);
   if(budget<0)break;
   const t=(row.offset+row.width/2)/(feetPerPixel*length);
   const u=vertical?(a.y+dy*t-y0)/h:(a.x+dx*t-x0)/w;
   const center=e.x0+(e.x1-e.x0)*(side==='rear'||side==='right'?1-u:u);
   const width=row.width*Math.abs(vertical?dy:dx)/length/e.feetPerPixel;
   const estimate=elevationHeight(e,center,width,row.kind);
-  if(estimate)matches.set(row,{...estimate,side});
+  if(estimate)matches.set(row,{...estimate,side,sheet:e.number,datum:e.openingDatum,station:center*e.feetPerPixel});
  }
- const median=values=>values.sort((a,b)=>a-b)[Math.floor(values.length/2)]||0;
- const nominal=v=>Math.round(v*6)/6;
- const observed=[];
+ const observed=[],leaves=[];
  for(const [row,hit] of matches){
   const window=row.kind==='Window';
   // Door thresholds help distinguish a porch line from finished floor.
   // A sunken garage does not shift adjacent window sills.
   const thresholds=[];
-  for(const [door,pair] of matches)if(door.kind==='Door'&&pair.side===hit.side&&Math.abs(pair.sill)<.55)thresholds.push(pair.sill);
-  row.sill=window?nominal(Math.max(0,hit.sill-median(thresholds))):0;
+  for(const [door,pair] of matches)if(door.kind==='Door'&&pair.side===hit.side&&Math.abs(pair.threshold)<.55)thresholds.push(pair.threshold);
+  const datum=thresholds.length?median(thresholds):hit.datum||0;
+  row.sill=window?nominal(Math.max(0,hit.sill-datum)):0;
   row.height=nominal(hit.head-hit.sill);
+  row.source='Elevation'+(hit.sheet?' · sheet '+hit.sheet:'')+(hit.transom?' · transom included':'');
+  row.confidence=hit.confidence;
+  if(hit.sheet)row.sheet=hit.sheet;
+  if(hit.leaf)leaves.push(hit.leaf);
+  if(!window&&hit.sill<-.55){
+   // An adjacent vehicle bay can establish the lowered slab more
+   // reliably than the end of a vertical trim line at the entry steps.
+   const slab=[];
+   for(const [bay,m] of matches)if(bay.kind==='Garage door'&&m.side===hit.side&&m.threshold<-.55)slab.push(m.threshold);
+   if(slab.length>=2&&Math.abs(median(slab)-hit.sill)<.75){
+    row.height=nominal(hit.head-median(slab));
+    row.confidence='medium';row.source+=' · lower slab';
+   }
+  }
   observed.push(row);
  }
- // A side return may be hidden by a projecting wing. Infer only from
- // repeated, matching window sizes that agree on both vertical dimensions.
- for(const row of rows)if(!matches.has(row)){
-  const peers=observed.filter(p=>p.kind===row.kind&&p.width===row.width);
-  if(row.kind==='Window'&&peers.length>=2){
-   const sill=median(peers.map(p=>p.sill)),height=median(peers.map(p=>p.height));
-   if(peers.every(p=>Math.abs(p.height-height)<.5&&Math.abs(p.sill-sill)<.5)){
-    row.sill=sill;row.height=height;
+ // Suppress line-thickness jitter in a bank of repeated openings.
+ // Follow nearby windows around the angled sides of a bay only when
+ // their projected elevations and measured opening sizes agree.
+ for(const row of observed){
+  const a=matches.get(row);
+  const group=observed.filter(p=>{
+   const b=matches.get(p);
+   return p.kind===row.kind&&p.width===row.width&&a.side===b.side&&a.transom===b.transom&&
+     (p.wallIndex===row.wallIndex||row.kind==='Window'&&Math.abs(a.station-b.station)<4*row.width);
+  });
+  if(group.length<3)continue;
+  const height=median(group.map(p=>p.height)),sill=median(group.map(p=>p.sill));
+  if(group.every(p=>Math.abs(p.sill-sill)<.18&&Math.abs(p.height-height)<.18)){
+   if(row.height!==height||row.sill!==sill){
+    row.confidence='medium';row.source+=' · aligned bank';
+    row.height=height;row.sill=sill;
    }
+  }
+ }
+ const marks=new Map();
+ const mark=row=>{
+  if(!marks.has(row)){
+   if(marks.size>=100)return null;
+   const a=points[row.wallIndex],b=points[(row.wallIndex+1)%points.length];
+   const z=(row.offset+row.width/2)/(feetPerPixel*Math.hypot(b.x-a.x,b.y-a.y));
+   marks.set(row,windowMark(image,Math.round(a.x+(b.x-a.x)*z),Math.round(a.y+(b.y-a.y)*z),1/feetPerPixel));
+  }
+  return marks.get(row);
+ };
+ // A projecting wing may hide a side return. Infer from peers only
+ // when at least two visible examples agree on both vertical dimensions.
+ for(const row of rows)if(!matches.has(row)){
+  if(row.kind==='Door'&&leaves.length>=2&&Math.max(...leaves)-Math.min(...leaves)<.3){
+   row.height=median(leaves);row.source='Repeated door rails';
+  }
+  if(row.kind!=='Window')continue;
+  let peers=observed.filter(p=>p.kind===row.kind&&p.width===row.width);
+  if(peers.length<2)continue;
+  const agree=()=>peers.every(p=>Math.abs(p.height-peers[0].height)<.5&&Math.abs(p.sill-peers[0].sill)<.5);
+  const simple=agree();
+  if(!simple){
+   const target=mark(row);
+   if(!target)continue;
+   peers=peers.filter(p=>{
+    const other=mark(p);
+    return other&&target.reduce((s,v,i)=>s+(v-other[i])**2,0)/target.length<.27**2;
+   });
+  }
+  if(peers.length>=2&&agree()){
+   row.sill=median(peers.map(p=>p.sill));row.height=median(peers.map(p=>p.height));
+   row.source=simple?'Matching windows':'Matching window marks';
   }
  }
  return rows;

@@ -137,12 +137,12 @@ function within(p,ring){
  }
  return odd;
 }
-export function readSlopeMarks(image,rings){
+function slopePass(image,rings,limit){
  const {data:g,width:w}=image;
  // The recurring run of the pitch symbols is the same physical length
  // across a sheet. Vote across separate roof planes to reject text strokes.
  const byFace=rings.map(()=>[]),votes=new Map();
- for(const a of findMarks(image)){
+ for(const a of findMarks(image,limit)){
   if(a.score<.56)continue;
   const center={x:a.x+a.len/2,y:a.y+a.H*.35};
   const index=rings.findIndex(r=>within(center,r));
@@ -160,7 +160,7 @@ export function readSlopeMarks(image,rings){
   const hits=list.filter(a=>Math.abs(a.len-run)<=Math.max(3,run*.1));
   if(!hits.length)return null;
   const best=hits.sort((a,b)=>b.score-a.score)[0];
-  if(hits.some(a=>Math.abs(a.x-best.x)>run||Math.abs(a.y-best.y)>run))return null;
+  if(hits.some(a=>Math.abs(a.x-best.x)>run||Math.abs(a.y-best.y)>run))return false;
   const ratio=12*(Math.max(...hits.map(a=>a.H))-2)/(run-2);
   const rise=hits.reduce((s,a)=>s+a.rise,0)/hits.length;
   const pitch=Math.round(.55*rise+.45*ratio);
@@ -168,3 +168,19 @@ export function readSlopeMarks(image,rings){
  });
 }
 
+
+// A light hatch can connect to one pitch triangle at the normal cutoff.
+// Only recover an absent symbol if two darker passes locate the same
+// triangle and agree on both pitch and orientation. Keep conflicts blank.
+export function readSlopeMarks(image,rings){
+ const primary=slopePass(image,rings,150);
+ if(primary.includes(null)&&primary.filter(Boolean).length>=Math.max(2,rings.length/2)){
+  const a=slopePass(image,rings,135),b=slopePass(image,rings,125);
+  for(let i=0;i<primary.length;i++){
+   if(primary[i]!==null||!a[i]||!b[i])continue;
+   if(a[i].pitch===b[i].pitch&&a[i].side===b[i].side&&
+      Math.hypot(a[i].x-b[i].x,a[i].y-b[i].y)<=3)primary[i]=a[i];
+  }
+ }
+ return primary.map(m=>m||null);
+}

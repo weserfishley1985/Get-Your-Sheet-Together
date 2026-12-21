@@ -1,6 +1,7 @@
 import {getPanelProfile,selectedPan} from './panel-catalog.mjs';
 import {wallPanelLayout} from './wall-panels.mjs';
 import {showWallCutSheets} from './wall-cut-sheet.mjs';
+import {chimneyGroups,penetrationCuts} from './chimney-geometry.mjs';
 
 const escapeText = s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ftIn = inches=>Math.floor(inches/12)+'′ '+inches%12+'″';
@@ -16,27 +17,29 @@ function ranges(numbers){
 }
 
 // Each surface owns its order lengths. Never combine planes or walls with the same name.
-function groupSurface(surface,wall){
+function groupSurface(surface,wall,cuts){
  const groups=new Map();
  for(const p of surface.panels){
   const inches=Math.round(p.length*12);
-  if(!groups.has(inches))groups.set(inches,{inches,qty:0,numbers:[],withOpenings:0,review:false,oversize:false});
-  const group=groups.get(inches);
+  const chimney=cuts?.get(p)?.join(', ');
+  const key=chimney?inches+' / '+chimney:inches;
+  if(!groups.has(key))groups.set(key,{inches,qty:0,numbers:[],withOpenings:0,review:false,oversize:false,...(chimney?{chimney}:{})});
+  const group=groups.get(key);
   group.qty++;
   group.numbers.push(wall?p.stripNumber:p.index);
-  if(p.cutouts?.length&&!surface.infill)group.withOpenings++;
+  if(chimney||p.cutouts?.length&&!surface.infill)group.withOpenings++;
   group.oversize ||= !!p.oversize;
   group.review ||= !!(p.cutReview||surface.cutReview);
  }
  return [...groups.values()].map(g=>({...g,numbers:ranges(g.numbers)}));
 }
-function section(kind,settings,rows,materials){
+function section(kind,settings,rows,materials,cuts){
  const wall=kind==='wall';
  const profile=getPanelProfile(settings.profileId,kind);
  const name=profile?.name||(wall?'Wall siding':materials.panelType);
  const pan=selectedPan(profile,settings.width,settings.panStyle)?.label;
  const surfaces=rows.map(r=>{
-  const groups=groupSurface(r,wall);
+  const groups=groupSurface(r,wall,cuts);
   return {name:wall?r.name:r.face.name,id:wall?r.id:r.face.id,groups,qty:sum(groups),review:!!r.cutReview,
    ...(r.finish?{masonryArea:r.masonryArea,base:r.finish.height}:{}),...(r.infill?{infill:true}:r.baseHeight?{raised:r.baseHeight}:{})};
  });
@@ -45,9 +48,11 @@ function section(kind,settings,rows,materials){
 }
 export function panelSchedule(state,summary){
  const layout=wallPanelLayout(state);
- const roof=section('roof',state.settings,summary.rows,state.materials);
+ const chimneys=chimneyGroups(state);
+ const roof=section('roof',state.settings,summary.rows,state.materials,chimneys.length?penetrationCuts(state,summary):null);
  const wall=section('wall',layout.settings,layout.rows,state.materials);
- return {roof,wall,layout,total:roof.qty+wall.qty,matched:!!state.settings.groupPanelLengths};
+ return {roof,wall,layout,total:roof.qty+wall.qty,matched:!!state.settings.groupPanelLengths,
+  ...(chimneys.length?{chimneys:chimneys.map(({id,footprint})=>({id,footprint}))}:{})};
 }
 function csvCell(value){
  const text=String(value??'');
@@ -57,7 +62,7 @@ export function cutListCsv(schedule){
  const rows=['Plane or wall,Coverage width (in),Length (ft),Quantity,Status,Section,Profile,Gauge,Pan,Finish,Order length (in),Panel numbers,Panels with opening cuts,End allowance (in),Max length (ft),Basis'];
  for(const s of [schedule.roof,schedule.wall]){
   for(const surface of s.surfaces)for(const g of surface.groups){
-   const status=[g.oversize?'EXCEEDS MAX LENGTH':'',g.review?'REVIEW WALL GEOMETRY':'','FIELD VERIFY'].filter(Boolean).join(' / ');
+   const status=[g.oversize?'EXCEEDS MAX LENGTH':'',g.review?'REVIEW WALL GEOMETRY':'',g.chimney?'CHIMNEY '+g.chimney+' - FULL BLANK, VERIFY FLASHING AND FIELD CUT':'','FIELD VERIFY'].filter(Boolean).join(' / ');
    const basis=surface.infill?'Gable infill. Verify top and lower roof slope cuts.':surface.raised&&!(surface.base>surface.raised)?'Raised wall. Measure opening cuts from '+surface.raised+' ft above floor.':surface.base?'Siding begins '+surface.base+' ft above floor at masonry. Measure opening cuts from there.':s.kind==='wall'?'Full-height blank. See wall cut sheets for top cuts and openings.':'Sloped roof blank.';
    rows.push([csvCell(surface.name),s.settings.width,(g.inches/12).toFixed(4),g.qty,csvCell(status),csvCell(s.label),
     csvCell(s.name),csvCell(s.gauge),csvCell(s.pan),csvCell(s.finish),g.inches,csvCell(g.numbers),g.withOpenings,
@@ -72,7 +77,7 @@ function tableHead(s){
   '<p class="cl-spec">'+escapeText(spec)+'</p><p>'+s.settings.width+'″ coverage · '+s.settings.maxLength+' ft limit · '+s.settings.allowance+'″ end allowance</p>';
 }
 function tableRow(g,first,wall){
- const warnings=[g.oversize?'Over length limit':'',g.review?'Review wall geometry':''].filter(Boolean);
+ const warnings=[g.oversize?'Over length limit':'',g.review?'Review wall geometry':'',g.chimney?'Chimney '+g.chimney+' · panels '+g.numbers:''].filter(Boolean);
  const check=warnings.join(' · ') || (wall?(g.withOpenings?g.withOpenings+' with openings':'No openings'):'Within limit');
  return '<tr><th scope="row">'+escapeText(first)+'</th><td>'+ftIn(g.inches)+'</td><td>'+g.qty+'</td><td'+
   (warnings.length?' class="cl-warn"':'')+'>'+check+'</td></tr>';
@@ -103,7 +108,7 @@ export function showPanelCutList({state,schedule,showDialog,exportCuts,exportCut
   filters.map(([key,label,qty])=>'<button data-section="'+key+'" aria-pressed="'+(key==='all')+'">'+label+' <b>'+qty+'</b></button>').join('')+
   '</div><div class="cl-files"><button class="cl-export">Export all CSV</button>'+
   (exportCutsPdf&&total?'<button class="cl-pdf">All cuts PDF</button>':'')+'</div></div>'+
-  (roof.qty?'<section class="cl-roof">'+tableHead(roof)+cutTable(roof)+'</section>':'')+
+  (roof.qty?'<section class="cl-roof">'+tableHead(roof)+(schedule.chimneys?'<p class="cl-warn">Chimney crossings use full blanks. Verify opening size, flashing and clearances before cutting.</p>':'')+cutTable(roof)+'</section>':'')+
   (wall.qty||layout.masonryArea?'<section class="cl-walls">'+tableHead(wall)+
    (layout.masonryArea?'<p class="cl-spec">'+layout.area.toFixed(1)+' ft² net siding · '+layout.masonryArea.toFixed(1)+' ft² masonry excluded</p>':'')+
    '<p>Blanks start at the wall base or top of masonry. Check sloped edges, doors and windows on the cut sheets.</p>'+warning+wallPicker+walls+'</section>':'')+

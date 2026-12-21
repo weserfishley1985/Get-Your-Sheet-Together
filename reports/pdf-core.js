@@ -207,6 +207,7 @@ async function buildProjectFile(input,mode,includePlans,progress){
    for(const p of r.panels)polygon(p.polygon.map(xy),null,r.face.independent?'#6caaa3':'#86aabd',.42);
    polygon(points,null,C.navy,.9);
   }
+  for(const chase of schedule.chimneys||[])polygon(chase.footprint.map(xy),'#d69256',C.navy,.85);
   if(markers)for(const {r,i} of rows){
    const points=r.points.map(xy),cx=points.reduce((a,p)=>a+p[0],0)/points.length,cy=points.reduce((a,p)=>a+p[1],0)/points.length;
    sheet.drawCircle({x:cx,y:792-cy,size:8.2,color:rgb(C.navy)});
@@ -219,7 +220,7 @@ async function buildProjectFile(input,mode,includePlans,progress){
   if(!summary.rows.length)return;
   page('Roof layout','Roof plan and dimensions');
   drawPlan(40,102,532,307);
-  txt('Plan view   /   Panel runs shown by line direction   /   Dimensions in feet and inches',40,418,9.4,{color:C.muted});
+  txt('Plan view   /   Panel runs shown by line direction   /   Dimensions in feet and inches'+(schedule.chimneys?'   /   Orange = chimney':''),40,418,9.4,{color:C.muted});
   let y=446;
   const widths=[26,162,73,69,61,86,55],right=[2,3,4,5,6];
   const head=()=>row(y,['ID','Roof plane','Across','Run','Pitch','Area (sq ft)','Qty'],widths,{head:true,right});
@@ -247,12 +248,14 @@ async function buildProjectFile(input,mode,includePlans,progress){
   let y=start(),i=0;
   for(const r of roof.surfaces)for(const g of r.groups){
    if(y>690)y=start();
-   y=row(y,[r.name,g.numbers,feet(g.inches/12),g.inches,g.qty,g.oversize?'Over limit':'Within limit'],widths,{h:23,shade:i++%2===0,right,strong:[4],emphasis:g.oversize?[5]:[]});
+   const check=g.chimney?(g.oversize?'Over / ':'')+'Chimney '+g.chimney:g.oversize?'Over limit':'Within limit';
+   y=row(y,[r.name,g.numbers,feet(g.inches/12),g.inches,g.qty,check],widths,{h:23,shade:i++%2===0,right,strong:[4],emphasis:g.oversize||g.chimney?[5]:[]});
   }
   if(y>610){page('Cut list','Roof panel totals');y=100;}
   line(40,y,572,y);
   txt('Total roof blanks',40,y+12,11,{bold:true});txt(num(totalFeet(roof))+' linear ft   /   '+num(summary.orderArea)+' sq ft',572,y+12,11,{bold:true,align:'right'});
   y=wrap('Order lengths use each strip’s longest downslope run and round up to whole inches. '+(schedule.matched?'Required lengths within 1 inch on a single surface can share the longer order length. ':'')+'No offcut reuse or engineered laps are assumed.',40,y+37,528,10,{color:C.muted})+18;
+  if(schedule.chimneys)y=wrap('Chimney crossings use full blanks. Check field cuts, flashing and clearances before cutting.',40,y,528,10,{color:C.alert})+14;
   const edgeRows=Object.entries(edges).filter(([k,n])=>n>0);
   if(edgeRows.length){
    if(y+edgeRows.length*20+90>735){page('Cut list','Roof edge measurements');y=100;}

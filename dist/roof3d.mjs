@@ -4,6 +4,7 @@ import {wallPoint,wallPanelSeams,wallCellCorners,openingCorners} from './walls.m
 import {openingFills} from './opening-fills.mjs';
 import {masonryTile} from './masonry-pattern.mjs';
 import {porchPostSides} from './porch-posts.mjs';
+import {chimneyGroups} from './chimney-geometry.mjs';
 import {getPanelProfile} from './panel-catalog.mjs';
 import {panelSection,roofPanelSurface,wallPanelSurface} from './panel-surfaces.mjs';
 import {roofTrimLayout} from './roof-trim.mjs';
@@ -135,6 +136,14 @@ const faceData=new Map(),joints=junctionReport(state.faces,state.origin),vertexJ
  }
  }
  formedSurface(postTriangles,0x9cb2bf,{porchPost:true});
+ for(const cap of chimneyGroups(state)){
+  const triangles=[];
+  for(const pts of cap.surfaces){
+   for(let i=1;i<pts.length-1;i++)for(const p of [pts[0],pts[i],pts[i+1]])triangles.push(p.x,p.z,-p.y);
+   line([...pts,pts[0]].map(p=>new THREE.Vector3(p.x,p.z,-p.y)),0x4a3427);
+  }
+  formedSurface(triangles,0xab7d55,{chimneyCap:cap.id});
+ }
  const trims=roofTrimLayout(state),trimTriangles=[];
  for(const member of trims.segments)for(const {points} of member.surfaces){
   for(let i=1;i<points.length-1;i++)for(const p of [points[0],points[i],points[i+1]])trimTriangles.push(p.x,p.z,-p.y);

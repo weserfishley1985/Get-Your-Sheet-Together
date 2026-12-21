@@ -1,5 +1,17 @@
 # Release record
 
+## Scanned exterior details — December 21, 2026
+
+R3 · project format 15. The scanner compares the floor plan, elevations and roof plan to fit supported wall steps, measure openings and overhangs, and match shafts and caps to roof penetrations. The drawing references flag inferred heights. The plan, 3D viewers and cut schedules share the chimney geometry. Penetrating panels remain full blanks for field cutting. Both web entry points use the same source modules. The main planner starts blank.
+
+**Decision.** Use repeated stroke evidence for cropped bays and obscured pitch symbols. Require matching plan and elevation features for chimneys. Leave unsupported intersections and heights for review. The import runs locally with no saved design, project-specific filename match or network analysis. Older project versions preserve their original wall behavior.
+
+**PASS** · 16 targeted suites against the bundled JavaScript modules in a V8 harness, including project migration, geometry, walls, openings, chimneys, pitches, overhangs, panel schedules and portable models. Replayed ten rasterized drawing sheets in two orders from a blank project. Both produced identical roof faces, walls, finishes and openings. The sample had 24 roof planes, 40 openings, 13 fitted wall sections and two chimneys. Save/open and portable-model round trips retained the counts and seven panel crossings. Checked CSV warnings, generated SVG preview geometry and both bundle entry points. No customer plans or model are included.
+
+**NOT VERIFIED** · fresh browser PDF decoding, interactive WebGL and downloaded PDF appearance for this revision. The local Windows process launcher was unavailable. Recheck on desktop and mobile before using estimates. The project maintainer should compare each new set with elevations and field measurements. Raster resolution changed the typical overhang estimate by about an inch and changed one wall panel in the sample. Inferred sills, transoms, cap dimensions, finish classification and flashing require confirmation. No fabrication accuracy claim.
+
+**Recovery checkpoint** · pre-detail-v14 at daa04cea09c162e60b5d6d9f1d72d2106bf24a7a. Restore the sources and both generated pages together. Keep version 15 files for a compatible reader when rolling back.
+
 ## Scan detail on high-density displays — December 18, 2026
 
 R3. The hosted import fell back to an outline when display scaling softened the printed scale fraction in a JPEG 2000 scan. Only the temporary recognition canvases now preserve sharp edges on enlarged images, independently of screen zoom. Preview and report canvases keep their original settings. The analysis still requires a readable scale and consistent measurements. Recovery point 0db0cc1427fa77e841d405b9a0bd08d5a3dd3f63.

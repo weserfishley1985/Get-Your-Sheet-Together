@@ -226,8 +226,8 @@ export function scanWallScore(image){
 
 // Return exterior vertices counterclockwise as viewed on the drawing,
 // in original sheet pixels, or null when no defensible perimeter closes.
-export function scanWalls(image){
- const r=extract(image);
+function traceWalls(image,cut){
+ const r=extract(image,cut);
  if(!r)return null;
  for(const wide of [false,true]){
   const H=bands(r.hor,r,false,wide),V=bands(r.ver,r,true,wide);
@@ -239,4 +239,19 @@ export function scanWalls(image){
   if(strength)return {points,score:Math.sqrt(strength*evidence)};
  }
  return null;
+}
+
+// Look for a bay or recess whose return strokes disappeared in the
+// reduced scan. Two thresholds must independently close the same outline
+// and preserve the primary wall corners before adding any new vertices.
+export function scanWalls(image){
+ const primary=traceWalls(image,107);
+ if(!primary)return null;
+ const extra=traceWalls(image,116);
+ if(!extra||extra.score<Math.max(.5,primary.score)||extra.points.length<primary.points.length+2)return primary;
+ const tolerance=Math.max(2,image.width/1000);
+ const retains=(a,b)=>a.points.every(p=>b.points.some(q=>Math.hypot(p.x-q.x,p.y-q.y)<=tolerance));
+ if(!retains(primary,extra))return primary;
+ const check=traceWalls(image,124);
+ return check&&check.score>=.5&&check.points.length===extra.points.length&&retains(extra,check)&&retains(check,extra)?extra:primary;
 }

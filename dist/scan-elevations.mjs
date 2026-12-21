@@ -46,7 +46,27 @@ function baseLine(image,guess,xmin,span,search=22){
  }
  return {x0,x1:x0+span,y:left+skew*(x0-xmin)/span,y1:left+skew*(x0-xmin)/span+skew,ratio:max/span,score:Math.round(best.score/span)};
 }
-export function highWindows({image,x0,x1,y,y1=y,feetPerPixel}){
+// The longest foundation stroke may follow a porch or brick ledge.
+// Look for a second continuous dark stroke just above it. Keep the
+// original baseline for roof registration, and use this offset in feet
+// only for the opening elevations.
+function floorOffset({image,x0,x1,y,y1=y,feetPerPixel}){
+ const {data,width:w}=image,unit=1/feetPerPixel;
+ let best=.46,offset=0;
+ for(let d=Math.max(4,Math.round(.18*unit));d<unit*.55;d++){
+  let score=0,total=0;
+  for(let x=Math.ceil(x0);x<x1;x+=3){
+   const k=(Math.round(y+(y1-y)*(x-x0)/(x1-x0))-d)*w+x;
+   if(k<w||k>=data.length-w)continue;
+   score+=Math.max(0,160-Math.min(data[k-w]+8,data[k],data[k+w]+8))/160;
+   total++;
+  }
+  if(total&&score/total>best){best=score/total;offset=d*feetPerPixel;}
+ }
+ return offset;
+}
+
+export function highWindows({image,x0,x1,y,y1=y,feetPerPixel,openingDatum=0,number}){
  const {width:w,data:g}=image,u=1/feetPerPixel;
  const floor=x=>y+(x-x0)/(x1-x0)*(y1-y);
  const strokes=[],hits=[];
@@ -93,13 +113,42 @@ export function highWindows({image,x0,x1,y,y1=y,feetPerPixel}){
    if(height<span*.79||height>span*2.7)continue;
    const mid=(a.x+b.x)/2;
    const score=a.s+b.s+top.v+bottom.v;
-   hits.push({mid,span,score,t:top.y,b:bottom.y,sill:(floor(mid)-bottom.y)/u,width:span/u,height:height/u});
+   hits.push({mid,span,score,t:top.y,b:bottom.y,sill:(floor(mid)-bottom.y)/u-openingDatum,width:span/u,height:height/u});
   }
  }
  const keep=[];
  for(const row of hits.sort((a,b)=>b.score-a.score)){
   if(keep.some(r=>Math.abs(row.mid-r.mid)<(r.span+row.span)*.44&&r.t<row.b&&r.b>row.t))continue;
+  row.source='Elevation'+(number?' · sheet '+number:'');
+  row.confidence=row.score>500?'high':'medium';
+  if(number)row.sheet=number;
   keep.push(row);
+ }
+ // A shared casing can make two adjacent lights appear to overlap after
+ // rounding. Prefer an equally well supported inner jamb pair when its
+ // rails and width agree with the adjacent light and the overlap clears.
+ for(const row of keep){
+  const peer=keep.find(p=>p!==row&&Math.abs(p.t-row.t)<=u*.12&&Math.abs(p.b-row.b)<=u*.12&&
+    row.width>p.width+.18&&row.width<p.width+.5&&
+    Math.abs(p.mid-row.mid)<u*(Math.round(row.width*2)+Math.round(p.width*2))/4);
+  if(!peer)continue;
+  const inner=hits.find(h=>h.score>=row.score*.94&&Math.abs(h.mid-row.mid)<u*.25&&
+    Math.abs(h.t-row.t)<=2&&Math.abs(h.b-row.b)<=2&&Math.abs(h.span-peer.span)<=u*.09&&
+    Math.abs(h.mid-peer.mid)>=(h.span+peer.span)/2);
+  if(inner)Object.assign(row,inner);
+ }
+ // Adjacent lights with the same sill can be outlined by a common
+ // casing. Only move a top if its own jambs have a matching rail.
+ for(const row of keep){
+  const peer=keep.find(p=>p!==row&&Math.abs(p.mid-row.mid)<1.5*row.span&&
+    Math.abs(p.width-row.width)<.12&&Math.abs(p.sill-row.sill)<.12&&
+    row.height-p.height>.2&&row.height-p.height<.55);
+  if(!peer)continue;
+  const top=row.b-peer.height*u;
+  const rail=horizontal(Math.ceil(row.mid-row.span/2),Math.floor(row.mid+row.span/2),top);
+  if(rail.v>55&&Math.abs(rail.y-top)<u*.12){
+   row.t=rail.y;row.height=(row.b-row.t)/u;
+  }
  }
  return keep;
 }
@@ -118,7 +167,7 @@ export function elevationChoices(index,width,depth,scale){
     const grade=sheet.bands.find(b=>(b.y-a.y)/px>.8&&(b.y-a.y)/px<3.5&&Math.abs(b.score/px-width)<width*.075&&Math.abs(a.x0-b.x0)<px*3);
     if(grade)longitudinal.push({...a,number:sheet.number,px,score:Math.abs(a.score/px-width)});
    }
-   if(Math.abs(a.score/px-depth)<depth*.055&&a.y/px>depth*.35)lateral.push({...a,number:sheet.number,px,score:Math.abs(a.score/px-depth)});
+   if(Math.abs(a.score/px-depth)<depth*.075&&a.y/px>depth*.35)lateral.push({...a,number:sheet.number,px,score:Math.abs(a.score/px-depth)});
   }
  }
  // Prefer a pair of elevations on one page to a duplicate cover illustration.
@@ -141,6 +190,7 @@ export function readElevation(image,band,scale,spanFeet){
  const crop={width:w,height:Math.min(image.height,Math.ceil(ref.y+u*2))-top};
  crop.data=data.slice(top*w,(top+crop.height)*w);
  const view={image:crop,...ref,y:ref.y-top,y1:ref.y1-top,feetPerPixel:1/u,number:band.number,lateral:Boolean(band.lateral)};
+ view.openingDatum=floorOffset(view);
  view.upper=highWindows(view).filter(p=>p.score>425);
  return view;
 }

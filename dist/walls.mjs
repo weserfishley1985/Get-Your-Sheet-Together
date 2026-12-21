@@ -1,8 +1,9 @@
 import {FT,project,distance,planeData} from './geometry.mjs';
+import {fitSteppedProfile} from './scan-wall-fit.mjs';
 
 // Return piecewise straight wall tops at the actual intersections with the
 // linked roof surfaces. Coordinates along a wall and its heights are in feet.
-function roofWallProfile(wall, faces) {
+function roofWallProfile(wall, faces, returns=[]) {
  const dx=(wall.b.x-wall.a.x)/(wall.widthFeet*FT), dy=(wall.b.y-wall.a.y)/(wall.widthFeet*FT);
  const pt=x=>({x:wall.a.x+x*FT*dx,y:wall.a.y+x*FT*dy});
  const eps=1e-6, breaks=[0,wall.widthFeet], spans=[];
@@ -22,6 +23,10 @@ function roofWallProfile(wall, faces) {
  for(const {lo,hi} of spans)for(const x of [lo,hi])if(x>eps&&x<wall.widthFeet-eps)breaks.push(x);
  breaks.sort((a,b)=>a-b);
  const xs=breaks.filter((x,i)=>!i||x-breaks[i-1]>eps),segments=[];
+ if(wall.stepped&&wall.fitSteppedWalls){
+  const fitted=fitSteppedProfile(wall,spans,xs,pt,returns);
+  if(fitted)return fitted;
+ }
  let needsReview=false;
  for(let i=1;i<xs.length;i++){
   const left=xs[i-1],right=xs[i],mid=(left+right)/2;
@@ -63,7 +68,10 @@ export function getWalls(state){
  for(const [i,part] of parts.entries()){
   let roofs;
   if(Array.isArray(part.roofFaceIds))roofs=part.roofFaceIds.filter(id=>byId.has(id)).map(id=>{
-   if(!roofData.has(id))roofData.set(id,planeData(byId.get(id),state.origin));
+   if(!roofData.has(id)){
+    const f=byId.get(id);
+    roofData.set(id,{...planeData(f,state.origin),type:f.type,edges:f.edges});
+   }
    return roofData.get(id);
   });
   const footprint=part.footprint;
@@ -74,15 +82,19 @@ export function getWalls(state){
   for(let edge=0;edge<footprint.length;edge++){
    const wallName=rectangle?elevations[edge]+' wall':'wall '+(edge+1);
    walls.push({id:`${part.id||'building-'+i}:${edge}`,name:`${part.name||'Main house'} / ${wallName}`,
-    a:footprint[edge],b:footprint[(edge+1)%footprint.length],height:part.wallHeight,roofs,...(part.stepped?{stepped:true}:{})});
+    a:footprint[edge],b:footprint[(edge+1)%footprint.length],height:part.wallHeight,
+    roofs:part.porchWalls?.includes(edge)?undefined:roofs,...(part.stepped?{stepped:true}:{}),
+    ...(part.fitSteppedWalls?{fitSteppedWalls:true}:{})});
   }
  }
  walls.push(...(state.walls||[]));
+ const returns=parts.some(part=>part.fitSteppedWalls)?(state.walls||[]).filter(r=>r.baseHeight>0)
+  .map(r=>({...r,a:project(r.a,state.origin),b:project(r.b,state.origin)})):[];
  return walls.map(({roofs,...wall})=>{
   const a=project(wall.a,state.origin),b=project(wall.b,state.origin);
   const result={...wall,a,b,widthFeet:distance(a,b)/FT,openings:(state.wallOpenings||[]).filter(o=>o.wallId===wall.id)};
   if(finishes.has(wall.id))result.finish=finishes.get(wall.id);
-  if(roofs&&result.widthFeet>0)result.profile=roofWallProfile(result,roofs);
+  if(roofs&&result.widthFeet>0)result.profile=roofWallProfile(result,roofs,returns);
   // A raised gable has its peak at midspan. Read both cheek directions
   // from the low end so each panel uses the lower left corner as datum.
   const {widthFeet:w,peakHeight:peak,baseHeight:base=0,endBaseHeight:end=base}=result;

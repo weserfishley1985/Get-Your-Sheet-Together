@@ -1859,6 +1859,7 @@ const {editWallFinishes}=use("wall-finish-editor");
 const {setupWallEditor}=use("wall-editor");
 const {setupWallClickTools}=use("wall-click-tools");
 const {getWalls}=use("walls");
+const {chimneyGroups}=use("chimney-geometry");
 const {setupRoofTrimControls}=use("roof-trim-controls");
 const {addRoofOverhang}=use("roof-trim");
 const {cameraForViewer}=use("facade-geometry");
@@ -2269,7 +2270,8 @@ function render(){
    const [summary,warning,measurements]=ref.notes;
    const n=state.wallFinishes?.length||0;
    const materials=n?'<span>Masonry excluded on '+n+' wall section'+(n===1?'':'s')+'</span>':'';
-   result.innerHTML='<strong>'+esc(summary)+'</strong><span>'+esc(measurements||'')+'</span>'+materials+esc(warning||'')+'<span>Review drawing references →</span>';
+   const fit=ref.notes.find(s=>s.includes('wall sections fitted ·'));
+   result.innerHTML='<strong>'+esc(summary)+'</strong><span>'+esc(measurements||'')+'</span>'+(fit?'<span>'+esc(fit)+'</span>':'')+materials+esc(warning||'')+'<span>Review drawing references →</span>';
   }
  }
  summary=summarize(state.faces,state.origin,state.settings);shapes.clearLayers();handles.clearLayers();drawDraft();
@@ -2617,14 +2619,25 @@ positionImportResult();phoneWidth.addEventListener('change',positionImportResult
 drawingReferences.onclick = () => {
  const parts = (state.building?.parts || []).filter(part => part.planSource);
  if (!parts.length) return toast('Import a plan to see its sheet references.');
+ const wallNames=new Map(getWalls(state).map(w=>[w.id,w.name]));
  const html = parts.map(part => {
   const ref = part.planSource;
+  const inferred=[];
   const openingRef = ref.openings.map(row => {
    const opening = state.wallOpenings.find(o => o.id === row.id);
    if (!opening) return '';
-   return '<li>'+esc(opening.kind)+' · '+esc(row.detail)+'</li>';
+   const sill=opening.kind==='Window'?' · sill '+feet(opening.sill):'';
+   const line='<li><strong>'+esc(opening.kind)+' · '+esc(wallNames.get(opening.wallId)||'Wall')+'</strong><br>'+
+    feet(opening.width)+' wide × '+feet(opening.height)+' high'+sill+' · '+esc(row.detail)+'</li>';
+   if(row.detail.includes('inferred, verify on site')){inferred.push(line);return '';}
+   return line;
   }).join('');
-  return '<h3>'+esc(part.name)+'</h3><p>'+esc(ref.file)+'</p><ul>'+ref.notes.map(note=>'<li>'+esc(note)+'</li>').join('')+'</ul>'+
+  const list=notes=>'<ul>'+notes.map(note=>'<li>'+esc(note)+'</li>').join('')+'</ul>';
+  const index=ref.notes.findIndex(note=>note.startsWith('Overhangs at import'));
+  return '<h3>'+esc(part.name)+'</h3><p>'+esc(ref.file)+'</p>'+
+   (inferred.length?'<details open><summary>Check '+inferred.length+' inferred opening heights</summary><ul>'+inferred.join('')+'</ul></details>':'')+
+   list(index<0?ref.notes:ref.notes.slice(0,index))+
+   (index<0?'':'<details><summary>Overhangs by roof plane</summary>'+list(ref.notes.slice(index))+'</details>')+
    (openingRef ? '<details><summary>Opening references at import</summary><ul>'+openingRef+'</ul></details>' : '');
  }).join('');
  showDialog('Drawing references','<button id="checkFinishes" class="full">Review wall finishes</button>'+html);
@@ -2691,7 +2704,7 @@ $('#cutList').onclick=()=>withPanelSchedule(schedule=>showPanelCutList({state,sc
  exportCutsPdf:$('#downloadReport').hidden?null:()=>savePdfFile('cuts')
 }));
 $('#exportCSV').onclick=()=>withPanelSchedule(exportCuts);
-$('#exportPlan').onclick=()=>{if(!state.faces.length)return toast('Draw a roof plane first.');const pts=state.faces.flatMap(f=>f.points.map(p=>project(p,state.origin))),minX=Math.min(...pts.map(p=>p.x)),maxX=Math.max(...pts.map(p=>p.x)),minY=Math.min(...pts.map(p=>p.y)),maxY=Math.max(...pts.map(p=>p.y)),scale=Math.min(800/(maxX-minX),570/(maxY-minY)),xy=p=>({x:100+(p.x-minX)*scale,y:100+(maxY-p.y)*scale}),pair=p=>{const q=xy(p);return `${q.x},${q.y}`};let content='';for(const r of summary.rows){content+=`<polygon points="${r.points.map(pair).join(' ')}" fill="${state.settings.color}" fill-opacity=".4" stroke="#156587" stroke-width="2"/>`;if($('#showPanels').checked)for(const p of r.panels)content+=`<polygon points="${p.polygon.map(pair).join(' ')}" fill="none" stroke="#336f87" stroke-width=".7"/>`;const c=xy({x:r.points.reduce((s,p)=>s+p.x,0)/r.points.length,y:r.points.reduce((s,p)=>s+p.y,0)/r.points.length});content+=`<text x="${c.x}" y="${c.y}" text-anchor="middle" font-size="14">${esc(r.face.name)} · ${r.face.pitch}/12 · ${num(r.surface/FT**2)} ft²</text>`}for(const e of edgeRecords()){const a=xy(project(e.a,state.origin)),b=xy(project(e.b,state.origin));content+=`<text x="${(a.x+b.x)/2}" y="${(a.y+b.y)/2-5}" text-anchor="middle" font-size="12" paint-order="stroke" stroke="white" stroke-width="4" fill="#0b263b">${e.type} ${feet(e.length)}</text>`}const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="800" viewBox="0 0 1000 800"><rect width="1000" height="800" fill="#f1f7fa"/><g font-family="Arial" fill="#09273a"><text x="40" y="38" font-size="23" font-weight="bold">Get Your Sheet Together</text><text x="40" y="61" font-size="14">Plan your entire metal exterior in one place</text><text x="960" y="38" text-anchor="end" font-size="18" font-weight="bold">Measured roof plan</text><text x="960" y="61" text-anchor="end" font-size="14">${esc([$('#address').value.trim()||state.quote?.projectName,'North ↑'].filter(Boolean).join(' · '))}</text>${content}<text x="40" y="730" font-size="16">Plan: ${num(summary.flat,1)} ft² · Sloped: ${num(summary.surface,1)} ft² · Panels: ${summary.count}</text><text x="40" y="765" font-size="12">Aerial estimate — verify on site. Geography is preserved in the accompanying saved project JSON.</text></g></svg>`;download('Get-Your-Sheet-Together-roof-plan.svg',svg,'image/svg+xml');toast('Measured plan downloaded with dimensions.')};
+$('#exportPlan').onclick=()=>{if(!state.faces.length)return toast('Draw a roof plane first.');const pts=state.faces.flatMap(f=>f.points.map(p=>project(p,state.origin))),minX=Math.min(...pts.map(p=>p.x)),maxX=Math.max(...pts.map(p=>p.x)),minY=Math.min(...pts.map(p=>p.y)),maxY=Math.max(...pts.map(p=>p.y)),scale=Math.min(800/(maxX-minX),570/(maxY-minY)),xy=p=>({x:100+(p.x-minX)*scale,y:100+(maxY-p.y)*scale}),pair=p=>{const q=xy(p);return `${q.x},${q.y}`};let content='';for(const r of summary.rows){content+=`<polygon points="${r.points.map(pair).join(' ')}" fill="${state.settings.color}" fill-opacity=".4" stroke="#156587" stroke-width="2"/>`;if($('#showPanels').checked)for(const p of r.panels)content+=`<polygon points="${p.polygon.map(pair).join(' ')}" fill="none" stroke="#336f87" stroke-width=".7"/>`;const c=xy({x:r.points.reduce((s,p)=>s+p.x,0)/r.points.length,y:r.points.reduce((s,p)=>s+p.y,0)/r.points.length});content+=`<text x="${c.x}" y="${c.y}" text-anchor="middle" font-size="14">${esc(r.face.name)} · ${r.face.pitch}/12 · ${num(r.surface/FT**2)} ft²</text>`}for(const e of edgeRecords()){const a=xy(project(e.a,state.origin)),b=xy(project(e.b,state.origin));content+=`<text x="${(a.x+b.x)/2}" y="${(a.y+b.y)/2-5}" text-anchor="middle" font-size="12" paint-order="stroke" stroke="white" stroke-width="4" fill="#0b263b">${e.type} ${feet(e.length)}</text>`}for(const group of chimneyGroups(state))content+='<polygon points="'+group.footprint.map(pair).join(' ')+'" fill="#ffebbd" stroke="#864205" stroke-width="2"><title>Chimney '+group.id+'</title></polygon>';const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="800" viewBox="0 0 1000 800"><rect width="1000" height="800" fill="#f1f7fa"/><g font-family="Arial" fill="#09273a"><text x="40" y="38" font-size="23" font-weight="bold">Get Your Sheet Together</text><text x="40" y="61" font-size="14">Plan your entire metal exterior in one place</text><text x="960" y="38" text-anchor="end" font-size="18" font-weight="bold">Measured roof plan</text><text x="960" y="61" text-anchor="end" font-size="14">${esc([$('#address').value.trim()||state.quote?.projectName,'North ↑'].filter(Boolean).join(' · '))}</text>${content}<text x="40" y="730" font-size="16">Plan: ${num(summary.flat,1)} ft² · Sloped: ${num(summary.surface,1)} ft² · Panels: ${summary.count}</text><text x="40" y="765" font-size="12">Aerial estimate — verify on site. Geography is preserved in the accompanying saved project JSON.</text></g></svg>`;download('Get-Your-Sheet-Together-roof-plan.svg',svg,'image/svg+xml');toast('Measured plan downloaded with dimensions.')};
 $('#help').onclick=()=>showDialog('Outline a roof, then build its planes','<ol><li><b>Find your roof:</b> start typing an address and choose a suggested match. Use Google Maps to compare the same location in a separate satellite view.</li><li><b>Create the boundary:</b> choose Auto-outline, click inside the roof and verify the highlighted shape. At neighborhood scale, click once to zoom and again to select the roof. Choose Use outline to save a snap guide. It is never counted as a roof plane.</li><li><b>Draw roof planes:</b> choose Draw plane and click each surface inside the outline. Corners snap to nearby outline segments, outline corners, and existing plane geometry.</li><li><b>Refine:</b> select an outline or plane and drag its corners. Click a plane midpoint to add a corner. Right-click a plane corner to remove it. Undo restores edits.</li><li><b>Label and measure:</b> click a roof line first; it highlights immediately. Then choose ridge, hip, valley, rake, eave, or flashing. Enter field-measured feet and inches when available.</li><li><b>Set pitch:</b> enter rise per 12 inches and set downslope direction for every plane. Sloped area is calculated independently.</li><li><b>Validate junctions:</b> choose a small junction tolerance for drawing inaccuracies. Nearby plane corners and edge terminations become shared geometry, then shared edges and multi-plane corners are reconciled from the entered pitch equations. Green seams align; red or amber seams identify the named planes and edges that remain mathematically unresolved.</li><li><b>Plan panels:</b> select profile, gauge, effective coverage, maximum length, color, and total end allowance. View the calculated panel layout, 3D roof, and cut list.</li><li><b>Quote and report:</b> add customer, pricing, accessories, taxes, and notes under Project & quote. Choose a report type, then use Create PDF / print report and select Save as PDF.</li><li><b>Keep your work:</b> Save project downloads the complete editable project. Open project restores geometry, quote data, panel settings, workflow position, map view, and 3D view.</li></ol><p>Automatic reconciliation never changes entered pitch. Constraints that require an unsafe move or cannot share one valid XYZ junction remain warnings. Public building footprints can miss additions and eaves. Check all corners and roof dimensions. All aerial measurements and material outputs require field verification and fabricator review before ordering.</p>');
 $('#blankPreview')?.addEventListener('click',async()=>{
  if((state.faces.length||state.walls.length||state.outlines.length||draft.length)&&
@@ -4514,6 +4527,149 @@ function cadMeasurements(pages) {
 }
 
 return {linesOn,drawingScale,cadMeasurements};
+};
+factories["chimney-geometry"]=function(){
+const {FT,project,area,clipX,validPolygon}=use("geometry");
+const {coversStation}=use("porch-posts");
+
+const mix=(a,b,t)=>({x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t});
+const distance=(a,b)=>Math.hypot(b.x-a.x,b.y-a.y);
+const z=(f,p)=>f.offset+p.x*f.g.x+p.y*f.g.y;
+const cross=(a,b,p)=>(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);
+
+// The approach on either side of a roof step can have a different
+// flashing height. Split at the actual intersection, not at midspan.
+function chaseRuns(a,b,graph){
+ const length=distance(a,b),cuts=[0,1];
+ for(const f of graph.faces)for(const [i,p] of f.points.entries()){
+  const q=f.points[(i+1)%f.points.length],u=cross(a,b,p),v=cross(a,b,q);
+  if(u*v>0||Math.abs(u-v)<1e-8)continue;
+  const hit=mix(p,q,u/(u-v));
+  const t=((hit.x-a.x)*(b.x-a.x)+(hit.y-a.y)*(b.y-a.y))/length**2;
+  if(t*length>=.25&&(1-t)*length>=.25)cuts.push(t);
+ }
+ cuts.sort((l,r)=>l-r);
+ const xs=[0],result=[];
+ for(const t of cuts)if((t-xs.at(-1))*length>=.2499)xs.push(t);
+ for(let i=1;i<xs.length;i++){
+  const m=mix(a,b,(xs[i]+xs[i-1])/2);
+  const f=graph.faces.filter(r=>coversStation(r.points,m.x,m.y)).sort((l,r)=>z(r,m)-z(l,m))[0];
+  if(!f)return [];
+  const p=mix(a,b,xs[i-1]),q=mix(a,b,xs[i]);
+  result.push({a:p,b:q,baseHeight:z(f,p),endBaseHeight:z(f,q)});
+ }
+ return result;
+}
+
+function addChase(chase,group,graph,project,addWall){
+ const {contacts:corners,height,ridgeAxis:axis,capHeight:rise,capFlat:flat,material}=chase;
+ if(!corners||corners.length!==4||!(height>1&&height<=200&&rise>0&&rise<=15&&flat>=0&&flat<=1))return false;
+ const sides=corners.map((a,i)=>chaseRuns(a,corners[(i+1)%4],graph));
+ const strips=sides.flat();
+ if(sides.some(side=>!side.length)||project.walls.length+strips.length>100||
+    strips.some(s=>Math.min(s.baseHeight,s.endBaseHeight)<0||Math.max(s.baseHeight,s.endBaseHeight)>=height))return false;
+ for(const [i,side] of sides.entries())for(const [j,run] of side.entries()){
+  const name='Chimney '+group+' · '+['south','east','north','west'][i]+(side.length>1?' '+(j+1):'');
+  const wallId=addWall({...run,name,height,chimney:{group,axis,rise,flat}});
+  if(material==='masonry')project.wallFinishes.push({wallId,material,height:null});
+ }
+ return true;
+}
+
+// Merge an exterior corner fireplace with the supporting wall. A separate
+// closed box would order siding behind its back. Keep existing openings
+// on their original runs and do not cut through a bank of windows.
+function joinFireplace(project,part,outline,polygon,toGeo){
+ if(!Array.isArray(polygon)||polygon.length<4||polygon.length>14||part.porchWalls)return false;
+ const n=outline.length;
+ if(n+polygon.length>300)return false;
+ for(const [i,a] of outline.entries()){
+  const b=outline[(i+1)%n],d=distance(a,b);
+  if(d<2||project.wallOpenings.some(o=>o.wallId===part.id+':'+i))continue;
+  const j=polygon.findIndex(p=>distance(a,p)<.2);
+  if(j<0)continue;
+  const path=polygon.slice(j).concat(polygon.slice(0,j)),q=path.at(-1);
+  const t=((q.x-a.x)*(b.x-a.x)+(q.y-a.y)*(b.y-a.y))/d**2;
+  if(t*d<1||(1-t)*d<1||Math.abs(cross(a,b,q))/d>.18)continue;
+  if(path.slice(1,-1).some(p=>cross(a,b,p)>.2*d))continue;
+  path[0]=a;path[path.length-1]=mix(a,b,t);
+  const extra=path.length-1;
+  const start=i===0?n:i;
+  const loop=i===0?[path.at(-1),...outline.slice(1),...path.slice(0,-1)]:
+   [...outline.slice(0,i),...path,...outline.slice(i+1)];
+  if(!validPolygon(loop.map(p=>({x:p.x*FT,y:p.y*FT}))))continue;
+  const prefix=part.id+':';
+  if(i!==0)for(const o of project.wallOpenings){
+   if(!o.wallId.startsWith(prefix))continue;
+   const index=Number(o.wallId.slice(prefix.length));
+   if(index>=i)o.wallId=prefix+(index+extra);
+  }
+  part.footprint=loop.map(toGeo);
+  part.porchWalls=Array.from({length:extra},(_,k)=>start+k);
+  for(const k of part.porchWalls)project.wallFinishes.push({wallId:prefix+k,material:'masonry',height:null});
+  return true;
+ }
+ return false;
+}
+
+// Caps follow the editable wall perimeter. Do not draw a cap over a
+// demolished side or an unclosed outline.
+function chimneyGroups(state){
+ const groups=new Map(),result=[];
+ for(const wall of state.walls||[])if(wall.chimney){
+  const id=wall.chimney.group;
+  if(!groups.has(id))groups.set(id,[]);
+  groups.get(id).push(wall);
+ }
+ for(const [id,walls] of groups){
+  if(walls.length<4)continue;
+  const pts=walls.map(w=>project(w.a,state.origin)),height=walls[0].height;
+  if(walls.some((w,i)=>distance(project(w.b,state.origin),pts[(i+1)%pts.length])>.001||
+     Math.abs(w.height-height)>.01||Math.abs((w.endHeight??height)-height)>.01))continue;
+  const xs=pts.map(p=>p.x),ys=pts.map(p=>p.y),x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+  const box=(x1-x0)*(y1-y0);
+  if(box<.04||box>24||Math.abs(box-area(pts))>.0001)continue;
+  const {axis,rise,flat}=walls[0].chimney;
+  const bottom=height*FT,top=bottom+rise*FT;
+  const rect=(insetX,insetY,z)=>[
+   {x:x0+insetX,y:y0+insetY,z},{x:x1-insetX,y:y0+insetY,z},
+   {x:x1-insetX,y:y1-insetY,z},{x:x0+insetX,y:y1-insetY,z}];
+  const footprint=rect(0,0,bottom),lip=.045;
+  const rim=rect(-lip,-lip,bottom),eave=rect(-lip,-lip,bottom+Math.min(lip,rise*FT/4));
+  const ridge=rect(axis==='y'?(x1-x0)*(1-flat)/2:0,axis==='x'?(y1-y0)*(1-flat)/2:0,top);
+  const surfaces=[];
+  for(let i=0;i<4;i++){
+   const j=(i+1)%4;
+   surfaces.push([rim[i],rim[j],eave[j],eave[i]]);
+   surfaces.push(distance(ridge[i],ridge[j])<1e-5?[eave[i],eave[j],ridge[i]]:[eave[i],eave[j],ridge[j],ridge[i]]);
+  }
+  if(flat>0)surfaces.push(ridge);
+  result.push({id,walls,x0,y0,x1,y1,footprint,surfaces,bottom});
+ }
+ return result;
+}
+
+function penetrationCuts(state,summary){
+ const cuts=new Map(),swap=p=>({x:p.y,y:p.x});
+ for(const group of chimneyGroups(state)){
+  const {id,x0,x1,y0,y1,bottom}=group;
+  const base=Math.min(...group.walls.flatMap(w=>[w.baseHeight??0,w.endBaseHeight??w.baseHeight??0]))*FT;
+  const clip=pts=>clipX(clipX(clipX(clipX(pts,x0,true),x1,false).map(swap),y0,true),y1,false).map(swap);
+  for(const row of summary.rows){
+   const misses=pts=>area(pts)<.0001||pts.every(p=>row.height(p)>bottom)||pts.every(p=>row.height(p)<base-.01);
+   if(misses(clip(row.points)))continue;
+   for(const p of row.panels){
+    const hit=clip(p.polygon);
+    if(misses(hit))continue;
+    if(!cuts.has(p))cuts.set(p,[]);
+    cuts.get(p).push(id);
+   }
+  }
+ }
+ return cuts;
+}
+
+return {addChase,joinFireplace,chimneyGroups,penetrationCuts};
 };
 factories["drawing-content"]=function(){
 // Version 1 fingerprints include a fixed 13-byte namespace. Keep these bytes
@@ -7094,6 +7250,7 @@ factories["panel-cut-list"]=function(){
 const {getPanelProfile,selectedPan}=use("panel-catalog");
 const {wallPanelLayout}=use("wall-panels");
 const {showWallCutSheets}=use("wall-cut-sheet");
+const {chimneyGroups,penetrationCuts}=use("chimney-geometry");
 
 const escapeText = s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ftIn = inches=>Math.floor(inches/12)+'′ '+inches%12+'″';
@@ -7109,27 +7266,29 @@ function ranges(numbers){
 }
 
 // Each surface owns its order lengths. Never combine planes or walls with the same name.
-function groupSurface(surface,wall){
+function groupSurface(surface,wall,cuts){
  const groups=new Map();
  for(const p of surface.panels){
   const inches=Math.round(p.length*12);
-  if(!groups.has(inches))groups.set(inches,{inches,qty:0,numbers:[],withOpenings:0,review:false,oversize:false});
-  const group=groups.get(inches);
+  const chimney=cuts?.get(p)?.join(', ');
+  const key=chimney?inches+' / '+chimney:inches;
+  if(!groups.has(key))groups.set(key,{inches,qty:0,numbers:[],withOpenings:0,review:false,oversize:false,...(chimney?{chimney}:{})});
+  const group=groups.get(key);
   group.qty++;
   group.numbers.push(wall?p.stripNumber:p.index);
-  if(p.cutouts?.length&&!surface.infill)group.withOpenings++;
+  if(chimney||p.cutouts?.length&&!surface.infill)group.withOpenings++;
   group.oversize ||= !!p.oversize;
   group.review ||= !!(p.cutReview||surface.cutReview);
  }
  return [...groups.values()].map(g=>({...g,numbers:ranges(g.numbers)}));
 }
-function section(kind,settings,rows,materials){
+function section(kind,settings,rows,materials,cuts){
  const wall=kind==='wall';
  const profile=getPanelProfile(settings.profileId,kind);
  const name=profile?.name||(wall?'Wall siding':materials.panelType);
  const pan=selectedPan(profile,settings.width,settings.panStyle)?.label;
  const surfaces=rows.map(r=>{
-  const groups=groupSurface(r,wall);
+  const groups=groupSurface(r,wall,cuts);
   return {name:wall?r.name:r.face.name,id:wall?r.id:r.face.id,groups,qty:sum(groups),review:!!r.cutReview,
    ...(r.finish?{masonryArea:r.masonryArea,base:r.finish.height}:{}),...(r.infill?{infill:true}:r.baseHeight?{raised:r.baseHeight}:{})};
  });
@@ -7138,9 +7297,11 @@ function section(kind,settings,rows,materials){
 }
 function panelSchedule(state,summary){
  const layout=wallPanelLayout(state);
- const roof=section('roof',state.settings,summary.rows,state.materials);
+ const chimneys=chimneyGroups(state);
+ const roof=section('roof',state.settings,summary.rows,state.materials,chimneys.length?penetrationCuts(state,summary):null);
  const wall=section('wall',layout.settings,layout.rows,state.materials);
- return {roof,wall,layout,total:roof.qty+wall.qty,matched:!!state.settings.groupPanelLengths};
+ return {roof,wall,layout,total:roof.qty+wall.qty,matched:!!state.settings.groupPanelLengths,
+  ...(chimneys.length?{chimneys:chimneys.map(({id,footprint})=>({id,footprint}))}:{})};
 }
 function csvCell(value){
  const text=String(value??'');
@@ -7150,7 +7311,7 @@ function cutListCsv(schedule){
  const rows=['Plane or wall,Coverage width (in),Length (ft),Quantity,Status,Section,Profile,Gauge,Pan,Finish,Order length (in),Panel numbers,Panels with opening cuts,End allowance (in),Max length (ft),Basis'];
  for(const s of [schedule.roof,schedule.wall]){
   for(const surface of s.surfaces)for(const g of surface.groups){
-   const status=[g.oversize?'EXCEEDS MAX LENGTH':'',g.review?'REVIEW WALL GEOMETRY':'','FIELD VERIFY'].filter(Boolean).join(' / ');
+   const status=[g.oversize?'EXCEEDS MAX LENGTH':'',g.review?'REVIEW WALL GEOMETRY':'',g.chimney?'CHIMNEY '+g.chimney+' - FULL BLANK, VERIFY FLASHING AND FIELD CUT':'','FIELD VERIFY'].filter(Boolean).join(' / ');
    const basis=surface.infill?'Gable infill. Verify top and lower roof slope cuts.':surface.raised&&!(surface.base>surface.raised)?'Raised wall. Measure opening cuts from '+surface.raised+' ft above floor.':surface.base?'Siding begins '+surface.base+' ft above floor at masonry. Measure opening cuts from there.':s.kind==='wall'?'Full-height blank. See wall cut sheets for top cuts and openings.':'Sloped roof blank.';
    rows.push([csvCell(surface.name),s.settings.width,(g.inches/12).toFixed(4),g.qty,csvCell(status),csvCell(s.label),
     csvCell(s.name),csvCell(s.gauge),csvCell(s.pan),csvCell(s.finish),g.inches,csvCell(g.numbers),g.withOpenings,
@@ -7165,7 +7326,7 @@ function tableHead(s){
   '<p class="cl-spec">'+escapeText(spec)+'</p><p>'+s.settings.width+'″ coverage · '+s.settings.maxLength+' ft limit · '+s.settings.allowance+'″ end allowance</p>';
 }
 function tableRow(g,first,wall){
- const warnings=[g.oversize?'Over length limit':'',g.review?'Review wall geometry':''].filter(Boolean);
+ const warnings=[g.oversize?'Over length limit':'',g.review?'Review wall geometry':'',g.chimney?'Chimney '+g.chimney+' · panels '+g.numbers:''].filter(Boolean);
  const check=warnings.join(' · ') || (wall?(g.withOpenings?g.withOpenings+' with openings':'No openings'):'Within limit');
  return '<tr><th scope="row">'+escapeText(first)+'</th><td>'+ftIn(g.inches)+'</td><td>'+g.qty+'</td><td'+
   (warnings.length?' class="cl-warn"':'')+'>'+check+'</td></tr>';
@@ -7196,7 +7357,7 @@ function showPanelCutList({state,schedule,showDialog,exportCuts,exportCutsPdf}){
   filters.map(([key,label,qty])=>'<button data-section="'+key+'" aria-pressed="'+(key==='all')+'">'+label+' <b>'+qty+'</b></button>').join('')+
   '</div><div class="cl-files"><button class="cl-export">Export all CSV</button>'+
   (exportCutsPdf&&total?'<button class="cl-pdf">All cuts PDF</button>':'')+'</div></div>'+
-  (roof.qty?'<section class="cl-roof">'+tableHead(roof)+cutTable(roof)+'</section>':'')+
+  (roof.qty?'<section class="cl-roof">'+tableHead(roof)+(schedule.chimneys?'<p class="cl-warn">Chimney crossings use full blanks. Verify opening size, flashing and clearances before cutting.</p>':'')+cutTable(roof)+'</section>':'')+
   (wall.qty||layout.masonryArea?'<section class="cl-walls">'+tableHead(wall)+
    (layout.masonryArea?'<p class="cl-spec">'+layout.area.toFixed(1)+' ft² net siding · '+layout.masonryArea.toFixed(1)+' ft² masonry excluded</p>':'')+
    '<p>Blanks start at the wall base or top of masonry. Check sloped edges, doors and windows on the cut sheets.</p>'+warning+wallPicker+walls+'</section>':'')+
@@ -9612,6 +9773,7 @@ function modelSnapshot(source) {
     linkWall(wall.id,id);
     checkWall(a,b);
     const row={id,a,b,name:label(wall.name,'Wall '+(i+1)),height:wall.height};
+    if(wall.chimney)row.chimney={...wall.chimney};
     for(const key of ['baseHeight','endBaseHeight','endHeight','peakHeight'])if(wall[key]!==undefined)row[key]=wall[key];
     return row;
   });
@@ -9624,6 +9786,8 @@ function modelSnapshot(source) {
     });
     const section = {footprint,wallHeight:part.wallHeight};
     if(part.stepped)section.stepped=true;
+    if(part.fitSteppedWalls)section.fitSteppedWalls=true;
+    if(part.porchWalls)section.porchWalls=[...part.porchWalls];
     if (part.id) {
       section.id = id;
       section.name = label(part.name,'Section '+(i+1));
@@ -9670,7 +9834,7 @@ function readPortableModel(raw) {
     checkSize(raw);
     raw = JSON.parse(raw);
   } else if (raw && typeof raw==='object') checkSize(JSON.stringify(raw));
-  if (![11,12,13,PROJECT_VERSION].includes(raw?.version)) throw Error('Unsupported embedded model version.');
+  if (![11,12,13,14,PROJECT_VERSION].includes(raw?.version)) throw Error('Unsupported embedded model version.');
   // Reapply the same allowlist even if a third party supplied the attachment.
   return portableModel(raw);
 }
@@ -9711,7 +9875,7 @@ const {wallPanelDefaults}=use("wall-panels");
 const {getWalls,validateOpening}=use("walls");
 const {trimDefaults,readTrimSettings}=use("roof-trim");
 
-const PROJECT_VERSION=14;
+const PROJECT_VERSION=15;
 const EDGE_TYPES=['Unlabeled','Ridge','Hip','Valley','Rake','Eave','Flashing'];
 const REPORT_EDGE_TYPES=['Ridge','Hip','Valley','Rake','Eave'];
 const FACE_TYPES=['Main roof','Dormer','Porch','Garage'];
@@ -9760,7 +9924,7 @@ function readWallFinishes(raw,allWalls){
 
 function parseProject(input){
  const raw=typeof input==='string'?JSON.parse(input):structuredClone(input);
- if(!raw||![2,3,4,5,6,7,8,9,10,11,12,13,14].includes(raw.version)||!Array.isArray(raw.faces))throw Error('Unsupported or missing project-file version');
+ if(!raw||![2,3,4,5,6,7,8,9,10,11,12,13,14,15].includes(raw.version)||!Array.isArray(raw.faces))throw Error('Unsupported or missing project-file version');
  if(raw.faces.length>100)throw Error('Project has too many roof planes');
  const origin={lat:finite(raw.origin?.lat,-85,85,'project latitude'),lng:finite(raw.origin?.lng,-180,180,'project longitude')};
  const validatePoints=(points,label)=>{
@@ -9828,6 +9992,16 @@ function parseProject(input){
     if(typeof part.stepped!=='boolean')throw Error('Invalid wall profile setting');
     if(part.stepped)section.stepped=true;
    }
+   if(raw.version>=15&&part.fitSteppedWalls!==undefined){
+    if(typeof part.fitSteppedWalls!=='boolean'||(part.fitSteppedWalls&&!section.stepped))throw Error('Invalid stepped wall fit');
+    if(part.fitSteppedWalls)section.fitSteppedWalls=true;
+   }
+   if(raw.version>=15&&part.porchWalls!==undefined){
+    const indices=part.porchWalls;
+    if(!Array.isArray(indices)||indices.length>section.footprint.length||
+       indices.some(n=>!Number.isInteger(n)||n<0||n>=section.footprint.length))throw Error('Invalid porch wall reference');
+    section.porchWalls=[...new Set(indices)];
+   }
    if(raw.version>=7 && part.roofFaceIds!==undefined){
     const ids=part.roofFaceIds;
     if(!Array.isArray(ids)||ids.length>64||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'||!id.length||id.length>100))throw Error('Invalid roof links for building section');
@@ -9856,6 +10030,12 @@ function parseProject(input){
  if(raw.walls!==undefined&&(!Array.isArray(raw.walls)||raw.walls.length>100))throw Error('Invalid standalone walls');
  const wallIds=new Set(),walls=(raw.walls||[]).map((wall,i)=>{
   const row={id:id(wall.id,'wall',i,wallIds),name:cleanText(wall.name,80)||'Wall',height:finite(wall.height,1,200,'wall height'),a:point(wall.a),b:point(wall.b)};
+  if(raw.version>=15&&wall.chimney!==undefined){
+   const {group,axis,rise,flat}=wall.chimney||{};
+   if(!Number.isInteger(group)||group<1||group>24||!['x','y'].includes(axis)||
+    !Number.isFinite(rise)||rise<=0||rise>15||!Number.isFinite(flat)||flat<0||flat>1)throw Error('Invalid chimney cap dimensions');
+   row.chimney={group,axis,rise,flat};
+  }
   // Dormer elevations use the same finished-floor datum as opening sills.
   if(raw.version>=14){
    for(const key of ['baseHeight','endBaseHeight','endHeight','peakHeight']){
@@ -9874,7 +10054,8 @@ function parseProject(input){
  if(raw.wallOpenings!==undefined&&(!Array.isArray(raw.wallOpenings)||raw.wallOpenings.length>200))throw Error('Invalid wall openings');
  const wallOpenings=[],allWalls=getWalls({building,walls,origin,faces});
  const wallFinishes=readWallFinishes(raw,allWalls);
- for(const wall of allWalls.filter(w=>walls.some(x=>x.id===w.id)))if(wall.widthFeet<.99||wall.widthFeet>500.01)throw Error('Invalid standalone wall length');
+ // A roof step can split one side of a chase into short flashing runs.
+ for(const wall of allWalls.filter(w=>walls.some(x=>x.id===w.id)))if(wall.widthFeet<(wall.chimney ? .24 : .99)||wall.widthFeet>(wall.chimney?16:500.01))throw Error('Invalid standalone wall length');
  for(const o of raw.wallOpenings||[]){
   const wall=allWalls.find(w=>w.id===o.wallId);
   if(!wall) throw Error('Opening references a missing wall');
@@ -11571,6 +11752,7 @@ const {wallPoint,wallPanelSeams,wallCellCorners,openingCorners}=use("walls");
 const {openingFills}=use("opening-fills");
 const {masonryTile}=use("masonry-pattern");
 const {porchPostSides}=use("porch-posts");
+const {chimneyGroups}=use("chimney-geometry");
 const {roofTrimLayout}=use("roof-trim");
 
 let viewerCount=0;
@@ -11746,7 +11928,7 @@ function createViewer(host){
   for(const row of wallLayout.rows){
    const peak=(v,c)=>Math.max(v,c.topLeft,c.topRight);
    const heightFeet=(row.masonryCells||[]).reduce(peak,row.cells.reduce(peak,0))||row.height;
-   const z=depth((row.a.x+row.b.x)/2,heightFeet*FT/2,-(row.a.y+row.b.y)/2);
+   const z=depth((row.a.x+row.b.x)/2,(heightFeet+(row.baseHeight||0))*FT/2,-(row.a.y+row.b.y)/2);
    jobs.push({depth:z,draw:()=>{
    function drawCell(cell,panel,stone){
     const corners=wallCellCorners(cell);
@@ -11803,6 +11985,11 @@ function createViewer(host){
    if(showPanels&&!formed)for(const panel of row.panels)svg.append(make('polyline',{points:[...panel.polygon,panel.polygon[0]].map(p=>screen(point(p.x,data.height(p)+.03,-p.y))).join(' '),fill:'none',stroke:'#c5e3e9','stroke-width':.8,'pointer-events':'none'}));
    drawTrim(model.roofTrim.get(row.face.id));}
   });}
+  for(const cap of chimneyGroups(state))for(const face of cap.surfaces){
+   const z=face.reduce((s,p)=>s+depth(p.x,p.z,-p.y),0)/face.length;
+   jobs.push({depth:z,draw:()=>svg.append(make('polygon',{'data-chimney-cap':cap.id,'pointer-events':'none',
+    points:face.map(p=>screen(point(p.x,p.z,-p.y))).join(' '),fill:'#ac7956',stroke:'#593d2e','stroke-width':.6}))});
+  }
   jobs.sort((a,b)=>b.depth-a.depth);for(const job of jobs)job.draw();
   svg.addEventListener('click',event=>{
    if(moved)return;
@@ -11866,6 +12053,7 @@ const {wallPoint,wallPanelSeams,wallCellCorners,openingCorners}=use("walls");
 const {openingFills}=use("opening-fills");
 const {masonryTile}=use("masonry-pattern");
 const {porchPostSides}=use("porch-posts");
+const {chimneyGroups}=use("chimney-geometry");
 const {getPanelProfile}=use("panel-catalog");
 const {panelSection,roofPanelSurface,wallPanelSurface}=use("panel-surfaces");
 const {roofTrimLayout}=use("roof-trim");
@@ -11997,6 +12185,14 @@ const faceData=new Map(),joints=junctionReport(state.faces,state.origin),vertexJ
  }
  }
  formedSurface(postTriangles,0x9cb2bf,{porchPost:true});
+ for(const cap of chimneyGroups(state)){
+  const triangles=[];
+  for(const pts of cap.surfaces){
+   for(let i=1;i<pts.length-1;i++)for(const p of [pts[0],pts[i],pts[i+1]])triangles.push(p.x,p.z,-p.y);
+   line([...pts,pts[0]].map(p=>new THREE.Vector3(p.x,p.z,-p.y)),0x4a3427);
+  }
+  formedSurface(triangles,0xab7d55,{chimneyCap:cap.id});
+ }
  const trims=roofTrimLayout(state),trimTriangles=[];
  for(const member of trims.segments)for(const {points} of member.surfaces){
   for(let i=1;i<points.length-1;i++)for(const p of [points[0],points[i],points[i+1]])trimTriangles.push(p.x,p.z,-p.y);
@@ -12213,6 +12409,254 @@ function buildScanProject(base,review,newId){
 
 return {scanContext,scanRoofSheets,outlineFromCanvas,scanDimensions,buildScanProject};
 };
+factories["scan-chimneys"]=function(){
+// A roof rectangle alone may be a skylight or an annotation. Treat it as
+// a chase only after verifying a shaft and cap on a projected elevation.
+function withinPlan(p,ring){
+ let inside=false;
+ for(let i=0;i<ring.length;i++){
+  const a=ring[i],b=ring[(i+1)%ring.length];
+  if((a.y>p.y)!==(b.y>p.y)&&a.x+(p.y-a.y)*(b.x-a.x)/(b.y-a.y)>p.x)inside=!inside;
+ }
+ return inside;
+}
+
+// Pixel-space clear openings bounded on all four sides by heavy ink.
+function scanChimneys({width:w,height:h,data:g},outline,feetPerPixel){
+ if(!Number.isInteger(w)||!Number.isInteger(h)||w<50||h<50||w*h>36e6||g?.length!==w*h||
+    !Array.isArray(outline)||outline.length<3||outline.length>300||
+    !outline.every(p=>Number.isFinite(p?.x)&&Number.isFinite(p?.y))||
+    !Number.isFinite(feetPerPixel)||feetPerPixel<=0)return [];
+ const px=1/feetPerPixel,min=Math.max(9,px*1.05),max=Math.min(360,px*8);
+ if(max<=min)return [];
+ const xs=outline.map(p=>p.x),ys=outline.map(p=>p.y);
+ const l=Math.max(2,Math.floor(Math.min(...xs))),r=Math.min(w-2,Math.ceil(Math.max(...xs)));
+ const t=Math.max(2,Math.floor(Math.min(...ys))),b=Math.min(h-2,Math.ceil(Math.max(...ys)));
+ if(l>=r||t>=b)return [];
+ const u=r-l+2,rows=b-t+2,mask=new Uint8Array(u*rows),back=[0,0,1,-1,u,-u];
+ for(let y=t;y<b;y++)for(let x=l;x<r;x++)if(g[y*w+x]>95)mask[(y-t+1)*u+x-l+1]=1;
+ const out=[];
+ for(let start=u;start<mask.length-u;start++){
+  if(mask[start]!==1)continue;
+  let k=start,count=1,x0=k%u,x1=x0,y0=Math.floor(k/u),y1=y0;
+  mask[k]=0;
+  for(;;){
+   if(mask[k-1]===1)mask[--k]=2;
+   else if(mask[k+1]===1)mask[++k]=3;
+   else if(mask[k-u]===1)mask[k-=u]=4;
+   else if(mask[k+u]===1)mask[k+=u]=5;
+   else if(k===start)break;
+   else {k+=back[mask[k]];continue;}
+   x0=Math.min(x0,k%u);x1=Math.max(x1,k%u);y1=Math.max(y1,Math.floor(k/u));count++;
+  }
+  const a=x1-x0+1,d=y1-y0+1;
+  if(Math.min(a,d)<min||Math.max(a,d)>max||Math.max(a,d)>2.2*Math.min(a,d)||count<.84*a*d)continue;
+  const x=l-1+(x0+x1)/2,y=t-1+(y0+y1)/2;
+  if(!withinPlan({x,y},outline))continue;
+  const corner=(y0+t-1)*w+x0+l-1;
+  const coverage=(i,step,n)=>{
+   let dark=0;
+   for(let j=0;j<n;j++)if(g[i+j*step]<120)dark++;
+   return dark/n;
+  };
+  if(Math.min(coverage(corner-w,1,a),coverage(corner+d*w,1,a),
+     coverage(corner-1,w,d),coverage(corner+a,w,d))<.72)continue;
+  const stroke=Math.max(1,Math.round(px*.12));
+  out.push({x,y,width:a+stroke,depth:d+stroke});
+  if(out.length>32)return [];
+ }
+ return out;
+}
+
+function contactAt(graph,x,y){
+ let hit=null;
+ for(const f of graph.faces){
+  if(!withinPlan({x,y},f.points))continue;
+  const z=f.g.x*x+f.g.y*y+f.offset;
+  if(!hit||z>hit.z)hit={x,y,z,faceIndex:f.index};
+ }
+ return hit;
+}
+
+// Estimate cladding by repeated horizontal courses below the cap. Closely
+// spaced narrow courses are evidence for brick, wider ones for lap siding.
+function courseMaterial(g,w,cx,start,span,px){
+ const peaks=[],half=Math.floor(span*.28);
+ for(let y=start;y<start+px*2.8;y++){
+  let sum=0;
+  for(let x=cx-half;x<=cx+half;x++)sum+=255-g[y*w+x];
+  const avg=sum/(2*half+1);
+  if(avg<23)continue;
+  const near=peaks.at(-1);
+  if(near&&y-near.y<px*.13){if(near.avg<avg){near.avg=avg;near.y=y;}}
+  else peaks.push({avg,y});
+ }
+ const gaps=peaks.slice(1).map((p,i)=>(p.y-peaks[i].y)/px);
+ const fine=gaps.filter(v=>v>=.14&&v<.34).length;
+ const wide=gaps.filter(v=>v>.38&&v<=1.05).length;
+ if(fine>=5&&fine>wide*2)return 'masonry';
+ if(wide>=2&&wide>fine)return 'siding';
+ return 'unknown';
+}
+
+function readCap(view,chase,width,depth,roofHeight){
+ const {image,x0,x1,y,y1=y,side,feetPerPixel:f}=view;
+ if(!image||!Number.isFinite(f)||f<=0)return null;
+ const {width:w,height:h,data:g}=image,px=1/f;
+ const lateral=side==='left'||side==='right',span=(lateral?chase.depth:chase.width)*px;
+ const station=side==='left'?depth-chase.y:side==='right'?chase.y:side==='rear'?width-chase.x:chase.x;
+ const center=x0+station*px,floor=y+(center-x0)*(y1-y)/(x1-x0);
+ if(!Number.isFinite(center+floor)||span<10||span>w*.3||center-span<0||center+span>=w)return null;
+ const rules=[],left=Math.floor(center-span),right=Math.ceil(center+span);
+ const top=Math.max(1,Math.floor(floor-(roofHeight+16)*px)),bottom=Math.min(h-1,Math.floor(floor-(roofHeight+.3)*px));
+ for(let row=top;row<bottom;row++){
+  let first=0,last=0,n=0;
+  for(let i=left;i<=right;i++){
+   if(g[row*w+i]<145){if(!n)first=i;last=i;n++;}
+   if(n&&(i-last>=3||i===right)){
+    const dx=(first+last)*.5-center,size=last-first+1;
+    if(Math.abs(dx)<.8*px&&size>span*.78&&size<span*1.32&&n/size>.8){
+     rules.push({row,first,last,size,dx});
+     if(rules.length>120)return null;
+    }
+    n=0;
+   }
+  }
+ }
+ let best=null;
+ for(const mark of rules){
+  const near=rules.filter(r=>r.row>=mark.row&&r.row<=mark.row+.7*px&&Math.abs(mark.dx-r.dx)<.24*px);
+  const foot=near.at(-1),height=foot.row-mark.row;
+  if(height<px*.15)continue;
+  const mid=Math.round((mark.first+mark.last)/2),half=mark.size/2;
+  const edgeCoverage=x=>{
+   let best=0;
+   for(let i=Math.round(x-.22*px);i<=x+.22*px;i++){
+    let score=0,n=0;
+    for(let j=foot.row+1;j<=foot.row+px*1.4;j++){
+     const k=j*w+i;
+     if(Math.min(g[k-1],g[k],g[k+1])<155)score++;
+     n++;
+    }
+    best=Math.max(best,score/n);
+   }
+   return best;
+  };
+  const support=Math.min(edgeCoverage(mid-half),edgeCoverage(mid+half));
+  if(support<.63)continue;
+  // Follow the silhouette up from the flashing band to its last connected
+  // row. A pitched top tapers in the end view, a side view stays broad.
+  const bands=[];
+  let gap=0;
+  for(let row=mark.row-1;row>Math.max(0,mark.row-1.8*span);row--){
+   let a=Infinity,b=-Infinity;
+   for(let i=mark.first-2;i<=mark.last+2;i++)if(g[row*w+i]<150){a=Math.min(a,i);b=Math.max(b,i);}
+   if(a>b||Math.abs((a+b)/2-mid)>span*.25){if(++gap>px*.12)break;continue;}
+   gap=0;
+   bands.push({width:b-a+1,row});
+  }
+  if(bands.length<span*.25||bands.length>span*1.5)continue;
+  const top=bands.at(-1);
+  const fraction=bands.slice(-Math.max(2,Math.floor(bands.length*.08))).reduce((v,p)=>Math.min(v,p.width/mark.size),1);
+  const score=support+height/px-Math.abs(mark.dx)/px*.2;
+  if(!best||score>best.score)best={
+   score,height:(floor-mark.row)*f,capHeight:(mark.row-top.row)*f,capFlat:fraction<.12?0:fraction,
+   material:courseMaterial(g,w,mid,foot.row+Math.ceil(px*.08),mark.size,px),
+   axis:lateral?'x':'y',sheet:view.number
+  };
+ }
+ return best;
+}
+
+// Look for an angled fireplace under an already confirmed flue. Require
+// two perpendicular backing walls, a diagonal front and two returns. Keep
+// the hearth and any proposed firebox dimensions out of the wall outline.
+function fireplaceFootprint(chase,{floor,ff,floorBox}={}){
+ if(!floor||!floorBox||!(ff>=.006&&ff<.15)||floor.data?.length!==floor.width*floor.height)return null;
+ const {width:w,height:h,data:g}=floor,u=1/ff;
+ const x=Math.round(floorBox.x+chase.x*u),y=Math.round(floorBox.y-chase.y*u);
+ if(!(x>0&&x<w&&y>0&&y<h))return null;
+ const dark=(a,b)=>a>=0&&b>=0&&a<w&&b<h&&g[b*w+a]<125;
+ let hit=null;
+ for(const sx of [-1,1])for(const sy of [-1,1]){
+  // Local coordinates point from an outside wall corner into the porch.
+  const column=vertical=>{
+   let best=.74,wall=null;
+   for(let offset=Math.round(u*.7);offset<u*4;offset++){
+    let n=0,total=0;
+    for(let r=-Math.round(u);r<4*u;r++){
+     if(dark(x+sx*(vertical?offset:-r),y+sy*(vertical?-r:offset)))n++;
+     total++;
+    }
+    const score=n/total;
+    // Prefer the nearer face of a double-line wall when the far side
+    // continues through a gap at the firebox recess.
+    if(score>best+(wall&&offset-wall<u*.65?.09:0)){best=score;wall=offset;}
+   }
+   return wall;
+  };
+  const ox=column(true),oy=column(false);
+  if(!ox||!oy)continue;
+  const ax=x+sx*ox,ay=y+sy*oy;
+  const ink=(a,b)=>dark(ax-sx*a,ay-sy*b);
+  let best=null;
+  for(let d=ox+oy+Math.round(.5*u);d<Math.min(ox+oy+4*u,9*u);d++){
+   let n=0;
+   for(let a=0;a<=d;a++)if(ink(a,d-a))n++;
+   if(n/d>.6&&(!best||n>best.n))best={d,n};
+  }
+  if(!best)continue;
+  const flank=horizontal=>{
+   let bestLength=.4*u,arm=null;
+   for(let off=Math.max(2,Math.floor(.19*u));off<u*1.25;off++){
+    const start=best.d-off;
+    let end=start,last=start;
+    for(let i=start;i<start+3*u&&i-last<4;i++){
+     if(horizontal?ink(i,off):ink(off,i))end=last=i;
+    }
+    if(end-start>bestLength&&end-start<2.9*u){bestLength=end-start;arm={off,start,end};}
+   }
+   return arm;
+  };
+  const l=flank(true),r=flank(false);
+  if(!l||!r||l.start-r.off<2*u||best.n<(hit?.score??0))continue;
+  const corners=[[0,0],[l.end,0],[l.end,l.off],[l.start,l.off],[r.off,r.start],[r.off,r.end],[0,r.end]];
+  if(sx===sy)corners.reverse();
+  const points=corners.map(([a,b])=>({x:(ax-sx*a-floorBox.x)*ff,y:(floorBox.y-ay+sy*b)*ff}));
+  if(withinPlan(chase,points))hit={points,score:best.n};
+ }
+ return hit?.points;
+}
+
+function fitChimneys(squares,xy,graph,views,width,depth,floorPlan){
+ if(!Array.isArray(squares)||squares.length>32||!graph?.faces?.length||!Array.isArray(views)||views.length>12)return [];
+ const out=[];
+ for(const s of squares){
+  const p=xy(s),a=xy({x:s.x-s.width/2,y:s.y+s.depth/2}),b=xy({x:s.x+s.width/2,y:s.y-s.depth/2});
+  const chase={x:p.x,y:p.y,width:b.x-a.x,depth:b.y-a.y};
+  if(!(chase.width>1&&chase.depth>1&&chase.width<=9&&chase.depth<=9))continue;
+  const contacts=[contactAt(graph,a.x,a.y),contactAt(graph,b.x,a.y),contactAt(graph,b.x,b.y),contactAt(graph,a.x,b.y)];
+  if(contacts.some(c=>!c))continue;
+  const roofHeight=Math.max(...contacts.map(c=>c.z));
+  const marks=views.map(v=>readCap(v,chase,width,depth,roofHeight)).filter(Boolean);
+  const ridge=marks.filter(m=>m.capFlat<.8).sort((a,b)=>b.score-a.score)[0];
+  if(!ridge)continue;
+  const matches=marks.filter(m=>Math.abs(ridge.height-m.height)<.85);
+  const height=matches.reduce((s,m)=>s+m.height,0)/matches.length;
+  const baseHeight=Math.min(...contacts.map(c=>c.z));
+  const materials=new Set(matches.map(m=>m.material).filter(m=>m!=='unknown'));
+  const fireplace=fireplaceFootprint(chase,floorPlan);
+  out.push({...chase,height,baseHeight,capHeight:ridge.capHeight,capFlat:ridge.capFlat,ridgeAxis:ridge.axis,
+   ...(fireplace?{fireplace}:{}),
+   contacts,faceIndices:[...new Set(contacts.map(c=>c.faceIndex))],
+   material:materials.size===1?[...materials][0]:'unknown',estimated:true,elevationSheets:[...new Set(matches.map(m=>m.sheet))]});
+ }
+ return out;
+}
+
+
+return {scanChimneys,fitChimneys};
+};
 factories["scan-elevations"]=function(){
 function elevationRows(im,band=8,cut=158){
  const {width:w,height:h,data}=im;
@@ -12262,7 +12706,27 @@ function baseLine(image,guess,xmin,span,search=22){
  }
  return {x0,x1:x0+span,y:left+skew*(x0-xmin)/span,y1:left+skew*(x0-xmin)/span+skew,ratio:max/span,score:Math.round(best.score/span)};
 }
-function highWindows({image,x0,x1,y,y1=y,feetPerPixel}){
+// The longest foundation stroke may follow a porch or brick ledge.
+// Look for a second continuous dark stroke just above it. Keep the
+// original baseline for roof registration, and use this offset in feet
+// only for the opening elevations.
+function floorOffset({image,x0,x1,y,y1=y,feetPerPixel}){
+ const {data,width:w}=image,unit=1/feetPerPixel;
+ let best=.46,offset=0;
+ for(let d=Math.max(4,Math.round(.18*unit));d<unit*.55;d++){
+  let score=0,total=0;
+  for(let x=Math.ceil(x0);x<x1;x+=3){
+   const k=(Math.round(y+(y1-y)*(x-x0)/(x1-x0))-d)*w+x;
+   if(k<w||k>=data.length-w)continue;
+   score+=Math.max(0,160-Math.min(data[k-w]+8,data[k],data[k+w]+8))/160;
+   total++;
+  }
+  if(total&&score/total>best){best=score/total;offset=d*feetPerPixel;}
+ }
+ return offset;
+}
+
+function highWindows({image,x0,x1,y,y1=y,feetPerPixel,openingDatum=0,number}){
  const {width:w,data:g}=image,u=1/feetPerPixel;
  const floor=x=>y+(x-x0)/(x1-x0)*(y1-y);
  const strokes=[],hits=[];
@@ -12309,13 +12773,42 @@ function highWindows({image,x0,x1,y,y1=y,feetPerPixel}){
    if(height<span*.79||height>span*2.7)continue;
    const mid=(a.x+b.x)/2;
    const score=a.s+b.s+top.v+bottom.v;
-   hits.push({mid,span,score,t:top.y,b:bottom.y,sill:(floor(mid)-bottom.y)/u,width:span/u,height:height/u});
+   hits.push({mid,span,score,t:top.y,b:bottom.y,sill:(floor(mid)-bottom.y)/u-openingDatum,width:span/u,height:height/u});
   }
  }
  const keep=[];
  for(const row of hits.sort((a,b)=>b.score-a.score)){
   if(keep.some(r=>Math.abs(row.mid-r.mid)<(r.span+row.span)*.44&&r.t<row.b&&r.b>row.t))continue;
+  row.source='Elevation'+(number?' · sheet '+number:'');
+  row.confidence=row.score>500?'high':'medium';
+  if(number)row.sheet=number;
   keep.push(row);
+ }
+ // A shared casing can make two adjacent lights appear to overlap after
+ // rounding. Prefer an equally well supported inner jamb pair when its
+ // rails and width agree with the adjacent light and the overlap clears.
+ for(const row of keep){
+  const peer=keep.find(p=>p!==row&&Math.abs(p.t-row.t)<=u*.12&&Math.abs(p.b-row.b)<=u*.12&&
+    row.width>p.width+.18&&row.width<p.width+.5&&
+    Math.abs(p.mid-row.mid)<u*(Math.round(row.width*2)+Math.round(p.width*2))/4);
+  if(!peer)continue;
+  const inner=hits.find(h=>h.score>=row.score*.94&&Math.abs(h.mid-row.mid)<u*.25&&
+    Math.abs(h.t-row.t)<=2&&Math.abs(h.b-row.b)<=2&&Math.abs(h.span-peer.span)<=u*.09&&
+    Math.abs(h.mid-peer.mid)>=(h.span+peer.span)/2);
+  if(inner)Object.assign(row,inner);
+ }
+ // Adjacent lights with the same sill can be outlined by a common
+ // casing. Only move a top if its own jambs have a matching rail.
+ for(const row of keep){
+  const peer=keep.find(p=>p!==row&&Math.abs(p.mid-row.mid)<1.5*row.span&&
+    Math.abs(p.width-row.width)<.12&&Math.abs(p.sill-row.sill)<.12&&
+    row.height-p.height>.2&&row.height-p.height<.55);
+  if(!peer)continue;
+  const top=row.b-peer.height*u;
+  const rail=horizontal(Math.ceil(row.mid-row.span/2),Math.floor(row.mid+row.span/2),top);
+  if(rail.v>55&&Math.abs(rail.y-top)<u*.12){
+   row.t=rail.y;row.height=(row.b-row.t)/u;
+  }
  }
  return keep;
 }
@@ -12334,7 +12827,7 @@ function elevationChoices(index,width,depth,scale){
     const grade=sheet.bands.find(b=>(b.y-a.y)/px>.8&&(b.y-a.y)/px<3.5&&Math.abs(b.score/px-width)<width*.075&&Math.abs(a.x0-b.x0)<px*3);
     if(grade)longitudinal.push({...a,number:sheet.number,px,score:Math.abs(a.score/px-width)});
    }
-   if(Math.abs(a.score/px-depth)<depth*.055&&a.y/px>depth*.35)lateral.push({...a,number:sheet.number,px,score:Math.abs(a.score/px-depth)});
+   if(Math.abs(a.score/px-depth)<depth*.075&&a.y/px>depth*.35)lateral.push({...a,number:sheet.number,px,score:Math.abs(a.score/px-depth)});
   }
  }
  // Prefer a pair of elevations on one page to a duplicate cover illustration.
@@ -12357,6 +12850,7 @@ function readElevation(image,band,scale,spanFeet){
  const crop={width:w,height:Math.min(image.height,Math.ceil(ref.y+u*2))-top};
  crop.data=data.slice(top*w,(top+crop.height)*w);
  const view={image:crop,...ref,y:ref.y-top,y1:ref.y1-top,feetPerPixel:1/u,number:band.number,lateral:Boolean(band.lateral)};
+ view.openingDatum=floorOffset(view);
  view.upper=highWindows(view).filter(p=>p.score>425);
  return view;
 }
@@ -12412,6 +12906,8 @@ const {getWalls,validateOpening}=use("walls");
 const {coversStation}=use("porch-posts");
 const {parseProject}=use("project");
 const {ridgeHeight}=use("scan-elevations");
+const {fitPorchReturns,fittedReturn}=use("scan-wall-fit");
+const {addChase,joinFireplace}=use("chimney-geometry");
 
 // The roof plan shows visible sheet edges only. Extend a lower canopy
 // beneath the projecting rake to the closest parallel wall support.
@@ -12603,7 +13099,14 @@ function fitRoofHeights(graph,views,width,points){
    (at(a,e.m)>at(b,e.m)?a:b).independent=true;
   }
  }
- if(points)registerOverhangs(graph,points);
+ if(points){
+  registerOverhangs(graph,points);
+  fitPorchReturns(graph,points);
+  for(const f of graph.faces){
+   f.eave=Math.min(...f.points.map(p=>at(f,p)));
+   f.peak=Math.max(...f.points.map(p=>at(f,p)));
+  }
+ }
  return {anchor,measured};
 }
 
@@ -12632,14 +13135,15 @@ function addHighWindows(views,graph,walls,pts,width,depth,addWall,addOpening){
     .sort((a,b)=>b.outer-a.outer)[0];
    if(!match)continue;
    if(!groups.has(match))groups.set(match,[]);
-   groups.get(match).push({position,width:Math.round(hit.width*2)/2,height:Math.round(hit.height*4)/4,sill:feet(hit.sill)});
+   groups.get(match).push({position,width:Math.round(hit.width*2)/2,height:Math.round(hit.height*4)/4,sill:feet(hit.sill),
+    source:hit.source,confidence:hit.confidence});
   }
   for(const [r,list] of groups){
    // Equal-width lights in the same bank share a head and sill.
    for(const a of list)for(const b of list){
     if(a.width===b.width&&Math.abs(a.sill-b.sill)<.15&&Math.abs(a.height-b.height)<.5)a.height=b.height=Math.min(a.height,b.height);
    }
-   const make=(a,b,row)=>({kind:'Window',sill:row.sill,height:row.height,width:row.width,
+   const make=(a,b,row)=>({kind:'Window',sill:row.sill,height:row.height,width:row.width,source:row.source,confidence:row.confidence,
      offset:Math.abs(row.position-coordinate(a))-row.width/2});
    const direct=list.map(q=>make(r.a,r.b,q));
    try{
@@ -12682,12 +13186,13 @@ function addReturns(graph,addWall){
   const height=zAt(high,e.a),endHeight=zAt(high,e.b);
   const baseHeight=Math.min(height,zAt(low,e.a)),endBaseHeight=Math.min(endHeight,zAt(low,e.b));
   if(height-baseHeight+endHeight-endBaseHeight<.65)continue;
-  addWall({name:(high.dormer?'Dormer side ':'Roof step ')+(++i),a:e.a,b:e.b,height,endHeight,baseHeight,endBaseHeight});
+  const row=fittedReturn(graph,e,{name:(high.dormer?'Dormer side ':'Roof step ')+(++i),a:e.a,b:e.b,height,endHeight,baseHeight,endBaseHeight});
+  if(row)addWall(row);
  }
 }
 
 function buildScannedExterior(base,review,newId){
- const {graph,points,posts,openings,views,width,depth,anchor,source}=review.exterior;
+ const {graph,points,posts,openings,views,width,depth,anchor,source,overhangs,chimneys=[]}=review.exterior;
  const project={...base,wallOpenings:[],walls:[],wallFinishes:[],outlines:[],quote:{...base.quote,projectName:review.name}};
  const toGeo=p=>unproject({x:p.x*FT,y:p.y*FT},base.origin);
  const faces=project.faces=graph.faces.map(f=>{
@@ -12715,18 +13220,18 @@ function buildScannedExterior(base,review,newId){
   (face.posts??=[]).push({u:ratio('x'),v:ratio('y'),size:Math.max(1,Math.round(post.width*12))});
   supportCount++;
  }
- const part={id:newId(),name:review.name,footprint:points.map(toGeo),stepped:true,wallHeight:Math.max(8,feet(anchor+1.5)),
+ const part={id:newId(),name:review.name,footprint:points.map(toGeo),stepped:true,fitSteppedWalls:true,wallHeight:Math.max(8,feet(anchor+1.5)),
   roofFaceIds:graph.faces.filter(f=>(!f.dormer||f.shed)&&(!f.canopy||points.some(p=>coversStation(f.points,p.x,p.y)&&zAt(f,p)<f.peak-.45))).map(f=>faces[f.index].id),
   planSource:{file:review.fileName,notes:[],openings:[]}};
  project.building={kind:'multi-gable',parts:[part]};
  const walls=getWalls(project);
  function addWall(options){
-  if(dist(options.a,options.b)<1||project.walls.length>=100)return null;
+  if(dist(options.a,options.b)<(options.chimney?.group ? .24 : 1)||project.walls.length>=100)return null;
   const id=newId();
   project.walls.push({...options,id,a:toGeo(options.a),b:toGeo(options.b)});
   return id;
  }
- let adjusted=0;
+ let adjusted=0,inferred=0;
  function addOpening(wallId,row,detail){
   const w=walls.find(a=>a.id===wallId)||getWalls(project).find(a=>a.id===wallId);
   if(!w)return false;
@@ -12737,7 +13242,10 @@ function buildScannedExterior(base,review,newId){
     validateOpening(w,opening,project.wallOpenings);
     project.wallOpenings.push(opening);
     if(i)adjusted++;
-    part.planSource.openings.push({id:opening.id,detail:detail+(i?' · head adjusted to fit the roof':'')});
+    const indirect=row.confidence==='low'||!row.source;
+    if(indirect)inferred++;
+    const evidence=(row.source?' · '+row.source:'')+(indirect?' · inferred, verify on site':'');
+    part.planSource.openings.push({id:opening.id,detail:detail+evidence+(i?' · head adjusted to fit the roof':'')});
     return true;
    }catch{
     if(opening.height<=1.75)break;
@@ -12749,6 +13257,41 @@ function buildScannedExterior(base,review,newId){
  for(const o of openings)addOpening(walls[o.wallIndex].id,o,'Floor plan · sheet '+source.floor);
  const upper=addHighWindows(views,graph,walls,points,width,depth,addWall,addOpening);
  addReturns(graph,addWall);
+ const chimneyNotes=[];
+ let stacks=0;
+ for(const chase of chimneys.slice(0,24)){
+  const id=stacks+1;
+  if(!addChase(chase,id,graph,project,addWall))continue;
+  stacks++;
+  const fireplace=joinFireplace(project,part,points,chase.fireplace,toGeo);
+  const material=chase.material==='masonry'?'masonry':chase.material==='siding'?'siding':'unconfirmed finish';
+  chimneyNotes.push('Chimney '+id+' · '+material+' · '+Math.round(chase.width*12)+'″ × '+Math.round(chase.depth*12)+
+    '″ · shaft top '+chase.height.toFixed(1)+' ft above floor · cap rise '+Math.round(chase.capHeight*12)+
+    '″ · roof plane'+(chase.faceIndices.length===1?' ':'s ')+chase.faceIndices.map(n=>n+1).join(', ')+
+    ' · elevation sheets '+chase.elevationSheets.join(', ')+'.'+(fireplace?' Angled masonry fireplace below, estimated to the porch ceiling.':''));
+ }
+ const builtWalls=getWalls(project);
+ const fitted=builtWalls.filter(w=>w.profile?.resolution);
+ const inferredNotes=[];
+ const grouped=new Map();
+ for(const ref of part.planSource.openings){
+  if(!ref.detail.includes('inferred, verify on site'))continue;
+  const o=project.wallOpenings.find(row=>row.id===ref.id);
+  const wall=builtWalls.find(w=>w.id===o.wallId);
+  const label=wall?.name?.split(' / ').at(-1)||'wall';
+  const entry=label+' · '+o.kind.toLowerCase()+' '+Math.round(o.width*12)+'″ × '+Math.round(o.height*12)+'″';
+  grouped.set(entry,(grouped.get(entry)||0)+1);
+ }
+ for(const [entry,n] of grouped){
+  if(inferredNotes.length===10){inferredNotes.push('See Drawing references for the remaining inferred heights.');break;}
+  inferredNotes.push('Verify inferred height · '+entry+(n>1?' ('+n+' openings)':'')+'.');
+ }
+ const byType=new Map();
+ for(const w of fitted){
+  const label=w.profile.resolution;
+  if(!byType.has(label))byType.set(label,[]);
+  byType.get(label).push(1+Number(w.id.slice(part.id.length+1)));
+ }
  const omitted=openings.length+views.reduce((n,v)=>n+v.upper.length,0)-project.wallOpenings.length;
  const pitches=[...new Set(faces.map(f=>f.pitch))].sort((a,b)=>a-b).map(p=>p+'/12');
  const total=kind=>project.wallOpenings.filter(o=>o.kind===kind).length;
@@ -12756,9 +13299,24 @@ function buildScannedExterior(base,review,newId){
   'Scanned dimensions are estimates. Check wall cuts, setbacks and openings before ordering.',
   'Floor sheet '+source.floor+' · '+width.toFixed(1)+' × '+depth.toFixed(1)+' ft. Roof sheet '+source.roof+' · pitches '+pitches.join(', ')+'.',
   'Elevations on sheets '+[...new Set(views.map(v=>v.number))].join(', ')+' · '+upper+ ' upper windows · '+supportCount+' posts. '+adjusted+' heads adjusted. '+omitted+' candidates omitted.',
-  'Draft from scans. Check sill and head heights, garage levels, roof steps, canopy offsets, concealed openings, wall finishes and all cuts. Unclear heights use similar openings or defaults. Fireplaces and chimney penetrations require separate review. At stepped roofs the matching copy of a shared ridge or valley is left unlabeled to avoid double counting.'];
- part.planSource.notes=notes;
- project.quote.notes=notes.join('\n');
+  fitted.length+' wall sections fitted · '+(overhangs?.typical!=null?'typical overhang about '+overhangs.typical+'″ · ':'')+
+    stacks+(stacks===1?' chimney':' chimneys')+' · '+inferred+(inferred===1?' opening height inferred.':' opening heights inferred.'),
+  ...[...byType].map(([label,ids])=>label+' · wall '+ids.join(', ')+'.'),
+  ...chimneyNotes,
+  ...inferredNotes,
+  stacks?'Roof cuts include full blanks. Verify shaft sizes, finishes, caps, clearances and flashing at the marked penetrations before cutting.':'No chimney confirmed. Check the roof drawing for penetrations.',
+  'Verify opening heights and sills, roof steps and all field cuts. Estimates use matching openings or defaults when a view is blocked. Shared ridges and valleys at steps count once.'];
+ const quoteNotes=notes.join('\n');
+ if(overhangs?.notes.length){
+  // When an inserted fireplace splits a run, the remaining wall and all
+  // subsequent supports move forward in the numbered footprint.
+  const shift=part.porchWalls;
+  const updated=note=>!shift?.length?note:note.replace(/\bwall (\d+)/g,(old,id)=>
+    Number(id)>shift[0]?'wall '+(Number(id)+shift.length):old);
+  notes.push('Overhangs at import · horizontal offsets from wall faces or post centers. Check unpaired edges against the drawings.',...overhangs.notes.map(updated));
+ }
+ part.planSource.notes=notes.slice(0,60);
+ project.quote.notes=quoteNotes;
  const draft=parseProject(project);
  review.notes=notes;
  return draft;
@@ -13119,11 +13677,40 @@ function scanOpenings(image,points,feetPerPixel,elevations=[]){
    if(offset+width>span+1e-6||Math.abs(offset+width/2-center)>.14)continue;
    // The floor sheet alone does not establish sill and header elevations.
    const height=kind==='Window'?5:kind==='Garage door'?8:7;
-   rows.push({wallIndex,kind,offset,width,height,sill:kind==='Window'?3:0});
+   rows.push({wallIndex,kind,offset,width,height,sill:kind==='Window'?3:0,source:'Default height',confidence:'low'});
    prior=offset+width;
   }
  }
- return measuredOpenings(rows,points,feetPerPixel,winding,elevations);
+ return measuredOpenings(rows,points,feetPerPixel,winding,elevations,image);
+}
+
+const nominal=v=>Math.round(v*6)/6;
+const median=values=>values.sort((a,b)=>a-b)[Math.floor(values.length/2)]||0;
+
+// Separate full-width rails from isolated text strokes. Collapse a thick
+// line to its darkest row so frame thickness doesn't add to the height.
+function rails({image:{width:w,height:h,data}},a,b,floor,scale,low,high){
+ const lines=[];
+ let prev=-Infinity;
+ for(let z=Math.round(low*scale);z<=high*scale;z++){
+  const y=floor-z;
+  if(y<0||y>=h)continue;
+  let ink=0,count=0;
+  for(let k=y*w+a;k<=y*w+b;k++){
+   if(data[k]<160)count++;
+   ink+=Math.max(0,160-data[k]);
+  }
+  const coverage=count/(b-a+1);
+  if(coverage<.68)continue;
+  const hit={z:z/scale,coverage,ink};
+  if(prev+1<z)lines.push({...hit,low:hit.z,high:hit.z});
+  else{
+   const current=lines.at(-1);current.high=hit.z;
+   if(ink>current.ink)Object.assign(current,hit);
+  }
+  prev=z;
+ }
+ return lines;
 }
 
 // Match the visible jambs in each projected elevation. A vertical pair
@@ -13168,8 +13755,8 @@ function elevationHeight(e,center,width,kind){
  if(!best)return null;
  // Look for a separate transom over a matched frame. A horizontal
  // trim or eave alone cannot provide the two continuing jambs.
- const {a,b,sill}=best;
- let {head}=best;
+ const {a,b}=best;
+ let {head,sill}=best;
  if(!door){
   let count=0,paired=0,top=0;
   for(let z=Math.round((head+.35)*scale);z<=Math.min((head+3.2)*scale,floor);z++){
@@ -13187,10 +13774,100 @@ function elevationHeight(e,center,width,kind){
   }
   if(top>head&&top<=11.5)head=top;
  }
- return {sill,head};
+ const lines=rails(e,a,b,floor,scale,sill-.16,head+.26);
+ const at=(z,tol)=>lines.filter(l=>Math.abs(l.z-z)<=tol).sort((a,b)=>b.ink-a.ink)[0];
+ const lower=at(sill,.1),upper=at(head,.24);
+ let leaf,transom=false;
+ if(door){
+  // The inside line of a double header is the top of the opening.
+  // A second, lower pair may mark the top of a door under a transom.
+  if(lower)sill=lower.high-lower.low<.15?lower.high:lower.z;
+  const close=lines.filter(l=>l.z<=head+.04&&l.z>=head-.29);
+  if(close.length)head=close[0].high-close[0].low<.15?close[0].low:close[0].z;
+  if(kind==='Door'){
+   const divider=lines.find(l=>l.z-sill>=6&&l.coverage>.9&&head-l.z>.85&&head-l.z<3&&
+    lines.some(r=>r.z-l.z>.1&&r.z-l.z<.35&&r.coverage>.85));
+   if(divider){leaf=nominal(divider.z-sill);transom=true;}
+  }
+ }else if(head>best.head){
+  transom=true;
+  // A detached transom may have its own frame above a wide mullion.
+  // Measure the two units separately if both frame limits are visible.
+  const bottom=lines.find(r=>r.z>best.head+.18&&r.z<best.head+.45);
+  const cap=lines.filter(r=>r.z>=head-.08&&r.z<=head+.24).at(-1);
+  if(cap&&bottom){
+   const extra=cap.z-bottom.z;
+   const main=best.head-sill;
+   const sash=Math.abs(main-Math.round(main*2)/2)<.1?Math.round(main*2)/2:nominal(main);
+   const height=sash+nominal(extra);
+   if(extra>1){
+    // A single cap stroke can be an occluding canopy. In that case
+    // retain the observed combined height, registered to the cap.
+    const paired=lines.some(r=>cap.z-r.z>.1&&cap.z-r.z<.26);
+    const measured=nominal(head-sill);
+    sill=cap.z-(paired&&Math.abs(height-measured)<.26?height:measured);
+    head=cap.z;
+   }
+  }
+ }else if(lower&&upper&&Math.abs(upper.z-head)<.06){
+  sill=lower.z;head=upper.z;
+ }
+ const confidence=lower&&upper&&Math.abs(b-a-width)<.25*scale?'high':'medium';
+ // Keep the center of the threshold stroke as a datum for adjoining
+ // openings. Its inside edge above is only for this door's clearance.
+ return {sill,head,leaf,transom,confidence,threshold:lower?.z??sill};
 }
 
-function measuredOpenings(rows,points,feetPerPixel,winding,elevations){
+// Resolve equal-width windows with different heights using the boxed
+// mark printed beside each opening. Compare only within this drawing.
+// The label need not be transcribed and no font samples are stored.
+function windowMark({width:w,height:h,data},x,y,scale){
+ if(scale<15||scale>85)return null;
+ const margin=Math.ceil(2.5*scale),bars=[];
+ for(let j=Math.max(1,y-margin);j<=Math.min(h-1,y+margin);j++){
+  for(let k=Math.max(1,x-margin);k<=Math.min(w-2,x+margin);k++){
+   if(data[j*w+k]>=152)continue;
+   const a=k;
+   while(k<w&&data[j*w+k]<152)k++;
+   if(k-a>scale*.56&&k-a<scale*1.03)bars.push({y:j,a,b:k-1});
+  }
+  if(bars.length>120)return null;
+ }
+ let best;
+ for(const a of bars)for(const b of bars){
+  const dy=b.y-a.y;
+  if(dy<=0||Math.abs(dy-(a.b-a.a+1))>.15*scale||
+    Math.abs(a.a-b.a)>.1*scale||Math.abs(a.b-b.b)>.1*scale)continue;
+  const l=Math.round((a.a+b.a)/2)+1,r=Math.round((a.b+b.b)/2)-1;
+  let covered=0;
+  for(let j=a.y;j<=b.y;j++){
+   for(const k of [j*w+l,j*w+r])if(Math.min(data[k-1],data[k],data[k+1])<170)covered++;
+  }
+  if(covered<1.64*dy)continue;
+  const cost=Math.hypot((l+r)/2-x,(a.y+b.y)/2-y)/scale-covered/dy;
+  if(!best||cost<best.cost)best={l,r,t:a.y,b:b.y,cost};
+ }
+ if(!best)return null;
+ const {l,r,t,b}=best,mx=Math.floor((r-l)*.14),my=Math.floor((b-t)*.14);
+ const pixels=[];
+ let x0=r,x1=l,y0=b,y1=t;
+ for(let j=t+my;j<=b-my;j++)for(let i=l+mx;i<=r-mx;i++){
+  if(data[j*w+i]>=153)continue;
+  x0=Math.min(x0,i);x1=Math.max(x1,i);y0=Math.min(y0,j);y1=Math.max(y1,j);
+  pixels.push([i,j]);
+ }
+ if(x1-x0<scale*.12||y1-y0<scale*.17||pixels.length>(r-l)*(b-t)*.36)return null;
+ const mark=[];
+ for(let j=0;j<7;j++)for(let i=0;i<7;i++){
+  const px=x0+(x1-x0)*i/6,py=y0+(y1-y0)*j/6;
+  let nearest=Infinity;
+  for(const [x,y] of pixels)nearest=Math.min(nearest,(x-px)**2+(y-py)**2);
+  mark.push(Math.max(0,1-Math.sqrt(nearest)/(.086*scale)));
+ }
+ return mark;
+}
+
+function measuredOpenings(rows,points,feetPerPixel,winding,elevations,image){
  if(!Array.isArray(elevations)||!elevations.length)return rows;
  const usable=elevations.slice(0,12).filter(f=>f?.image?.data&&f.image.data.length===f.image.width*f.image.height&&
    [f.x0,f.x1,f.y,f.y1??f.y,f.feetPerPixel].every(Number.isFinite)&&f.x0>=0&&f.x0<f.x1&&f.x1<=f.image.width&&
@@ -13206,43 +13883,197 @@ function measuredOpenings(rows,points,feetPerPixel,winding,elevations){
   const side=vertical?(dy*winding>0?'right':'left'):(dx*winding>0?'rear':'front');
   const e=usable.find(f=>f.side===side);
   if(!e)continue;
-  budget-=40/(e.feetPerPixel**2);
+  budget-=(40+16*row.width)/(e.feetPerPixel**2);
   if(budget<0)break;
   const t=(row.offset+row.width/2)/(feetPerPixel*length);
   const u=vertical?(a.y+dy*t-y0)/h:(a.x+dx*t-x0)/w;
   const center=e.x0+(e.x1-e.x0)*(side==='rear'||side==='right'?1-u:u);
   const width=row.width*Math.abs(vertical?dy:dx)/length/e.feetPerPixel;
   const estimate=elevationHeight(e,center,width,row.kind);
-  if(estimate)matches.set(row,{...estimate,side});
+  if(estimate)matches.set(row,{...estimate,side,sheet:e.number,datum:e.openingDatum,station:center*e.feetPerPixel});
  }
- const median=values=>values.sort((a,b)=>a-b)[Math.floor(values.length/2)]||0;
- const nominal=v=>Math.round(v*6)/6;
- const observed=[];
+ const observed=[],leaves=[];
  for(const [row,hit] of matches){
   const window=row.kind==='Window';
   // Door thresholds help distinguish a porch line from finished floor.
   // A sunken garage does not shift adjacent window sills.
   const thresholds=[];
-  for(const [door,pair] of matches)if(door.kind==='Door'&&pair.side===hit.side&&Math.abs(pair.sill)<.55)thresholds.push(pair.sill);
-  row.sill=window?nominal(Math.max(0,hit.sill-median(thresholds))):0;
+  for(const [door,pair] of matches)if(door.kind==='Door'&&pair.side===hit.side&&Math.abs(pair.threshold)<.55)thresholds.push(pair.threshold);
+  const datum=thresholds.length?median(thresholds):hit.datum||0;
+  row.sill=window?nominal(Math.max(0,hit.sill-datum)):0;
   row.height=nominal(hit.head-hit.sill);
+  row.source='Elevation'+(hit.sheet?' · sheet '+hit.sheet:'')+(hit.transom?' · transom included':'');
+  row.confidence=hit.confidence;
+  if(hit.sheet)row.sheet=hit.sheet;
+  if(hit.leaf)leaves.push(hit.leaf);
+  if(!window&&hit.sill<-.55){
+   // An adjacent vehicle bay can establish the lowered slab more
+   // reliably than the end of a vertical trim line at the entry steps.
+   const slab=[];
+   for(const [bay,m] of matches)if(bay.kind==='Garage door'&&m.side===hit.side&&m.threshold<-.55)slab.push(m.threshold);
+   if(slab.length>=2&&Math.abs(median(slab)-hit.sill)<.75){
+    row.height=nominal(hit.head-median(slab));
+    row.confidence='medium';row.source+=' · lower slab';
+   }
+  }
   observed.push(row);
  }
- // A side return may be hidden by a projecting wing. Infer only from
- // repeated, matching window sizes that agree on both vertical dimensions.
- for(const row of rows)if(!matches.has(row)){
-  const peers=observed.filter(p=>p.kind===row.kind&&p.width===row.width);
-  if(row.kind==='Window'&&peers.length>=2){
-   const sill=median(peers.map(p=>p.sill)),height=median(peers.map(p=>p.height));
-   if(peers.every(p=>Math.abs(p.height-height)<.5&&Math.abs(p.sill-sill)<.5)){
-    row.sill=sill;row.height=height;
+ // Suppress line-thickness jitter in a bank of repeated openings.
+ // Follow nearby windows around the angled sides of a bay only when
+ // their projected elevations and measured opening sizes agree.
+ for(const row of observed){
+  const a=matches.get(row);
+  const group=observed.filter(p=>{
+   const b=matches.get(p);
+   return p.kind===row.kind&&p.width===row.width&&a.side===b.side&&a.transom===b.transom&&
+     (p.wallIndex===row.wallIndex||row.kind==='Window'&&Math.abs(a.station-b.station)<4*row.width);
+  });
+  if(group.length<3)continue;
+  const height=median(group.map(p=>p.height)),sill=median(group.map(p=>p.sill));
+  if(group.every(p=>Math.abs(p.sill-sill)<.18&&Math.abs(p.height-height)<.18)){
+   if(row.height!==height||row.sill!==sill){
+    row.confidence='medium';row.source+=' · aligned bank';
+    row.height=height;row.sill=sill;
    }
+  }
+ }
+ const marks=new Map();
+ const mark=row=>{
+  if(!marks.has(row)){
+   if(marks.size>=100)return null;
+   const a=points[row.wallIndex],b=points[(row.wallIndex+1)%points.length];
+   const z=(row.offset+row.width/2)/(feetPerPixel*Math.hypot(b.x-a.x,b.y-a.y));
+   marks.set(row,windowMark(image,Math.round(a.x+(b.x-a.x)*z),Math.round(a.y+(b.y-a.y)*z),1/feetPerPixel));
+  }
+  return marks.get(row);
+ };
+ // A projecting wing may hide a side return. Infer from peers only
+ // when at least two visible examples agree on both vertical dimensions.
+ for(const row of rows)if(!matches.has(row)){
+  if(row.kind==='Door'&&leaves.length>=2&&Math.max(...leaves)-Math.min(...leaves)<.3){
+   row.height=median(leaves);row.source='Repeated door rails';
+  }
+  if(row.kind!=='Window')continue;
+  let peers=observed.filter(p=>p.kind===row.kind&&p.width===row.width);
+  if(peers.length<2)continue;
+  const agree=()=>peers.every(p=>Math.abs(p.height-peers[0].height)<.5&&Math.abs(p.sill-peers[0].sill)<.5);
+  const simple=agree();
+  if(!simple){
+   const target=mark(row);
+   if(!target)continue;
+   peers=peers.filter(p=>{
+    const other=mark(p);
+    return other&&target.reduce((s,v,i)=>s+(v-other[i])**2,0)/target.length<.27**2;
+   });
+  }
+  if(peers.length>=2&&agree()){
+   row.sill=median(peers.map(p=>p.sill));row.height=median(peers.map(p=>p.height));
+   row.source=simple?'Matching windows':'Matching window marks';
   }
  }
  return rows;
 }
 
 return {scanOpenings};
+};
+factories["scan-overhangs"]=function(){
+// Distances here are horizontal feet in a common floor/roof coordinate
+// system. A canopy projection from a wall and its eave beyond the post
+// line are different measurements. Do not substitute one for the other.
+const median=xs=>{
+ const a=[...xs].sort((a,b)=>a-b),m=a.length>>1;
+ return a.length%2?a[m]:(a[m-1]+a[m])/2;
+};
+function runs(points){
+ const signed=points.reduce((n,a,i)=>{
+  const b=points[(i+1)%points.length];
+  return n+a.x*b.y-b.x*a.y;
+ },0);
+ return points.map((a,i)=>{
+  const b=points[(i+1)%points.length],dx=b.x-a.x,dy=b.y-a.y;
+  const axis=Math.abs(dx)<Math.abs(dy)?'x':'y',u=axis==='x'?'y':'x';
+  const sign=Math.sign(signed*(axis==='x'?dy:-dx));
+  return {axis,sign,index:i,at:(a[axis]+b[axis])/2,lo:Math.min(a[u],b[u]),hi:Math.max(a[u],b[u]),skew:Math.abs(a[axis]-b[axis])};
+ });
+}
+function candidates(graph,points,posts){
+ const walls=runs(points).filter(w=>w.skew<.25&&w.hi-w.lo>1);
+ const rows=[];
+ for(const face of graph.faces){
+  for(const edge of runs(face.points)){
+   const {axis,sign,at,lo,hi,index}=edge;
+   const tag=face.edges[index]?.tag;
+   if(!['Rake','Eave'].includes(tag)||edge.skew>.3||hi-lo<1)continue;
+   const span=hi-lo,across=axis==='x'?'y':'x';
+   const matches=walls.filter(w=>w.axis===axis&&w.sign===sign).map(w=>({
+    wall:w.index+1,offset:sign*(at-w.at),overlap:Math.min(hi,w.hi)-Math.max(lo,w.lo)
+   })).filter(m=>m.overlap>=Math.min(1.6,span*.45)&&m.offset>=-.25&&m.offset<=24)
+    .sort((a,b)=>a.offset-b.offset||b.overlap-a.overlap);
+   const near=matches[0];
+   const supports=posts.filter(p=>p[across]>=lo-.1&&p[across]<=hi+.1&&sign*(at-p[axis])>0&&sign*(at-p[axis])<4);
+   let offset=near?.offset,basis=near?'wall':'unknown';
+   if(supports.length>=2&&(!near||near.offset>3)){
+    const distances=supports.map(p=>sign*(at-p[axis]));
+    if(Math.max(...distances)-Math.min(...distances)<.45){
+     offset=median(distances);basis='post';
+    }
+   }
+   if(basis==='wall'&&offset>3.5)basis=tag==='Eave'&&(face.canopy||face.pitch<=4)?'projection':'unknown';
+   if(basis==='unknown'||offset<0)continue;
+   rows.push({face:face.index+1,edge:index+1,tag,axis,sign,offset,basis,wall:near?.wall,
+    overlap:near?.overlap||0,projection:near?.offset});
+  }
+ }
+ return rows;
+}
+
+// Opposing walls cancel the common overhang. Only shift the scan origin
+// if multiple independent supports on BOTH sides agree within scan error.
+function roofRegistration(graph,points){
+ const rows=candidates(graph,points,[]).filter(r=>r.basis==='wall'&&r.overlap>=3&&r.offset<=3);
+ const shift={x:0,y:0};
+ for(const axis of ['x','y']){
+  const sides=[-1,1].map(sign=>{
+   const byWall=new Map();
+   for(const r of rows)if(r.axis===axis&&r.sign===sign){
+    if(!byWall.has(r.wall))byWall.set(r.wall,[]);
+    byWall.get(r.wall).push(r.offset);
+   }
+   const offsets=[...byWall.values()].map(median);
+   if(offsets.length<2)return null;
+   const center=median(offsets);
+   if(median(offsets.map(n=>Math.abs(n-center)))>.21)return null;
+   return center;
+  });
+  if(sides.includes(null))continue;
+  const delta=(sides[0]-sides[1])/2;
+  if(Math.abs(delta)>.035&&Math.abs(delta)<.35)shift[axis]=delta;
+ }
+ return shift;
+}
+
+function measureOverhangs(graph,points,posts=[]){
+ const rows=candidates(graph,points,posts);
+ const all=rows.filter(r=>r.basis==='wall'&&r.overlap>=2).map(r=>r.offset);
+ const common=all.length>=3?median(all):null;
+ const typical=common!==null&&all.filter(n=>Math.abs(n-common)<=.25).length>=.6*all.length?
+   Math.round(common*12):null;
+ const notes=[];
+ if(rows.length){
+  const groups=new Map();
+  for(const r of rows){
+   const key=r.basis==='post'?'post center':r.basis==='projection'?'projection from wall':'wall';
+   const ref='Plane '+r.face+' '+r.tag.toLowerCase()+' '+r.edge;
+   const item=ref+' · '+Math.round(r.offset*12)+'″'+(r.basis==='post'?' beyond post centers':(r.basis==='projection'?' from':' beyond')+' wall '+r.wall);
+   if(!groups.has(key))groups.set(key,[]);
+   groups.get(key).push(item);
+  }
+  for(const group of groups.values())for(let i=0;i<group.length;i+=4)notes.push(group.slice(i,i+4).join('. ')+'.');
+ }
+ return {typical,rows,notes};
+}
+
+return {roofRegistration,measureOverhangs};
 };
 factories["scan-posts"]=function(){
 // Square, hollow column symbols on a floor plan. The wall outline, positions
@@ -13319,6 +14150,8 @@ const {scanPosts}=use("scan-posts");
 const {scanScale,readSlopeMarks}=use("scan-symbols");
 const {elevationBands,elevationChoices,readElevation,orientViews}=use("scan-elevations");
 const {roofGraph,fitRoofHeights}=use("scan-exterior");
+const {measureOverhangs,roofRegistration}=use("scan-overhangs");
+const {scanChimneys,fitChimneys}=use("scan-chimneys");
 
 function grayScan({width,height,data}){
  const d=new Uint8Array(width*height);
@@ -13348,6 +14181,7 @@ async function readScanSet(index,choice,render,onProgress){
  const rings=scanFaces(roof,outline);
  if(rings.length<2||rings.length>64||rings.some(r=>!r.hatch))return null;
  const marks=readSlopeMarks(roof,rings);
+ const squares=scanChimneys(roof,outline,rf);
  roof=null;
  if(marks.some(a=>!a))return null;
  onProgress('Tracing the floor plan and checking the exterior wall openings…');
@@ -13363,7 +14197,12 @@ async function readScanSet(index,choice,render,onProgress){
  const floorPoint=p=>({x:(p.x-floorBox.x)*ff,y:(floorBox.y-p.y)*ff});
  const points=result.points.map(floorPoint);
  const posts=scanPosts(floor,result.points,ff).map(p=>({...floorPoint(p),width:p.width*ff}));
- const graph=roofGraph(rings,marks,p=>({x:(p.x-roofBox.x)*rf-dx,y:(roofBox.y-p.y)*rf-dy}));
+ let shift={x:0,y:0};
+ const roofPoint=p=>({x:(p.x-roofBox.x)*rf-dx+shift.x,y:(roofBox.y-p.y)*rf-dy+shift.y});
+ let graph=roofGraph(rings,marks,roofPoint);
+ if(!graph)return null;
+ shift=roofRegistration(graph,points);
+ if(shift.x||shift.y)graph=roofGraph(rings,marks,roofPoint);
  if(!graph)return null;
  onProgress('Matching front, rear and side elevations with the traced roof…');
  const bands=elevationChoices(index,width,depth,floorScale),views=[];
@@ -13384,8 +14223,11 @@ async function readScanSet(index,choice,render,onProgress){
  if(!fit||!fit.measured)return null;
  const openings=scanOpenings(floor,result.points,ff,views);
  if(!openings.length||openings.length>200)return null;
+ onProgress('Measuring overhangs and matching roof penetrations to elevations…');
+ const overhangs=measureOverhangs(graph,points,posts);
+ const chimneys=fitChimneys(squares,roofPoint,graph,views,width,depth,{floor,ff,floorBox});
  for(const view of views)delete view.image;
- return {graph,points,posts,openings,views,width,depth,anchor:fit.anchor,source:{floor:fs.number,roof:rs.number}};
+ return {graph,points,posts,openings,views,width,depth,overhangs,chimneys,anchor:fit.anchor,source:{floor:fs.number,roof:rs.number}};
 }
 
 
@@ -13531,12 +14373,12 @@ function within(p,ring){
  }
  return odd;
 }
-function readSlopeMarks(image,rings){
+function slopePass(image,rings,limit){
  const {data:g,width:w}=image;
  // The recurring run of the pitch symbols is the same physical length
  // across a sheet. Vote across separate roof planes to reject text strokes.
  const byFace=rings.map(()=>[]),votes=new Map();
- for(const a of findMarks(image)){
+ for(const a of findMarks(image,limit)){
   if(a.score<.56)continue;
   const center={x:a.x+a.len/2,y:a.y+a.H*.35};
   const index=rings.findIndex(r=>within(center,r));
@@ -13554,7 +14396,7 @@ function readSlopeMarks(image,rings){
   const hits=list.filter(a=>Math.abs(a.len-run)<=Math.max(3,run*.1));
   if(!hits.length)return null;
   const best=hits.sort((a,b)=>b.score-a.score)[0];
-  if(hits.some(a=>Math.abs(a.x-best.x)>run||Math.abs(a.y-best.y)>run))return null;
+  if(hits.some(a=>Math.abs(a.x-best.x)>run||Math.abs(a.y-best.y)>run))return false;
   const ratio=12*(Math.max(...hits.map(a=>a.H))-2)/(run-2);
   const rise=hits.reduce((s,a)=>s+a.rise,0)/hits.length;
   const pitch=Math.round(.55*rise+.45*ratio);
@@ -13563,7 +14405,296 @@ function readSlopeMarks(image,rings){
 }
 
 
+// A light hatch can connect to one pitch triangle at the normal cutoff.
+// Only recover an absent symbol if two darker passes locate the same
+// triangle and agree on both pitch and orientation. Keep conflicts blank.
+function readSlopeMarks(image,rings){
+ const primary=slopePass(image,rings,150);
+ if(primary.includes(null)&&primary.filter(Boolean).length>=Math.max(2,rings.length/2)){
+  const a=slopePass(image,rings,135),b=slopePass(image,rings,125);
+  for(let i=0;i<primary.length;i++){
+   if(primary[i]!==null||!a[i]||!b[i])continue;
+   if(a[i].pitch===b[i].pitch&&a[i].side===b[i].side&&
+      Math.hypot(a[i].x-b[i].x,a[i].y-b[i].y)<=3)primary[i]=a[i];
+  }
+ }
+ return primary.map(m=>m||null);
+}
+
 return {scanScale,readSlopeMarks};
+};
+factories["scan-wall-fit"]=function(){
+const {FT,validPolygon}=use("geometry");
+
+const z=(f,p)=>p.x*f.g.x+p.y*f.g.y+f.offset;
+const cross=u=>u==='x'?'y':'x';
+const range=(a,b,x,pad=0)=>x>=Math.min(a,b)-pad&&x<=Math.max(a,b)+pad;
+const overlap=(a,b,c,d)=>Math.min(Math.max(a,b),Math.max(c,d))-Math.max(Math.min(a,b),Math.min(c,d));
+const runs=points=>points.map((a,i)=>({a,b:points[(i+1)%points.length]}));
+const parallel=(a,b,u)=>Math.abs(a[u]-b[u])<.12;
+const valid=points=>points.length<=300&&validPolygon(points.map(p=>({x:p.x*FT,y:p.y*FT})));
+const blank=()=>({tag:'Unlabeled',owners:[]});
+
+// The roof drawing shows a clipped lower roof at the projecting eave
+// above it. Its flashing runs back to the wall. Keep the adjacent valley
+// or ridge at the original station and place a short concealed edge there.
+function extend(low,e,u,x){
+ const i=low.edges.indexOf(e),n=low.points.length;
+ if(i<0)return false;
+ const points=[],edges=[];
+ for(let j=0;j<n;j++){
+  const a=low.points[j];
+  if(j===i&&low.edges[(j+n-1)%n].tag!=='Eave'){
+   points.push(a);edges.push(blank());
+  }
+  if(j===i||j===(i+1)%n)points.push({...a,[u]:x});
+  else points.push(a);
+  if(j===(i+1)%n&&low.edges[j].tag!=='Eave'){
+   edges.push(blank());points.push(a);
+  }
+  edges.push(low.edges[j]);
+ }
+ if(!valid(points))return false;
+ low.points=points;low.edges=edges;
+ return true;
+}
+
+// Match a lower rake to a wall corner projecting under the higher roof.
+// Only extend through a step if the lower face spans the corner's return,
+// and the higher roof remains above it through the entire concealed strip.
+function steppedRake(e,high,low,outline){
+ const u=cross(low.axis),v=low.axis,i=low.edges.indexOf(e),n=low.points.length;
+ if(i<0||!parallel(e.a,e.b,u))return;
+ const before=low.edges[(i+n-1)%n].tag==='Eave',after=low.edges[(i+1)%n].tag==='Eave';
+ if(before===after)return;
+ const end=low.points[before?i:(i+1)%n],far=low.points[before?(i+1)%n:i];
+ const inside=low.points[before?(i+n-1)%n:(i+2)%n];
+ const dir=Math.sign(end[u]-inside[u]);
+ const candidates=[];
+ for(const {a,b} of outline){
+  if(!parallel(a,b,v)||!range(a[u],b[u],end[u])||!range(end[v],far[v],a[v]))continue;
+  const [p,q]=dir*(a[u]-b[u])>0?[a,b]:[b,a];
+  if(Math.abs(p[v]-end[v])>3.5||dir*(end[u]-q[u])<.5)continue;
+  const projection=dir*(p[u]-end[u]);
+  if(projection<.15||projection>3.5)continue;
+  if(!outline.some(r=>parallel(r.a,r.b,u)&&(r.a===p||r.b===p)))continue;
+  if([p,{...far,[u]:p[u]}].some(t=>z(high,t)<z(low,t)-.1))continue;
+  candidates.push(p);
+ }
+ if(candidates.length!==1)return;
+ const p=candidates[0],q={...far,[u]:p[u]};
+ if(!extend(low,e,u,p[u]))return;
+ e.support=before?[p,q]:[q,p];
+ // The original adjoining step still terminates at the visible corner.
+ // Bridge it to the moved wall with a short cheek, without adding trim.
+ const len=Math.hypot(q.x-far.x,q.y-far.y);
+ if(len>=1)e.cheek={a:far,b:q,len,m:{x:(far.x+q.x)/2,y:(far.y+q.y)/2},
+  concealed:true,tag:'Unlabeled',owners:[high,low]};
+}
+
+// A shed dormer interrupts a larger plane on three sides. Its two
+// projecting rakes must meet the same exterior wall. Use the measured
+// companion dormer setback, or the measured eave setback, on both cheeks.
+function shedSides(f,outline,inset){
+ const u=f.axis,v=cross(u);
+ const sides=f.adj.filter(({e})=>parallel(e.a,e.b,v));
+ if(sides.length!==2||sides[0].other!==sides[1].other)return;
+ const host=sides[0].other;
+ const outer=sides.map(({e})=>z(f,e.a)<z(f,e.b)?e.a:e.b);
+ const width=Math.abs(outer[1][v]-outer[0][v]);
+ const supports=outline.filter(({a,b})=>parallel(a,b,u)&&outer.every(p=>range(a[v],b[v],p[v])&&
+  (a[u]-p[u])*f.dir>.15&&(a[u]-p[u])*f.dir<3.5));
+ if(supports.length!==1)return;
+ const wall=supports[0].a[u],shift=inset||Math.abs(wall-outer[0][u]);
+ if(width<2*shift+3)return;
+ let pts=host.points.slice();
+ const updates=[];
+ for(const [i,{e}] of sides.entries()){
+  const delta=shift*Math.sign(outer[1-i][v]-outer[i][v]);
+  const moved=p=>({...p,[v]:p[v]+delta});
+  pts=pts.map(p=>p===e.a||p===e.b?moved(p):p);
+  const ends=[e.a,e.b].map(p=>p===outer[i]?{...moved(p),[u]:wall}:moved(p));
+  if(ends.some(p=>z(f,p)<z(host,p)-.1))return;
+  updates.push([e,ends]);
+ }
+ if(!valid(pts))return;
+ host.points=pts;
+ for(const [e,ends] of updates)e.support=ends;
+}
+
+function fitPorchReturns(graph,points){
+ const outline=runs(points),insets=[];
+ for(const e of graph.edges){
+  const [a,b]=e.owners;
+  if(!b||e.weight||a.canopy||b.canopy||e.len<1||e.concealed||e.support)continue;
+  const [high,low]=z(a,e.m)>z(b,e.m)?[a,b]:[b,a];
+  if(high.dormer||low.dormer||low.pitch<=3)continue;
+  steppedRake(e,high,low,outline);
+ }
+ for(const f of graph.faces){
+  if(f.canopy||f.dormer||f.pitch>6)continue;
+  const u=f.axis,v=cross(u);
+  const at=(p,x)=>({...p,[u]:x});
+  for(const {e,other} of f.adj){
+   if(e.weight||other.axis!==u||other.dir!==f.dir||other.pitch<=f.pitch||
+      other.dormer||!parallel(e.a,e.b,u)||z(other,e.m)-z(f,e.m)<.5)continue;
+   const supports=outline.filter(({a,b})=>parallel(a,b,u)&&
+    (a[u]-e.a[u])*f.dir>.05&&(a[u]-e.a[u])*f.dir<=3.5&&
+    overlap(e.a[v],e.b[v],a[v],b[v])>e.len*.65);
+   if(supports.length!==1)continue;
+   const support=supports[0],x=support.a[u],i=f.edges.indexOf(e),j=(i+1)%f.points.length;
+   const p=f.points[i],q=f.points[j];
+   if(!p||!q||!parallel(p,q,u)||!range(support.a[v],support.b[v],p[v],.15)||
+     !range(support.a[v],support.b[v],q[v],.15))continue;
+   const updated=f.points.map((t,k)=>k===i||k===j?at(t,x):t);
+   if(!valid(updated))continue;
+   f.points=updated;e.support=[updated[i],updated[j]];
+   for(const [s,t] of [[p,q],[q,p]]){
+    const side=f.adj.find(r=>r.other.dormer&&!r.other.shed&&parallel(r.e.a,r.e.b,v)&&
+     r.e.owners.includes(f)&&Math.abs(r.e.m[v]-s[v])<2&&Math.abs(r.e.m[v]-s[v])<Math.abs(r.e.m[v]-t[v]));
+    if(!side){
+     const neighbor=f.adj.find(r=>r.other===other&&parallel(r.e.a,r.e.b,v)&&
+      [r.e.a,r.e.b].includes(s));
+     if(neighbor)neighbor.e.support=[neighbor.e.a,neighbor.e.b].map(t=>t===s?at(t,x):t);
+     continue;
+    }
+    const edge=side.e,k=f.edges.indexOf(edge),next=f.points[(k+1)%f.points.length];
+    if(![f.points[k],next].every(r=>Math.abs(r[v]-s[v])<.15))continue;
+    const inset=Math.abs(s[v]-edge.m[v]);
+    if(inset>.25&&inset<2.5)insets.push(inset);
+    edge.support=[f.points[k],next];
+    // The main roof resumes behind the recessed entry wall.
+    const back=side.other.adj.find(r=>r.other===other&&parallel(r.e.a,r.e.b,v));
+    if(back)back.e.support=[back.e.a,back.e.b].map(r=>
+     Math.abs(r[u]-s[u])<.15?at(s,x):r);
+   }
+  }
+ }
+ for(const e of graph.edges.slice())if(e.cheek&&!graph.edges.includes(e.cheek))graph.edges.push(e.cheek);
+ const inset=insets.length>=2&&Math.max(...insets)-Math.min(...insets)<.3?
+  insets.reduce((s,n)=>s+n,0)/insets.length:null;
+ for(const f of graph.faces)if(f.shed)shedSides(f,outline,inset);
+}
+
+function fittedReturn(graph,e,row){
+ if(!e.support)return row;
+ const [a,b]=e.support,[x,y]=e.owners;
+ const [high,low]=z(x,e.m)>z(y,e.m)?[x,y]:[y,x];
+ const height=z(high,a),endHeight=z(high,b);
+ const baseHeight=Math.min(height,z(low,a)),endBaseHeight=Math.min(endHeight,z(low,b));
+ if(height-baseHeight+endHeight-endBaseHeight<.1)return null;
+ return {...row,a,b,height,endHeight,baseHeight,endBaseHeight};
+}
+
+// Rebuild the wall from its roof intersections on every edit. The clipped
+// roof strips above give us two independent checks: a support/flash line
+// on the wall, and a lower plane continuing behind the visible projection.
+// A missing surface, unsupported step or crossing keeps the review flag.
+function fitSteppedProfile(wall,spans,xs,pt,returns){
+ if(xs.length>80)return null;
+ const width=wall.widthFeet,eps=1e-5,sections=[],labels=new Set();
+ const height=(face,x)=>face.height(pt(x))/FT;
+ const dx=(wall.b.x-wall.a.x)/(width*FT),dy=(wall.b.y-wall.a.y)/(width*FT);
+ const station=p=>((p.x-wall.a.x)*dx+(p.y-wall.a.y)*dy)/FT;
+ const side=p=>((p.y-wall.a.y)*dx-(p.x-wall.a.x)*dy)/FT;
+ function support(face,left,right){
+  for(const [i,p] of face.points.entries()){
+   if(face.edges?.[i]!=='Flashing')continue;
+   const q=face.points[(i+1)%face.points.length];
+   const a=station(p),b=station(q),u=side(p),v=side(q);
+   if(Math.abs(u)<eps&&Math.abs(v)<eps&&range(a,b,(left+right)/2,eps)){
+    const winding=runs(face.points).reduce((s,r)=>s+r.a.x*r.b.y-r.b.x*r.a.y,0);
+    return (b-a)*winding<0?'outer':'inner';
+   }
+   if(Math.abs(a-b)<eps&&range(u,v,0,eps)&&
+      ((left<eps&&Math.abs(a)<eps)||(right>width-eps&&Math.abs(a-width)<eps)))return 'end';
+  }
+  return null;
+ }
+ for(let i=1;i<xs.length;i++){
+  const l=xs[i-1],r=xs[i],mid=(l+r)/2;
+  const hits=[...new Set(spans.filter(s=>s.lo<mid&&mid<s.hi).map(s=>s.face))];
+  if(!hits.length||hits.length>2)return null;
+  hits.sort((a,b)=>height(a,mid)-height(b,mid));
+  const [low,high]=hits;
+  let face=low;
+  if(high){
+   const gaps=[l,r].map(x=>height(high,x)-height(low,x));
+   if(Math.min(...gaps)<-eps)return null;
+   if(Math.max(...gaps)>1/12){
+    const atEnd=l<eps||r>width-eps;
+    if(high.type==='Dormer'&&r-l<=3.5&&!atEnd){
+     // The roof continues under each side overhang of a projecting dormer.
+     labels.add('Shed dormer');
+    }else if(!support(low,l,r))return null;
+    else if(low.type==='Porch'){
+     labels.add('Porch roof');
+    }else if(atEnd&&r-l<=3.5){
+     // The adjacent return only grazes the end of this wall. Siding on
+     // this side continues up to the full roof behind the projected eave.
+     if(support(low,l,r)==='outer'){
+      face=high;
+      labels.add('Adjacent return');
+     }else labels.add('Stepped eave');
+    }else return null;
+   }
+  }
+  const last=sections.at(-1);
+  if(last?.face===face)last.right=r;
+  else sections.push({face,left:l,right:r});
+ }
+ for(const [i,s] of sections.entries()){
+  if(!i)continue;
+  const prev=sections[i-1],x=s.left;
+  const gap=t=>height(prev.face,t)-height(s.face,t);
+  const delta=gap(x);
+  if(Math.abs(delta)<=1/12)continue;
+  const index=s.face.type==='Dormer'?i:prev.face.type==='Dormer'?i-1:-1;
+  if(index!==-1){
+   const a=sections[index-1],b=sections[index+1],d=sections[index];
+   const span=spans.find(t=>t.face===d.face&&t.lo<d.left&&t.hi>d.right);
+   if(!a||!b||a.face!==b.face||!span||!labels.has('Shed dormer')||
+     Math.max(d.left-span.lo,span.hi-d.right)>3.5||
+     [d.left,d.right].some(t=>height(d.face,t)<height(a.face,t)+.5))return null;
+   for(const t of [d.left,d.right]){
+    const matches=(p,base,top)=>Math.abs(side(p))<.06&&Math.abs(station(p)-t)<.06&&
+      Math.abs(base-height(a.face,t))<.12&&Math.abs(top-height(d.face,t))<.12;
+    if(!returns.some(r=>matches(r.a,r.baseHeight,r.height)||
+     matches(r.b,r.endBaseHeight??r.baseHeight,r.endHeight??r.height)))return null;
+   }
+   continue;
+  }
+  const cap=delta>0?s:prev;
+  if(cap.face.type==='Porch'&&cap.right-cap.left<=3.5&&
+     (cap.left<eps||cap.right>width-eps)&&support(cap.face,cap.left,cap.right)&&labels.has('Porch roof')){
+   const top=height(delta>0?prev.face:s.face,x);
+   if(!returns.some(r=>r.peakHeight&&Math.abs(side(r.a))<.1&&Math.abs(side(r.b))<.1&&
+     Math.abs(r.baseHeight-height(cap.face,x))<.12&&
+     ((Math.abs(station(r.a)-x)<.1&&Math.abs(r.height-top)<.15)||
+      (Math.abs(station(r.b)-x)<.1&&Math.abs((r.endHeight??r.height)-top)<.15))))return null;
+   labels.add('Canopy return');
+   continue;
+  }
+  // A clipped rake can end slightly short of the descending slope. Use
+  // their analytical intersection only within six inches of the seam.
+  const slope=gap(x+1)-delta,join=x-delta/slope;
+  if(!Number.isFinite(join)||Math.abs(delta)>.5||Math.abs(join-x)>.5||
+    join<=prev.left+eps||join>=s.right-eps)return null;
+  prev.right=s.left=join;
+  labels.add('Rake intersection');
+ }
+ if(!labels.size){
+  if(sections.length!==1||sections[0].face.type!=='Porch'||
+     !support(sections[0].face,0,width))return null;
+  labels.add('Porch return');
+ }
+ const segments=sections.map(({face,left,right})=>({left,right,topLeft:height(face,left),topRight:height(face,right)}));
+ if(labels.size===1&&labels.has('Adjacent return'))return {segments,needsReview:false,adjoining:true};
+ return {segments,needsReview:false,resolution:[...labels].join(' · ')};
+}
+
+
+return {fitPorchReturns,fittedReturn,fitSteppedProfile};
 };
 factories["scan-walls"]=function(){
 // Scan grayscale or RGBA architectural sheets for exterior double-line walls.
@@ -13794,8 +14925,8 @@ function scanWallScore(image){
 
 // Return exterior vertices counterclockwise as viewed on the drawing,
 // in original sheet pixels, or null when no defensible perimeter closes.
-function scanWalls(image){
- const r=extract(image);
+function traceWalls(image,cut){
+ const r=extract(image,cut);
  if(!r)return null;
  for(const wide of [false,true]){
   const H=bands(r.hor,r,false,wide),V=bands(r.ver,r,true,wide);
@@ -13807,6 +14938,21 @@ function scanWalls(image){
   if(strength)return {points,score:Math.sqrt(strength*evidence)};
  }
  return null;
+}
+
+// Look for a bay or recess whose return strokes disappeared in the
+// reduced scan. Two thresholds must independently close the same outline
+// and preserve the primary wall corners before adding any new vertices.
+function scanWalls(image){
+ const primary=traceWalls(image,107);
+ if(!primary)return null;
+ const extra=traceWalls(image,116);
+ if(!extra||extra.score<Math.max(.5,primary.score)||extra.points.length<primary.points.length+2)return primary;
+ const tolerance=Math.max(2,image.width/1000);
+ const retains=(a,b)=>a.points.every(p=>b.points.some(q=>Math.hypot(p.x-q.x,p.y-q.y)<=tolerance));
+ if(!retains(primary,extra))return primary;
+ const check=traceWalls(image,124);
+ return check&&check.score>=.5&&check.points.length===extra.points.length&&retains(extra,check)&&retains(check,extra)?extra:primary;
 }
 
 return {scanWallScore,scanWalls};
@@ -14918,10 +16064,11 @@ return {wallPanelDefaults,wallPanelLayout};
 };
 factories["walls"]=function(){
 const {FT,project,distance,planeData}=use("geometry");
+const {fitSteppedProfile}=use("scan-wall-fit");
 
 // Return piecewise straight wall tops at the actual intersections with the
 // linked roof surfaces. Coordinates along a wall and its heights are in feet.
-function roofWallProfile(wall, faces) {
+function roofWallProfile(wall, faces, returns=[]) {
  const dx=(wall.b.x-wall.a.x)/(wall.widthFeet*FT), dy=(wall.b.y-wall.a.y)/(wall.widthFeet*FT);
  const pt=x=>({x:wall.a.x+x*FT*dx,y:wall.a.y+x*FT*dy});
  const eps=1e-6, breaks=[0,wall.widthFeet], spans=[];
@@ -14941,6 +16088,10 @@ function roofWallProfile(wall, faces) {
  for(const {lo,hi} of spans)for(const x of [lo,hi])if(x>eps&&x<wall.widthFeet-eps)breaks.push(x);
  breaks.sort((a,b)=>a-b);
  const xs=breaks.filter((x,i)=>!i||x-breaks[i-1]>eps),segments=[];
+ if(wall.stepped&&wall.fitSteppedWalls){
+  const fitted=fitSteppedProfile(wall,spans,xs,pt,returns);
+  if(fitted)return fitted;
+ }
  let needsReview=false;
  for(let i=1;i<xs.length;i++){
   const left=xs[i-1],right=xs[i],mid=(left+right)/2;
@@ -14982,7 +16133,10 @@ function getWalls(state){
  for(const [i,part] of parts.entries()){
   let roofs;
   if(Array.isArray(part.roofFaceIds))roofs=part.roofFaceIds.filter(id=>byId.has(id)).map(id=>{
-   if(!roofData.has(id))roofData.set(id,planeData(byId.get(id),state.origin));
+   if(!roofData.has(id)){
+    const f=byId.get(id);
+    roofData.set(id,{...planeData(f,state.origin),type:f.type,edges:f.edges});
+   }
    return roofData.get(id);
   });
   const footprint=part.footprint;
@@ -14993,15 +16147,19 @@ function getWalls(state){
   for(let edge=0;edge<footprint.length;edge++){
    const wallName=rectangle?elevations[edge]+' wall':'wall '+(edge+1);
    walls.push({id:`${part.id||'building-'+i}:${edge}`,name:`${part.name||'Main house'} / ${wallName}`,
-    a:footprint[edge],b:footprint[(edge+1)%footprint.length],height:part.wallHeight,roofs,...(part.stepped?{stepped:true}:{})});
+    a:footprint[edge],b:footprint[(edge+1)%footprint.length],height:part.wallHeight,
+    roofs:part.porchWalls?.includes(edge)?undefined:roofs,...(part.stepped?{stepped:true}:{}),
+    ...(part.fitSteppedWalls?{fitSteppedWalls:true}:{})});
   }
  }
  walls.push(...(state.walls||[]));
+ const returns=parts.some(part=>part.fitSteppedWalls)?(state.walls||[]).filter(r=>r.baseHeight>0)
+  .map(r=>({...r,a:project(r.a,state.origin),b:project(r.b,state.origin)})):[];
  return walls.map(({roofs,...wall})=>{
   const a=project(wall.a,state.origin),b=project(wall.b,state.origin);
   const result={...wall,a,b,widthFeet:distance(a,b)/FT,openings:(state.wallOpenings||[]).filter(o=>o.wallId===wall.id)};
   if(finishes.has(wall.id))result.finish=finishes.get(wall.id);
-  if(roofs&&result.widthFeet>0)result.profile=roofWallProfile(result,roofs);
+  if(roofs&&result.widthFeet>0)result.profile=roofWallProfile(result,roofs,returns);
   // A raised gable has its peak at midspan. Read both cheek directions
   // from the low end so each panel uses the lower left corner as datum.
   const {widthFeet:w,peakHeight:peak,baseHeight:base=0,endBaseHeight:end=base}=result;
@@ -15768,6 +16926,7 @@ async function buildProjectFile(input,mode,includePlans,progress){
    for(const p of r.panels)polygon(p.polygon.map(xy),null,r.face.independent?'#6caaa3':'#86aabd',.42);
    polygon(points,null,C.navy,.9);
   }
+  for(const chase of schedule.chimneys||[])polygon(chase.footprint.map(xy),'#d69256',C.navy,.85);
   if(markers)for(const {r,i} of rows){
    const points=r.points.map(xy),cx=points.reduce((a,p)=>a+p[0],0)/points.length,cy=points.reduce((a,p)=>a+p[1],0)/points.length;
    sheet.drawCircle({x:cx,y:792-cy,size:8.2,color:rgb(C.navy)});
@@ -15780,7 +16939,7 @@ async function buildProjectFile(input,mode,includePlans,progress){
   if(!summary.rows.length)return;
   page('Roof layout','Roof plan and dimensions');
   drawPlan(40,102,532,307);
-  txt('Plan view   /   Panel runs shown by line direction   /   Dimensions in feet and inches',40,418,9.4,{color:C.muted});
+  txt('Plan view   /   Panel runs shown by line direction   /   Dimensions in feet and inches'+(schedule.chimneys?'   /   Orange = chimney':''),40,418,9.4,{color:C.muted});
   let y=446;
   const widths=[26,162,73,69,61,86,55],right=[2,3,4,5,6];
   const head=()=>row(y,['ID','Roof plane','Across','Run','Pitch','Area (sq ft)','Qty'],widths,{head:true,right});
@@ -15808,12 +16967,14 @@ async function buildProjectFile(input,mode,includePlans,progress){
   let y=start(),i=0;
   for(const r of roof.surfaces)for(const g of r.groups){
    if(y>690)y=start();
-   y=row(y,[r.name,g.numbers,feet(g.inches/12),g.inches,g.qty,g.oversize?'Over limit':'Within limit'],widths,{h:23,shade:i++%2===0,right,strong:[4],emphasis:g.oversize?[5]:[]});
+   const check=g.chimney?(g.oversize?'Over / ':'')+'Chimney '+g.chimney:g.oversize?'Over limit':'Within limit';
+   y=row(y,[r.name,g.numbers,feet(g.inches/12),g.inches,g.qty,check],widths,{h:23,shade:i++%2===0,right,strong:[4],emphasis:g.oversize||g.chimney?[5]:[]});
   }
   if(y>610){page('Cut list','Roof panel totals');y=100;}
   line(40,y,572,y);
   txt('Total roof blanks',40,y+12,11,{bold:true});txt(num(totalFeet(roof))+' linear ft   /   '+num(summary.orderArea)+' sq ft',572,y+12,11,{bold:true,align:'right'});
   y=wrap('Order lengths use each strip’s longest downslope run and round up to whole inches. '+(schedule.matched?'Required lengths within 1 inch on a single surface can share the longer order length. ':'')+'No offcut reuse or engineered laps are assumed.',40,y+37,528,10,{color:C.muted})+18;
+  if(schedule.chimneys)y=wrap('Chimney crossings use full blanks. Check field cuts, flashing and clearances before cutting.',40,y,528,10,{color:C.alert})+14;
   const edgeRows=Object.entries(edges).filter(([k,n])=>n>0);
   if(edgeRows.length){
    if(y+edgeRows.length*20+90>735){page('Cut list','Roof edge measurements');y=100;}

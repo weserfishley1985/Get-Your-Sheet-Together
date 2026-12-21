@@ -4,7 +4,7 @@ import {wallPanelDefaults} from './wall-panels.mjs';
 import {getWalls,validateOpening} from './walls.mjs';
 import {trimDefaults,readTrimSettings} from './roof-trim.mjs';
 
-export const PROJECT_VERSION=14;
+export const PROJECT_VERSION=15;
 export const EDGE_TYPES=['Unlabeled','Ridge','Hip','Valley','Rake','Eave','Flashing'];
 export const REPORT_EDGE_TYPES=['Ridge','Hip','Valley','Rake','Eave'];
 const FACE_TYPES=['Main roof','Dormer','Porch','Garage'];
@@ -53,7 +53,7 @@ function readWallFinishes(raw,allWalls){
 
 export function parseProject(input){
  const raw=typeof input==='string'?JSON.parse(input):structuredClone(input);
- if(!raw||![2,3,4,5,6,7,8,9,10,11,12,13,14].includes(raw.version)||!Array.isArray(raw.faces))throw Error('Unsupported or missing project-file version');
+ if(!raw||![2,3,4,5,6,7,8,9,10,11,12,13,14,15].includes(raw.version)||!Array.isArray(raw.faces))throw Error('Unsupported or missing project-file version');
  if(raw.faces.length>100)throw Error('Project has too many roof planes');
  const origin={lat:finite(raw.origin?.lat,-85,85,'project latitude'),lng:finite(raw.origin?.lng,-180,180,'project longitude')};
  const validatePoints=(points,label)=>{
@@ -121,6 +121,16 @@ export function parseProject(input){
     if(typeof part.stepped!=='boolean')throw Error('Invalid wall profile setting');
     if(part.stepped)section.stepped=true;
    }
+   if(raw.version>=15&&part.fitSteppedWalls!==undefined){
+    if(typeof part.fitSteppedWalls!=='boolean'||(part.fitSteppedWalls&&!section.stepped))throw Error('Invalid stepped wall fit');
+    if(part.fitSteppedWalls)section.fitSteppedWalls=true;
+   }
+   if(raw.version>=15&&part.porchWalls!==undefined){
+    const indices=part.porchWalls;
+    if(!Array.isArray(indices)||indices.length>section.footprint.length||
+       indices.some(n=>!Number.isInteger(n)||n<0||n>=section.footprint.length))throw Error('Invalid porch wall reference');
+    section.porchWalls=[...new Set(indices)];
+   }
    if(raw.version>=7 && part.roofFaceIds!==undefined){
     const ids=part.roofFaceIds;
     if(!Array.isArray(ids)||ids.length>64||new Set(ids).size!==ids.length||ids.some(id=>typeof id!=='string'||!id.length||id.length>100))throw Error('Invalid roof links for building section');
@@ -149,6 +159,12 @@ export function parseProject(input){
  if(raw.walls!==undefined&&(!Array.isArray(raw.walls)||raw.walls.length>100))throw Error('Invalid standalone walls');
  const wallIds=new Set(),walls=(raw.walls||[]).map((wall,i)=>{
   const row={id:id(wall.id,'wall',i,wallIds),name:cleanText(wall.name,80)||'Wall',height:finite(wall.height,1,200,'wall height'),a:point(wall.a),b:point(wall.b)};
+  if(raw.version>=15&&wall.chimney!==undefined){
+   const {group,axis,rise,flat}=wall.chimney||{};
+   if(!Number.isInteger(group)||group<1||group>24||!['x','y'].includes(axis)||
+    !Number.isFinite(rise)||rise<=0||rise>15||!Number.isFinite(flat)||flat<0||flat>1)throw Error('Invalid chimney cap dimensions');
+   row.chimney={group,axis,rise,flat};
+  }
   // Dormer elevations use the same finished-floor datum as opening sills.
   if(raw.version>=14){
    for(const key of ['baseHeight','endBaseHeight','endHeight','peakHeight']){
@@ -167,7 +183,8 @@ export function parseProject(input){
  if(raw.wallOpenings!==undefined&&(!Array.isArray(raw.wallOpenings)||raw.wallOpenings.length>200))throw Error('Invalid wall openings');
  const wallOpenings=[],allWalls=getWalls({building,walls,origin,faces});
  const wallFinishes=readWallFinishes(raw,allWalls);
- for(const wall of allWalls.filter(w=>walls.some(x=>x.id===w.id)))if(wall.widthFeet<.99||wall.widthFeet>500.01)throw Error('Invalid standalone wall length');
+ // A roof step can split one side of a chase into short flashing runs.
+ for(const wall of allWalls.filter(w=>walls.some(x=>x.id===w.id)))if(wall.widthFeet<(wall.chimney ? .24 : .99)||wall.widthFeet>(wall.chimney?16:500.01))throw Error('Invalid standalone wall length');
  for(const o of raw.wallOpenings||[]){
   const wall=allWalls.find(w=>w.id===o.wallId);
   if(!wall) throw Error('Opening references a missing wall');

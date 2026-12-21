@@ -3,6 +3,8 @@ import {getWalls,validateOpening} from './walls.mjs';
 import {coversStation} from './porch-posts.mjs';
 import {parseProject} from './project.mjs';
 import {ridgeHeight} from './scan-elevations.mjs';
+import {fitPorchReturns,fittedReturn} from './scan-wall-fit.mjs';
+import {addChase,joinFireplace} from './chimney-geometry.mjs';
 
 // The roof plan shows visible sheet edges only. Extend a lower canopy
 // beneath the projecting rake to the closest parallel wall support.
@@ -194,7 +196,14 @@ export function fitRoofHeights(graph,views,width,points){
    (at(a,e.m)>at(b,e.m)?a:b).independent=true;
   }
  }
- if(points)registerOverhangs(graph,points);
+ if(points){
+  registerOverhangs(graph,points);
+  fitPorchReturns(graph,points);
+  for(const f of graph.faces){
+   f.eave=Math.min(...f.points.map(p=>at(f,p)));
+   f.peak=Math.max(...f.points.map(p=>at(f,p)));
+  }
+ }
  return {anchor,measured};
 }
 
@@ -223,14 +232,15 @@ function addHighWindows(views,graph,walls,pts,width,depth,addWall,addOpening){
     .sort((a,b)=>b.outer-a.outer)[0];
    if(!match)continue;
    if(!groups.has(match))groups.set(match,[]);
-   groups.get(match).push({position,width:Math.round(hit.width*2)/2,height:Math.round(hit.height*4)/4,sill:feet(hit.sill)});
+   groups.get(match).push({position,width:Math.round(hit.width*2)/2,height:Math.round(hit.height*4)/4,sill:feet(hit.sill),
+    source:hit.source,confidence:hit.confidence});
   }
   for(const [r,list] of groups){
    // Equal-width lights in the same bank share a head and sill.
    for(const a of list)for(const b of list){
     if(a.width===b.width&&Math.abs(a.sill-b.sill)<.15&&Math.abs(a.height-b.height)<.5)a.height=b.height=Math.min(a.height,b.height);
    }
-   const make=(a,b,row)=>({kind:'Window',sill:row.sill,height:row.height,width:row.width,
+   const make=(a,b,row)=>({kind:'Window',sill:row.sill,height:row.height,width:row.width,source:row.source,confidence:row.confidence,
      offset:Math.abs(row.position-coordinate(a))-row.width/2});
    const direct=list.map(q=>make(r.a,r.b,q));
    try{
@@ -273,12 +283,13 @@ function addReturns(graph,addWall){
   const height=zAt(high,e.a),endHeight=zAt(high,e.b);
   const baseHeight=Math.min(height,zAt(low,e.a)),endBaseHeight=Math.min(endHeight,zAt(low,e.b));
   if(height-baseHeight+endHeight-endBaseHeight<.65)continue;
-  addWall({name:(high.dormer?'Dormer side ':'Roof step ')+(++i),a:e.a,b:e.b,height,endHeight,baseHeight,endBaseHeight});
+  const row=fittedReturn(graph,e,{name:(high.dormer?'Dormer side ':'Roof step ')+(++i),a:e.a,b:e.b,height,endHeight,baseHeight,endBaseHeight});
+  if(row)addWall(row);
  }
 }
 
 export function buildScannedExterior(base,review,newId){
- const {graph,points,posts,openings,views,width,depth,anchor,source}=review.exterior;
+ const {graph,points,posts,openings,views,width,depth,anchor,source,overhangs,chimneys=[]}=review.exterior;
  const project={...base,wallOpenings:[],walls:[],wallFinishes:[],outlines:[],quote:{...base.quote,projectName:review.name}};
  const toGeo=p=>unproject({x:p.x*FT,y:p.y*FT},base.origin);
  const faces=project.faces=graph.faces.map(f=>{
@@ -306,18 +317,18 @@ export function buildScannedExterior(base,review,newId){
   (face.posts??=[]).push({u:ratio('x'),v:ratio('y'),size:Math.max(1,Math.round(post.width*12))});
   supportCount++;
  }
- const part={id:newId(),name:review.name,footprint:points.map(toGeo),stepped:true,wallHeight:Math.max(8,feet(anchor+1.5)),
+ const part={id:newId(),name:review.name,footprint:points.map(toGeo),stepped:true,fitSteppedWalls:true,wallHeight:Math.max(8,feet(anchor+1.5)),
   roofFaceIds:graph.faces.filter(f=>(!f.dormer||f.shed)&&(!f.canopy||points.some(p=>coversStation(f.points,p.x,p.y)&&zAt(f,p)<f.peak-.45))).map(f=>faces[f.index].id),
   planSource:{file:review.fileName,notes:[],openings:[]}};
  project.building={kind:'multi-gable',parts:[part]};
  const walls=getWalls(project);
  function addWall(options){
-  if(dist(options.a,options.b)<1||project.walls.length>=100)return null;
+  if(dist(options.a,options.b)<(options.chimney?.group ? .24 : 1)||project.walls.length>=100)return null;
   const id=newId();
   project.walls.push({...options,id,a:toGeo(options.a),b:toGeo(options.b)});
   return id;
  }
- let adjusted=0;
+ let adjusted=0,inferred=0;
  function addOpening(wallId,row,detail){
   const w=walls.find(a=>a.id===wallId)||getWalls(project).find(a=>a.id===wallId);
   if(!w)return false;
@@ -328,7 +339,10 @@ export function buildScannedExterior(base,review,newId){
     validateOpening(w,opening,project.wallOpenings);
     project.wallOpenings.push(opening);
     if(i)adjusted++;
-    part.planSource.openings.push({id:opening.id,detail:detail+(i?' · head adjusted to fit the roof':'')});
+    const indirect=row.confidence==='low'||!row.source;
+    if(indirect)inferred++;
+    const evidence=(row.source?' · '+row.source:'')+(indirect?' · inferred, verify on site':'');
+    part.planSource.openings.push({id:opening.id,detail:detail+evidence+(i?' · head adjusted to fit the roof':'')});
     return true;
    }catch{
     if(opening.height<=1.75)break;
@@ -340,6 +354,41 @@ export function buildScannedExterior(base,review,newId){
  for(const o of openings)addOpening(walls[o.wallIndex].id,o,'Floor plan · sheet '+source.floor);
  const upper=addHighWindows(views,graph,walls,points,width,depth,addWall,addOpening);
  addReturns(graph,addWall);
+ const chimneyNotes=[];
+ let stacks=0;
+ for(const chase of chimneys.slice(0,24)){
+  const id=stacks+1;
+  if(!addChase(chase,id,graph,project,addWall))continue;
+  stacks++;
+  const fireplace=joinFireplace(project,part,points,chase.fireplace,toGeo);
+  const material=chase.material==='masonry'?'masonry':chase.material==='siding'?'siding':'unconfirmed finish';
+  chimneyNotes.push('Chimney '+id+' · '+material+' · '+Math.round(chase.width*12)+'″ × '+Math.round(chase.depth*12)+
+    '″ · shaft top '+chase.height.toFixed(1)+' ft above floor · cap rise '+Math.round(chase.capHeight*12)+
+    '″ · roof plane'+(chase.faceIndices.length===1?' ':'s ')+chase.faceIndices.map(n=>n+1).join(', ')+
+    ' · elevation sheets '+chase.elevationSheets.join(', ')+'.'+(fireplace?' Angled masonry fireplace below, estimated to the porch ceiling.':''));
+ }
+ const builtWalls=getWalls(project);
+ const fitted=builtWalls.filter(w=>w.profile?.resolution);
+ const inferredNotes=[];
+ const grouped=new Map();
+ for(const ref of part.planSource.openings){
+  if(!ref.detail.includes('inferred, verify on site'))continue;
+  const o=project.wallOpenings.find(row=>row.id===ref.id);
+  const wall=builtWalls.find(w=>w.id===o.wallId);
+  const label=wall?.name?.split(' / ').at(-1)||'wall';
+  const entry=label+' · '+o.kind.toLowerCase()+' '+Math.round(o.width*12)+'″ × '+Math.round(o.height*12)+'″';
+  grouped.set(entry,(grouped.get(entry)||0)+1);
+ }
+ for(const [entry,n] of grouped){
+  if(inferredNotes.length===10){inferredNotes.push('See Drawing references for the remaining inferred heights.');break;}
+  inferredNotes.push('Verify inferred height · '+entry+(n>1?' ('+n+' openings)':'')+'.');
+ }
+ const byType=new Map();
+ for(const w of fitted){
+  const label=w.profile.resolution;
+  if(!byType.has(label))byType.set(label,[]);
+  byType.get(label).push(1+Number(w.id.slice(part.id.length+1)));
+ }
  const omitted=openings.length+views.reduce((n,v)=>n+v.upper.length,0)-project.wallOpenings.length;
  const pitches=[...new Set(faces.map(f=>f.pitch))].sort((a,b)=>a-b).map(p=>p+'/12');
  const total=kind=>project.wallOpenings.filter(o=>o.kind===kind).length;
@@ -347,9 +396,24 @@ export function buildScannedExterior(base,review,newId){
   'Scanned dimensions are estimates. Check wall cuts, setbacks and openings before ordering.',
   'Floor sheet '+source.floor+' · '+width.toFixed(1)+' × '+depth.toFixed(1)+' ft. Roof sheet '+source.roof+' · pitches '+pitches.join(', ')+'.',
   'Elevations on sheets '+[...new Set(views.map(v=>v.number))].join(', ')+' · '+upper+ ' upper windows · '+supportCount+' posts. '+adjusted+' heads adjusted. '+omitted+' candidates omitted.',
-  'Draft from scans. Check sill and head heights, garage levels, roof steps, canopy offsets, concealed openings, wall finishes and all cuts. Unclear heights use similar openings or defaults. Fireplaces and chimney penetrations require separate review. At stepped roofs the matching copy of a shared ridge or valley is left unlabeled to avoid double counting.'];
- part.planSource.notes=notes;
- project.quote.notes=notes.join('\n');
+  fitted.length+' wall sections fitted · '+(overhangs?.typical!=null?'typical overhang about '+overhangs.typical+'″ · ':'')+
+    stacks+(stacks===1?' chimney':' chimneys')+' · '+inferred+(inferred===1?' opening height inferred.':' opening heights inferred.'),
+  ...[...byType].map(([label,ids])=>label+' · wall '+ids.join(', ')+'.'),
+  ...chimneyNotes,
+  ...inferredNotes,
+  stacks?'Roof cuts include full blanks. Verify shaft sizes, finishes, caps, clearances and flashing at the marked penetrations before cutting.':'No chimney confirmed. Check the roof drawing for penetrations.',
+  'Verify opening heights and sills, roof steps and all field cuts. Estimates use matching openings or defaults when a view is blocked. Shared ridges and valleys at steps count once.'];
+ const quoteNotes=notes.join('\n');
+ if(overhangs?.notes.length){
+  // When an inserted fireplace splits a run, the remaining wall and all
+  // subsequent supports move forward in the numbered footprint.
+  const shift=part.porchWalls;
+  const updated=note=>!shift?.length?note:note.replace(/\bwall (\d+)/g,(old,id)=>
+    Number(id)>shift[0]?'wall '+(Number(id)+shift.length):old);
+  notes.push('Overhangs at import · horizontal offsets from wall faces or post centers. Check unpaired edges against the drawings.',...overhangs.notes.map(updated));
+ }
+ part.planSource.notes=notes.slice(0,60);
+ project.quote.notes=quoteNotes;
  const draft=parseProject(project);
  review.notes=notes;
  return draft;

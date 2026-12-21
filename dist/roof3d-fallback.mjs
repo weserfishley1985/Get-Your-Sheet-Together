@@ -6,6 +6,7 @@ import {wallPoint,wallPanelSeams,wallCellCorners,openingCorners} from './walls.m
 import {openingFills} from './opening-fills.mjs';
 import {masonryTile} from './masonry-pattern.mjs';
 import {porchPostSides} from './porch-posts.mjs';
+import {chimneyGroups} from './chimney-geometry.mjs';
 import {roofTrimLayout} from './roof-trim.mjs';
 
 let viewerCount=0;
@@ -181,7 +182,7 @@ export function createViewer(host){
   for(const row of wallLayout.rows){
    const peak=(v,c)=>Math.max(v,c.topLeft,c.topRight);
    const heightFeet=(row.masonryCells||[]).reduce(peak,row.cells.reduce(peak,0))||row.height;
-   const z=depth((row.a.x+row.b.x)/2,heightFeet*FT/2,-(row.a.y+row.b.y)/2);
+   const z=depth((row.a.x+row.b.x)/2,(heightFeet+(row.baseHeight||0))*FT/2,-(row.a.y+row.b.y)/2);
    jobs.push({depth:z,draw:()=>{
    function drawCell(cell,panel,stone){
     const corners=wallCellCorners(cell);
@@ -238,6 +239,11 @@ export function createViewer(host){
    if(showPanels&&!formed)for(const panel of row.panels)svg.append(make('polyline',{points:[...panel.polygon,panel.polygon[0]].map(p=>screen(point(p.x,data.height(p)+.03,-p.y))).join(' '),fill:'none',stroke:'#c5e3e9','stroke-width':.8,'pointer-events':'none'}));
    drawTrim(model.roofTrim.get(row.face.id));}
   });}
+  for(const cap of chimneyGroups(state))for(const face of cap.surfaces){
+   const z=face.reduce((s,p)=>s+depth(p.x,p.z,-p.y),0)/face.length;
+   jobs.push({depth:z,draw:()=>svg.append(make('polygon',{'data-chimney-cap':cap.id,'pointer-events':'none',
+    points:face.map(p=>screen(point(p.x,p.z,-p.y))).join(' '),fill:'#ac7956',stroke:'#593d2e','stroke-width':.6}))});
+  }
   jobs.sort((a,b)=>b.depth-a.depth);for(const job of jobs)job.draw();
   svg.addEventListener('click',event=>{
    if(moved)return;
