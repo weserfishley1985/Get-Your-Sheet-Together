@@ -4819,20 +4819,42 @@ function ridgeWing(owner,a,b,wing,lift){
  return {nx,ny,surfaces};
 }
 function addCaps(state,settings,parts,warnings){
- const seams=new Map();
+ // A scanned dormer or height step can have independent edit handles even
+ // when its ridge is shared. The importer labels that ridge on one side
+ // only. Keep edit groups intact and look up its physical mate for trim.
+ const seams=new Map(),physical=new Map();
  for(const face of state.faces){
   const data=planeData(face,state.origin);
   face.points.forEach((p,index)=>{
-   const key=roofEdgeKey(p,face.points[(index+1)%face.points.length],face);
+   const q=face.points[(index+1)%face.points.length];
+   const key=roofEdgeKey(p,q,face),line=roofEdgeKey(p,q);
+   const side={face,index,data,type:face.edges[index],line,p,q};
    if(!seams.has(key))seams.set(key,[]);
-   seams.get(key).push({face,index,data,type:face.edges[index]});
+   if(!physical.has(line))physical.set(line,[]);
+   seams.get(key).push(side);
+   physical.get(line).push(side);
   });
  }
  const clearance=panelLift(state.settings,'roof');
- for(const owners of seams.values()){
-  if(!owners.some(o=>o.type==='Ridge'))continue;
+ const same=(a,b)=>a.lat===b.lat&&a.lng===b.lng;
+ for(const group of seams.values()){
+  if(!group.some(o=>o.type==='Ridge'))continue;
+  let owners=group;
+  if(group.length===1){
+   const side=group[0],pair=physical.get(side.line);
+   // Unlike the rounded edit key, require exactly coincident vertices.
+   // Never connect a nearby edge, a third owner or a different trim type.
+   if(pair.length===2){
+    const mate=pair[0]===side?pair[1]:pair[0];
+    if(mate.face.id!==side.face.id&&mate.type==='Unlabeled'&&
+       (mate.face.independent||side.face.independent)&&
+       ((same(side.p,mate.q)&&same(side.q,mate.p))||(same(side.p,mate.p)&&same(side.q,mate.q)))){
+     owners=[side,mate];
+    }
+   }
+  }
   const detail=owners.map(o=>o.face.name+' edge '+(o.index+1)).join(' / ');
-  if(owners.length!==2||owners.some(o=>o.type!=='Ridge'&&o.type!=='Unlabeled')){
+  if(owners.length!==2||owners[0].face.id===owners[1].face.id||owners.some(o=>o.type!=='Ridge'&&o.type!=='Unlabeled')){
    warnings.push(detail+' needs two adjoining ridge sides.');continue;
   }
   const [u,v]=owners,a=u.data.points[u.index],b=u.data.points[(u.index+1)%u.data.points.length];
@@ -4848,6 +4870,41 @@ function addCaps(state,settings,parts,warnings){
    length:Math.hypot(distance(a,b),u.data.height(a)-u.data.height(b))/FT,surfaces:wings.flatMap(w=>w.surfaces)});
  }
 }
+// Group adjacent rectangular windows in wall feet. Keep the original openings
+// unchanged. The 1e-6 ft tolerance matches validateOpening at touching edges.
+function casingFrames(wall,casing){
+ const eps=1e-6,banks=[],order=new Map(wall.openings.map((o,i)=>[o,i]));
+ const level=o=>o.kind==='Window'&&(o.endHeight===undefined||o.height===o.endHeight);
+ for(const o of [...wall.openings].sort((a,b)=>a.offset-b.offset)){
+  const bank=level(o)&&banks.find(b=>{
+   const first=b.members[0],gap=o.offset-b.right;
+   return level(first)&&gap>=-eps&&gap<2*casing-eps&&
+    Math.abs(first.sill-o.sill)<=eps&&Math.abs(first.height-o.height)<=eps;
+  });
+  if(bank){
+   bank.members.push(o);
+   bank.order=Math.min(bank.order,order.get(o));
+   bank.right=o.offset+o.width;
+  }else banks.push({members:[o],order:order.get(o),left:o.offset,right:o.offset+o.width});
+ }
+ for(const b of banks){b.x0=b.left-casing;b.x1=b.right+casing;}
+ // A small step in sill or head needs two distinct frames. Keep both
+ // elevations and meet midway only where the facing jambs can be trimmed.
+ for(const a of banks)for(const b of banks){
+  const u=a.members[0],v=b.members[0],gap=b.left-a.right;
+  if(!level(u)||!level(v)||gap<casing-eps||gap>=2*casing-eps||
+   Math.abs(u.sill-v.sill)>casing+eps||Math.abs(u.sill+u.height-v.sill-v.height)>casing+eps||
+   Math.min(u.sill+u.height,v.sill+v.height)<=Math.max(u.sill,v.sill))continue;
+  a.x1=b.x0=a.right+gap/2;
+ }
+ // Preserve the input order of existing runs, including doors.
+ return banks.sort((a,b)=>a.order-b.order).map(b=>{
+  const o=b.members[0],sill=o.kind==='Window'?casing:0;
+  const frame={wallId:wall.id,offset:b.x0,width:b.x1-b.x0,
+   sill:o.sill-sill,height:Math.max(o.height,o.endHeight??o.height)+casing+sill};
+  return {...b,frame};
+ });
+}
 function addCasing(state,settings,parts,warnings){
  const casing=settings.casingWidth/12,clearance=panelLift(state.wallPanels,'wall'),orientation=new Map();
  const buildings=state.building?.parts||(state.building?.footprint?[state.building]:[]);
@@ -4858,28 +4915,41 @@ function addCasing(state,settings,parts,warnings){
  for(const wall of getWalls(state)){
   const len=wall.widthFeet*FT,ux=(wall.b.x-wall.a.x)/len,uy=(wall.b.y-wall.a.y)/len,sign=orientation.get(wall.id)||1;
   const point=(station,height)=>({x:wall.a.x+ux*station*FT+sign*uy*clearance,y:wall.a.y+uy*station*FT-sign*ux*clearance,z:height*FT});
-  const frames=wall.openings.map(o=>({wallId:wall.id,offset:o.offset-casing,width:o.width+2*casing,
-   sill:o.sill-(o.kind==='Window'?casing:0),height:Math.max(o.height,o.endHeight??o.height)+casing*(o.kind==='Window'?2:1)}));
-  wall.openings.forEach((o,i)=>{
-   const name=wall.name+' / '+o.kind+' at '+Number(o.offset.toFixed(2))+' ft';
-   if (o.endHeight !== undefined && o.endHeight !== o.height) {
+  const banks=casingFrames(wall,casing),frames=banks.map(b=>b.frame);
+  banks.forEach(({members,left,right,x0,x1,frame},i)=>{
+   const o=members[0],bottom=o.sill,top=bottom+o.height;
+   const name=wall.name+' / '+(members.length>1?members.length+' windows':o.kind)+' at '+Math.round(left*100)/100+' ft';
+   if(o.endHeight!==undefined&&o.endHeight!==o.height){
     warnings.push(name+' has a sloping head. Measure casing separately for this opening.');
     return;
    }
-   try{validateOpening(wall,frames[i],frames.filter((_,j)=>i!==j));}
-   catch{warnings.push(name+' needs more casing clearance to the wall boundary or an adjoining opening.');return;}
-   const left=o.offset,right=left+o.width,bottom=o.sill,top=bottom+o.height;
-   function add(label,x0,x1,z0,z1,length){
-    const points=[point(x0,z0),point(x1,z0),point(x1,z1),point(x0,z1)];
+   try{
+    for(const m of members)validateOpening(wall,m);
+    validateOpening(wall,frame,frames.filter((_,j)=>i!==j));
+   }catch{warnings.push(name+' needs more casing clearance to the wall boundary or an adjoining opening.');return;}
+   function add(label,a,b,z0,z1){
+    const points=[point(a,z0),point(b,z0),point(b,z1),point(a,z1)];
     const jamb=label.endsWith('jamb'),mid=(z0+z1)/2;
-    const axis=jamb?[point((x0+x1)/2,z0),point((x0+x1)/2,z1)]:[point(x0,mid),point(x1,mid)];
-    parts.push({kind:'Opening casing',detail:name+' · '+label,wallId:wall.id,openingId:o.id,length,axis,
+    const axis=jamb?[point((a+b)/2,z0),point((a+b)/2,z1)]:[point(a,mid),point(b,mid)];
+    const fitted=jamb&&Math.abs(b-a-casing)>1e-6?Number(((b-a)*12).toFixed(3))+'″ face · ':'';
+    parts.push({kind:'Opening casing',detail:fitted+name+' · '+label,wallId:wall.id,openingId:o.id,
+     ...(members.length>1?{openingIds:members.map(w=>w.id)}:{}),length:jamb?o.height:b-a,axis,
      surfaces:[{wallId:wall.id,points,stations:jamb?[0,0,1,1]:[0,1,1,0]}]});
    }
-   add('Left jamb',left-casing,left,bottom,top,o.height);
-   add('Right jamb',right,right+casing,bottom,top,o.height);
-   add('Head',left-casing,right+casing,top,top+casing,o.width+2*casing);
-   if(o.kind==='Window')add('Sill',left-casing,right+casing,bottom-casing,bottom,o.width+2*casing);
+   add('Left jamb',x0,left,bottom,top);
+   add('Right jamb',right,x1,bottom,top);
+   add('Head',x0,x1,top,top+casing);
+   if(o.kind==='Window')add('Sill',x0,x1,bottom-casing,bottom);
+   for(let j=1;j<members.length;j++){
+    const a=members[j-1].offset+members[j-1].width,b=members[j].offset;
+    // No center strip for touching units. No strip exceeds the selected face width.
+    if(b-a<=1e-6)continue;
+    if(b-a<=casing+1e-6)add('Center '+j+' jamb',a,b,bottom,top);
+    else{
+     add('Center '+j+' left jamb',a,(a+b)/2,bottom,top);
+     add('Center '+j+' right jamb',(a+b)/2,b,bottom,top);
+    }
+   }
   });
  }
 }
@@ -12582,7 +12652,7 @@ function setupRoofTrimControls({getState,currentEdge,applyOverhang,checkpoint,re
   showDialog('Building trim','<div id="trimForm"><fieldset class="trim-options"><legend>Apply to this building</legend>'+choices+'<button type="button" id="selectAllTrim">Select all trim</button></fieldset>'+
     '<div class="form-grid">'+sizes+'<label>Overlap at joints (in)<input type="number" id="trimLap" min="0" max="24" step="any" inputmode="decimal"></label><label>Trim color<input id="trimColor" type="color"></label></div>'+
     '<h3>Material quantities</h3><div id="trimTotals" aria-live="polite"></div>'+
-    '<p class="source">Casing uses two jambs and a head, plus a sill on windows. Heads and sills span both jambs. The next piece covers the overlap. Stock is counted per piece with no offcut reuse. Verify field cuts and lap direction.</p>'+
+    '<p class="source">Close, aligned windows share a head and sill. Check fitted jamb widths between windows before cutting. The next piece covers the overlap. Stock is counted per piece with no offcut reuse. Verify field cuts and lap direction.</p>'+
     (moveTrim?'<button type="button" id="applyMoveTrim" class="full">Apply &amp; move seams</button>':'')+
     '<button id="applyRoofTrim" class="primary full">Apply trim &amp; view in 3D</button></div>');
   for(const [key] of trimTypes)$(ids[key]).checked=current[key];
@@ -12614,6 +12684,18 @@ function setupRoofTrimControls({getState,currentEdge,applyOverhang,checkpoint,re
       for(const value of [row.kind,row.length.toFixed(2),String(row.pieces)])tr.insertCell().textContent=value;
      }
      totals.append(table);
+     const coverage=[];
+     if(draft.ridgeCap)coverage.push(layout.totals.find(r=>r.kind==='Ridge cap').runs+' ridge cap runs');
+     if(draft.casing){
+      const windows=(getState().wallOpenings||[]).filter(o=>o.kind==='Window');
+      const covered=new Set(layout.segments.filter(m=>m.kind==='Opening casing').flatMap(m=>m.openingIds||[m.openingId]));
+      if(windows.length)coverage.push(windows.filter(o=>covered.has(o.id)).length+' of '+windows.length+' windows cased');
+     }
+     if(coverage.length){
+      const summary=document.createElement('p');
+      summary.textContent=coverage.join(' · ');
+      totals.append(summary);
+     }
      if(layout.segments.length){
       const notes=document.createElement('details'),title=document.createElement('summary');
       title.textContent='Run lengths, cuts and seams ('+layout.segments.length+')';notes.append(title);

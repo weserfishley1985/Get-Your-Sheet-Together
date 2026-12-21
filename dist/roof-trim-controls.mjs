@@ -18,7 +18,7 @@ export function setupRoofTrimControls({getState,currentEdge,applyOverhang,checkp
   showDialog('Building trim','<div id="trimForm"><fieldset class="trim-options"><legend>Apply to this building</legend>'+choices+'<button type="button" id="selectAllTrim">Select all trim</button></fieldset>'+
     '<div class="form-grid">'+sizes+'<label>Overlap at joints (in)<input type="number" id="trimLap" min="0" max="24" step="any" inputmode="decimal"></label><label>Trim color<input id="trimColor" type="color"></label></div>'+
     '<h3>Material quantities</h3><div id="trimTotals" aria-live="polite"></div>'+
-    '<p class="source">Casing uses two jambs and a head, plus a sill on windows. Heads and sills span both jambs. The next piece covers the overlap. Stock is counted per piece with no offcut reuse. Verify field cuts and lap direction.</p>'+
+    '<p class="source">Close, aligned windows share a head and sill. Check fitted jamb widths between windows before cutting. The next piece covers the overlap. Stock is counted per piece with no offcut reuse. Verify field cuts and lap direction.</p>'+
     (moveTrim?'<button type="button" id="applyMoveTrim" class="full">Apply &amp; move seams</button>':'')+
     '<button id="applyRoofTrim" class="primary full">Apply trim &amp; view in 3D</button></div>');
   for(const [key] of trimTypes)$(ids[key]).checked=current[key];
@@ -50,6 +50,18 @@ export function setupRoofTrimControls({getState,currentEdge,applyOverhang,checkp
       for(const value of [row.kind,row.length.toFixed(2),String(row.pieces)])tr.insertCell().textContent=value;
      }
      totals.append(table);
+     const coverage=[];
+     if(draft.ridgeCap)coverage.push(layout.totals.find(r=>r.kind==='Ridge cap').runs+' ridge cap runs');
+     if(draft.casing){
+      const windows=(getState().wallOpenings||[]).filter(o=>o.kind==='Window');
+      const covered=new Set(layout.segments.filter(m=>m.kind==='Opening casing').flatMap(m=>m.openingIds||[m.openingId]));
+      if(windows.length)coverage.push(windows.filter(o=>covered.has(o.id)).length+' of '+windows.length+' windows cased');
+     }
+     if(coverage.length){
+      const summary=document.createElement('p');
+      summary.textContent=coverage.join(' · ');
+      totals.append(summary);
+     }
      if(layout.segments.length){
       const notes=document.createElement('details'),title=document.createElement('summary');
       title.textContent='Run lengths, cuts and seams ('+layout.segments.length+')';notes.append(title);

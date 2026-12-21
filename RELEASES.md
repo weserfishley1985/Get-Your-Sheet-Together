@@ -1,5 +1,15 @@
 # Release record
 
+## Ridge caps and close window casings — December 21, 2026
+
+R3 calculation change. Format 15 is unchanged. Independent edit handles on scanned roof steps and dormers stay separate. A lone ridge can use one unlabeled partner at exactly the same geographic endpoints. Both ends must agree in height within 1 mm. Both wings must lie on opposing faces sloping away from the joint. Existing connected pairs keep their original priority. Unmatched edges still need review.
+
+Aligned rectangular windows less than two casing widths apart share the head and sill. A divider fits the clear gap, split into two equal faces if wider than the selected casing. For a small step of at most one casing width, separate heads and sills retain their elevations and the facing jambs can meet halfway when at least one casing width fits. The runs list fitted widths. Check field dimensions, stock availability and minimum practical widths with the fabricator. The geometry of roofs, walls and openings is unchanged.
+
+**PASS in V8.** Geometry, roof trim, building trim, trim position, scanned exteriors, independent ridge and window fixtures. Compared calculated corner heights instead of function identities in the panel invariance test. Checked the two generated viewers for the same trim code. On dimensions from a fresh scan, 11 two-sided caps, 40 framed openings and 233 trim runs passed axis and lap arithmetic checks. **NOT VERIFIED** at commit time on the hosted build, physical touchscreens or in the field.
+
+**Rollback.** Restore the changed source files and both generated pages together from b8c01d7ba1f1e6373077d6fbf9914b7750770331. That revision omits independent ridge caps and close casings.
+
 ## Trim positioning and visible joints — December 21, 2026
 
 R3 · All five existing trim types. Trim pieces now use the selected stock length, optional overlap and offsets by enabled trim type. Both viewers place cross-joints on the actual trim surfaces. A temporary guide and drag strip show the selected run. Stock counts, run details, material reports and cut PDFs use the same layout. Format 15 accepts the additional fields and retains the original starts with zero lap for older projects. Quote rates still use measured edge length. Project geometry and panel offsets are unchanged.

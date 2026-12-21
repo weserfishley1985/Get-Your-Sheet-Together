@@ -66,7 +66,13 @@ for(const jamb of small.segments.filter(m=>m.detail.endsWith('jamb'))){
  for(const [a,b] of cuts)near(a.z,b.z);
 }
 const summary=s=>summarize(s.faces,s.origin,s.settings);
-assert.deepEqual(summary(state),summary(draft));
+// Each plane constructs a new height function. Compare its values at every
+// vertex along with the complete panel, area and quantity data.
+function measured(s){
+ const data=summary(s);
+ return {...data,rows:data.rows.map(({height,...row})=>({...row,heights:row.points.map(p=>height(p))}))};
+}
+assert.deepEqual(measured(state),measured(draft));
 assert.deepEqual(wallPanelLayout(state),wallPanelLayout(draft));
 assert.deepEqual(snapshotProject(state),original);
 for(const saved of [parseProject(snapshotProject(draft)),readPortableModel(portableModel(draft))]){
