@@ -156,9 +156,25 @@ function projections(rows,edge,{heightGrid,photo},compact=false){
    if((first>1&&!before)||(i<rows.length-2&&!after))continue;
    if(median(portion.map(r=>r.beyond))<30)continue;
   }
-  const start=first<=1?0:first*stride;
-  const end=i>=rows.length-2?edge.length:(i+1)*stride;
-  runs.push({start,end,depth});
+  let start=first<=1?0:first*stride;
+  let end=i>=rows.length-2?edge.length:(i+1)*stride;
+  let extent=depth;
+  // Height cells are coarser than the photograph. When both boundaries
+  // agree, use the finer optical return to trim partial cells at either
+  // end. Keep flush corners and adjacent steps in their original stations.
+  if(!compact&&useHeight&&photo&&depth>=1.25){
+   const matched=portion.filter(r=>paired(r)&&Math.abs(r.attached-depth)<=.4);
+   if(matched.length>=portion.length*.75){
+    const front=median(matched.map(r=>r.attached));
+    if(Math.abs(front-depth)<=.26)extent=front;
+    if(start&&before&&matched[0]===portion[1])start+=stride;
+    if(end<edge.length&&after&&matched.at(-1)===portion.at(-2))end-=stride;
+    if(end-start<2.25||(end-start)*extent<3.5){
+     start=first<=1?0:first*stride;end=i>=rows.length-2?edge.length:(i+1)*stride;extent=depth;
+    }
+   }
+  }
+  runs.push({start,end,depth:extent});
  }
  return runs;
 }

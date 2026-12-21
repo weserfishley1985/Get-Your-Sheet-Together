@@ -1,5 +1,11 @@
 # Release record
 
+## Map selection and roof edges — December 21, 2026
+
+Auto-outline checks competing US building footprints against independent survey edges. A refined outline must retain the selected click. An ambiguous gap between nearby roofs prompts another selection. The planner can retry a failed roof fit with small map rounding errors removed and compare gabled and hipped wings with height or optical data. Both map previews and Fine-tune include eaves and rakes. Project format 15 and existing links are unchanged.
+
+**Verification.** Synthetic rotated, stepped, noisy and mixed roofs, detached neighbors, invalid evidence, cancellation, linked walls, cut lengths, project round trips, fallback 3D and both generated planner pages were checked in V8. Across 900 simulated rounded map outlines, 895 produced a joined draft compared with 588 previously. This measures model availability on those examples. Live address matching, service availability, visual browser rendering and field dimensions remain unverified. Verify pitches, overhangs, valleys and roof levels on site. Restore the source and generated pages together from 431a53a99dad2a12a27b91626fa3139e10117800 to roll back.
+
 ## Unified wall panel controls — December 21, 2026
 
 R3 · compatible optional wall material labels in project format 15. The roof and wall sections now share one editor implementation with independent state. The former wall settings dialog has been removed. Live wall totals and warnings come from the existing panel layout. Expand the per-wall breakdown to see grouped order lengths and open a cut sheet. Visibility, selected-strip inspection and masonry editing stay separate from profile edits.

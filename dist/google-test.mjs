@@ -17,7 +17,7 @@ export function setupGoogleTest({button,position,prepare,describe,tune,accept}){
   frame.title='Google Maps satellite test';
   frame.referrerPolicy='origin';
   const path=location.pathname.endsWith('/dist/index.html')||location.pathname.endsWith('/dist/')?'../maps-test.html':'maps-test.html';
-  frame.src=new URL(path+'?model=2',location.href).href;
+  frame.src=new URL(path+'?model=3',location.href).href;
   dialog=document.createElement('dialog');
   dialog.id='googleMapTest';
   dialog.setAttribute('aria-label','Test Google Maps');
@@ -76,12 +76,12 @@ export function setupGoogleTest({button,position,prepare,describe,tune,accept}){
     const {hit,source,reason}=await findRoofOutline(click,pickFootprint,{signal:controller.signal,progress});
     if(controller.signal.aborted)return;
     if(!hit){
-     progress(reason==='unavailable'?'Building services unavailable. Try again or end the test.':'No clear footprint. Click closer to the center of a different roof.');
+     progress(reason==='unavailable'?'Building services unavailable. Try again or end the test.':reason==='ambiguous'?'Two nearby buildings. Click the center of the roof you want.':'No clear footprint. Click closer to the center of the roof.');
      return;
     }
     const info=describe(hit,source,click);
     const original=hit.originalPoints
-     ?describe({...hit,points:hit.originalPoints,originalPoints:null,sections:[],alignment:null,detailSource:null},source,click):null;
+     ?describe({...hit,...hit.originalPick,points:hit.originalPoints,originalPoints:null,sections:[],alignment:null,detailSource:null},source,click):null;
     const address=point(place?.point)&&typeof place.address==='string'?{point:point(place.point),address:place.address.slice(0,300)}:null;
     if(info.error){
      if(original&&!original.error)show(id,original,null,address);

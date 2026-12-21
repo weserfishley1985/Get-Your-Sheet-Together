@@ -201,3 +201,66 @@ export function edgeEstimates(points,index,evidence){
  }
  return out;
 }
+
+// Two datasets can describe the same house differently. Prefer another
+// footprint only when they substantially overlap AND its perimeter follows
+// more measured roof-to-ground breaks. Sparse data or a tie keeps the first.
+export function betterFootprint(points,other,evidence){
+ const {origin,span,heightGrid,photo}=evidence||{};
+ if(!origin||!(span>0&&span<=120)||!points||!other||points.length>64||other.length>64)return false;
+ const left=points.map(p=>project(p,origin)),right=other.map(p=>project(p,origin));
+ const all=left.concat(right);
+ if(!validPolygon(left)||!validPolygon(right)||all.some(p=>Math.max(Math.abs(p.x),Math.abs(p.y))>span/2-2))return false;
+ const useZ=usable(heightGrid,span,1),useRGB=usable(photo,span,4);
+ if(!useZ&&!useRGB)return false;
+ const xs=all.map(p=>p.x),ys=all.map(p=>p.y);
+ const x0=Math.min(...xs),y0=Math.min(...ys),w=Math.max(...xs)-x0,h=Math.max(...ys)-y0;
+ function inside(x,y,ring){
+  let hit=false;
+  for(let i=0,j=ring.length-1;i<ring.length;j=i++){
+   const a=ring[j],b=ring[i];
+   if((a.y>y)!==(b.y>y)&&x<a.x+(y-a.y)*(b.x-a.x)/(b.y-a.y))hit=!hit;
+  }
+  return hit;
+ }
+ let intersection=0,union=0;
+ for(let i=0;i<36;i++)for(let j=0;j<36;j++){
+  const x=x0+(i+.5)*w/36,y=y0+(j+.5)*h/36;
+  const a=inside(x,y,left),b=inside(x,y,right);
+  if(a||b)union++;
+  if(a&&b)intersection++;
+ }
+ if(!union||intersection<union*.64)return false;
+ function support(ring){
+  const sign=Math.sign(ring.reduce((sum,a,i)=>{
+   const b=ring[(i+1)%ring.length];return sum+a.x*b.y-b.x*a.y;
+  },0));
+  let height=0,tone=0,perimeter=0,valid=0;
+  for(const [i,a] of ring.entries()){
+   const b=ring[(i+1)%ring.length],length=distance(a,b);
+   const count=Math.max(2,Math.ceil(length/.55)),weight=length/count;
+   const ux=(b.x-a.x)/length,uy=(b.y-a.y)/length;
+   for(let j=0;j<count;j++){
+    const s=(j+.5)*weight;
+    const at=d=>({x:a.x+ux*s+sign*uy*d,y:a.y+uy*s-sign*ux*d});
+    perimeter+=weight;
+    if(useZ){
+     const v=[-.6,.6].map(d=>heightGrid.data[pixel(heightGrid,span,at(d))]);
+     if(v.every(Number.isFinite))valid+=weight;
+     const d=heightBreak(at,heightGrid,span);
+     if(d!==null)height+=weight*Math.max(0,1-Math.abs(d)/1.12);
+    }
+    if(useRGB){
+     const d=photoBreak(at,photo,span);
+     if(d!==null)tone+=weight*Math.max(0,1-Math.abs(d)/.9);
+    }
+   }
+  }
+  return {z:height/perimeter,rgb:tone/perimeter,valid:valid/perimeter};
+ }
+ const a=support(left),b=support(right);
+ if(useZ&&Math.min(a.valid,b.valid)>.65){
+  return b.z>=.5&&b.z>a.z+.09&&(!useRGB||b.rgb>=a.rgb-.12);
+ }
+ return b.rgb>=.63&&b.rgb>a.rgb+.18;
+}

@@ -1,5 +1,6 @@
 import {loadRoofEvidence} from './roof-evidence.mjs';
-import {alignRoofOutline} from './roof-alignment.mjs';
+import {pickFootprint,hasSameFootprint} from './footprint-geometry.mjs';
+import {alignRoofOutline,betterFootprint} from './roof-alignment.mjs';
 import {inferAerialRoof} from './aerial-roof.mjs';
 import {detectRoofSections} from './roof-sections.mjs';
 import {readBuildingTile} from './footprint-pmtiles.mjs';
@@ -126,6 +127,14 @@ export async function readFootprints(source,click,signal){
  return data;
 }
 
+// Equally near buildings on opposite sides of a gap need another click.
+function oppositeSides(click,a,b){
+ const center=points=>points.reduce((p,q)=>({
+  x:p.x+(q.lng-click.lng)*Math.cos(click.lat*Math.PI/180),y:p.y+q.lat-click.lat
+ }),{x:0,y:0});
+ const u=center(a),v=center(b);
+ return u.x*v.x+u.y*v.y<0;
+}
 export async function findFootprint(click,pick,{signal,progress=()=>{},request=readFootprints,limit=15000,perSource=9500}={}){
  if(!Number.isFinite(click?.lat)||!Number.isFinite(click.lng)||Math.abs(click.lat)>85||Math.abs(click.lng)>180)throw Error('Outside the supported map.');
  const end=Date.now()+limit,requests=new Set(),near=[];
@@ -177,7 +186,12 @@ export async function findFootprint(click,pick,{signal,progress=()=>{},request=r
    await Promise.all([osm(),...maps.map(source=>check(source,perSource))]);
   }
   signal?.throwIfAborted();
-  return found||near.sort((a,b)=>a.hit.distance-b.hit.distance)[0]||{hit:null,reason:!answers?'unavailable':failures?'partial':'empty'};
+  near.sort((a,b)=>a.hit.distance-b.hit.distance);
+  if(!found&&near[0]?.hit.points&&near.slice(1).some(({hit})=>hit.points&&hit.distance-near[0].hit.distance<.5&&
+    !hasSameFootprint(near[0].hit.points,hit.points)&&oppositeSides(click,near[0].hit.points,hit.points))){
+   return {hit:null,reason:'ambiguous'};
+  }
+  return found||near[0]||{hit:null,reason:!answers?'unavailable':failures?'partial':'empty'};
  }finally{
   signal?.removeEventListener('abort',cancel);
   cancel();
@@ -185,31 +199,73 @@ export async function findFootprint(click,pick,{signal,progress=()=>{},request=r
 }
 
 
-// A verified map hit is always usable on its own. Detail requests have a
-// separate time budget and never change which building was selected.
+// Compare one more public record while the independent surveys load.
+// Do not wait for an unresponsive provider after the comparison deadline.
+async function secondRecord(result,click,pick,{signal,request=readFootprints,perSource=9500}){
+ if(!result.hit.inside||!['tiles','overture'].includes(result.source.id))return null;
+ const region=sourcesFor(click).find(s=>s.id==='or'||s.id==='usa');
+ if(!region)return null;
+ const controller=new AbortController(),stop=()=>controller.abort();
+ signal?.addEventListener('abort',stop,{once:true});
+ const timer=setTimeout(stop,Math.min(perSource,2100));
+ try{
+  const canceled=new Promise(resolve=>controller.signal.addEventListener('abort',()=>resolve(null),{once:true}));
+  const data=await Promise.race([request(region,click,controller.signal),canceled]);
+  if(controller.signal.aborted||!data)return null;
+  const hit=pick(data,click);
+  if(hit?.inside&&hit.points?.length&&!hasSameFootprint(hit.points,result.hit.points))return {hit,source:region};
+ }catch{/* The first record remains usable. */}
+ finally{clearTimeout(timer);signal?.removeEventListener('abort',stop);}
+ return null;
+}
+
+function verifyClick(points,click,hit){
+ const ring=[...points,points[0]].map(p=>[p.lng,p.lat]);
+ const check=pickFootprint({type:'Polygon',coordinates:[ring]},click);
+ if(!check||hit.inside&&!check.inside||!hit.inside&&check.distance>hit.distance+.05)return null;
+ return {inside:check.inside,distance:check.distance};
+}
+
 export async function findRoofOutline(click,pick,options={}){
- const result=await findFootprint(click,pick,options);
+ let result=await findFootprint(click,pick,options);
  const {signal,progress,evidence=loadRoofEvidence}=options;
- const originalPoints=result.hit?.points;
+ let originalPoints=result.hit?.points;
  if(!originalPoints||originalPoints.length>180)return result;
  signal?.throwIfAborted();
- progress?.('Checking for attached roof sections…');
+ progress?.('Checking the roof edges and attached sections…');
  try{
-  const grid=await evidence(originalPoints,signal);
+  const [grid,other]=await Promise.all([evidence(originalPoints,signal),secondRecord(result,click,pick,options)]);
   signal?.throwIfAborted();
-  // Kept only for the lifetime of this preview, never copied into a project.
-  if(grid)result.hit={...result.hit,evidence:grid};
+  if(!grid)return result;
+  if(other&&betterFootprint(originalPoints,other.hit.points,grid)&&inferAerialRoof(other.hit.points,grid)){
+   result=other;originalPoints=other.hit.points;
+  }
+  // Keep the survey and original click classification in the preview only.
+  result.hit={...result.hit,evidence:grid};
   const detail=detectRoofSections(originalPoints,grid);
   const initial=detail?.points||originalPoints;
-  let alignment=null;
-  try{
-   alignment=alignRoofOutline(initial,grid);
-   // Keep a buildable starting outline if automatic shifts lose a junction.
-   if(alignment&&!inferAerialRoof(alignment.points,grid)&&inferAerialRoof(initial,grid))alignment=null;
-  }catch{alignment=null;}
-  if(detail||alignment){
+  const alignment=alignRoofOutline(initial,grid);
+  const choices=[];
+  if(alignment)choices.push({points:alignment.points,detail,alignment});
+  if(detail){
+   choices.push({points:initial,detail,alignment:null});
+   if(!alignment||!verifyClick(initial,click,result.hit)){
+    const bare=alignRoofOutline(originalPoints,grid);
+    if(bare)choices.push({points:bare.points,detail:null,alignment:bare});
+   }
+  }
+  let buildable;
+  for(const candidate of choices){
+   const match=verifyClick(candidate.points,click,result.hit);
+   if(!match)continue;
+   if(!inferAerialRoof(candidate.points,grid)){
+    buildable??=!!inferAerialRoof(originalPoints,grid);
+    if(buildable||candidate!==choices.at(-1))continue;
+   }
    const layers=[grid.heightGrid&&'DOGAMI lidar',grid.imagery==='osip'?'OSIP':grid.imagery==='naip'?'USGS NAIP':null].filter(Boolean);
-   const hit={...result.hit,...detail,points:alignment?.points||initial,alignment,originalPoints,detailSource:layers.join(' + ')};
+   const originalPick={inside:result.hit.inside,distance:result.hit.distance};
+   const hit={...result.hit,...candidate.detail,...match,points:candidate.points,alignment:candidate.alignment,
+    originalPoints,originalPick,detailSource:layers.join(' + ')};
    return {...result,hit};
   }
  }catch{

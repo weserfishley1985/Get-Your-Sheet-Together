@@ -8,7 +8,7 @@ const controls=`
 <div class="ot-work">
  <div class="ot-picture">
   <div id="otMap" aria-label="Editable roof outline on Esri aerial imagery"></div>
-  <div class="ot-legend"><span>● Outline</span><span>━ Ridge</span><span>━ Hip</span><span>━ Valley</span>
+  <div class="ot-legend"><span>● Outline</span><span>━ Ridge</span><span>━ Hip</span><span>━ Valley</span><span>━ Eave</span><span>━ Rake</span>
   <label><input type="checkbox" id="otBefore"> Original</label><label><input type="checkbox" id="otLines" checked> Roof lines</label></div>
  </div>
  <div class="ot-fields">
@@ -152,8 +152,8 @@ export function tuneRoof(info,describe,apply){
   const ps=points(),edges=outlineEdges(ps);
   const line=(path,color,extra={})=>L.polyline(path,{interactive:false,weight:3,color,...extra}).addTo(layer);
   if(el('Before').checked)line([...before,before[0]],'#ffffff',{dashArray:'4 5',weight:2.5});
-  if(el('Lines').checked)for(const item of current.lines)line(item.points,item.color,{weight:2.5});
   L.polygon(ps,{color:'#ffe074',fillOpacity:.08,interactive:false,weight:3}).addTo(layer);
+  if(el('Lines').checked)for(const item of current.lines)line(item.points,item.color,{weight:3});
   edges.forEach(({mid},i)=>{
    const active=mode==='One'&&edge===i;
    const choose=()=>{edge=i;tab('One');};

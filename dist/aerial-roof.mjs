@@ -20,7 +20,23 @@ const azimuth=(n,angle)=>wrap(Math.atan2(-n.x,-n.y)*180/Math.PI-angle*180/Math.P
 function simplify(ps){
  return ps.filter((p,i)=>Math.abs(turn(ps,i))>EPS);
 }
-function frame(points){
+// Vector tiles can quantize a short return by a whole pixel. Only retry
+// failed fits, and only simplify points between nearly collinear neighbors.
+// Never run this simplification on a junction or a shared facet edge.
+function cleanSurvey(points){
+ const ring=points.slice();
+ while(ring.length>4){
+  const at=ring.findIndex((b,i)=>{
+   const a=ring[(i+ring.length-1)%ring.length],c=ring[(i+1)%ring.length];
+   const ab=distance(a,b),bc=distance(b,c),ac=distance(a,c);
+   return ac>Math.max(ab,bc)&&Math.abs(cross(a,b,c))<=Math.min(.38*ac,.16*ab*bc);
+  });
+  if(at<0)break;
+  ring.splice(at,1);
+ }
+ return ring;
+}
+function frame(points,retry,target){
  const edges=points.map((a,i)=>{
   const b=points[(i+1)%points.length];
   return {length:distance(a,b),angle:Math.atan2(b.y-a.y,b.x-a.x)};
@@ -34,7 +50,10 @@ function frame(points){
   const b=xy[(i+1)%xy.length],key=Math.abs(b.x-a.x)<Math.abs(b.y-a.y)?'x':'y';
   return {key,value:(a[key]+b[key])/2,err:Math.abs(a[key]-b[key])/distance(a,b)};
  });
- if(lines.some((l,i)=>l.err>.16||l.key===lines[(i+1)%lines.length].key))return null;
+ if(lines.some((l,i)=>{
+  const delta=Math.abs(xy[i][l.key]-xy[(i+1)%xy.length][l.key]);
+  return l.key===lines[(i+1)%lines.length].key||(l.err>.16&&(!retry||l.err>.45||delta>.44));
+ }))return null;
  // Coalesce short quantization discrepancies between aligned walls.
  for(const key of ['x','y']){
   const ordered=lines.filter(l=>l.key===key).sort((a,b)=>a.value-b.value);
@@ -53,9 +72,10 @@ function frame(points){
  // Match nominally equal spans across different tangent-plane origins.
  for(const key of ['x','y']){
   const zero=Math.min(...raw.map(p=>p[key]));
-  for(const p of raw)p[key]=zero+Math.round((p[key]-zero)*1000)/1000;
+  const units=retry?20:1000;
+  for(const p of raw)p[key]=zero+Math.round((p[key]-zero)*units)/units;
  }
- const scale=Math.sqrt(area(xy)/area(raw));
+ const scale=Math.sqrt(target/area(raw));
  if(Math.abs(scale-1)>.025)return null;
  const ring=raw.map(p=>({x:p.x*scale,y:p.y*scale}));
  const offset=Math.max(...ring.map((p,i)=>distance(rotate(p,adjusted),points[i])));
@@ -96,8 +116,9 @@ function cover(ring,lines){
  return sets;
 }
 
-function prepare(xy){
- const ortho=frame(xy);
+function prepare(xy,retry,target){
+ const ortho=frame(xy,retry,target);
+ if(retry&&!ortho)return null;
  if(!ortho&&xy.some((p,i)=>turn(xy,i)<-EPS))return null;
  const {ring,angle,offset}=ortho||{ring:xy,angle:0,offset:0};
  const lines=[],ends=[];
@@ -124,11 +145,11 @@ function gableEnds(model,set,long){
 // A supporting line may be a gable end of one wing and an eave of
 // another. Retain both clipping boundaries and compare heights only
 // on the slopes that are active in that particular wing.
-function gabledModel(model,long){
+function gabledModel(model,long,include=()=>true){
  if(!model.orthogonal)return null;
- const sets=model.sets.map(set=>{
+ const sets=model.sets.map((set,i)=>{
   const wing=set.slice();
-  wing.ends=gableEnds(model,set,long);
+  wing.ends=include(i)?gableEnds(model,set,long):[];
   return wing;
  });
  const inactive=new Set(model.lines.map((_,i)=>i));
@@ -473,7 +494,125 @@ function join(model,roof,origin){
  return {origin,footprint:ring.map(geo),faces,counts,wallHeight:roof.eave};
 }
 
+// Each wing can end in a gable while its neighbor still has hips.
+// Keep individual clipping boundaries instead of disabling one support
+// across the entire building. Test a bounded number of alternatives.
+function wingModels(model){
+ if(!model.orthogonal||model.sets.length<2||model.sets.length>8||model.ring.length>22)return [];
+ const all=[gabledModel(model,true),gabledModel(model,false)];
+ for(let i=0;i<model.sets.length;i++){
+  const candidate=gabledModel(model,true,j=>i===j);
+  all.push(candidate);
+ }
+ return all;
+}
+function fitWings(model,roof,obs,origin){
+ if(!obs.length||roof.pitch===0||roof.shed!=null)return null;
+ const candidates=wingModels(model);
+ if(!candidates.length)return null;
+ const original=obs.map(s=>envelope(s.ds,model.sets,roof.gables));
+ const base=regression(obs,original);
+ const ranked=[];
+ for(const other of candidates){
+  const gables=new Set(),runs=obs.map(s=>envelope(s.ds,other.sets,gables));
+  const fit=regression(obs,runs);
+  if(fit.pitch<.49||fit.pitch>20||fit.base<4||fit.base>155||
+     fit.error>1||fit.error>=base.error-Math.max(.008,.14*base.error))continue;
+  // Require improvement where the shapes actually disagree. A single
+  // high vent or a tree on one corner should not remove an entire hip.
+  let disputed=0,better=0;
+  for(let i=0;i<runs.length;i++){
+   if(Math.abs(runs[i]-original[i])<.45)continue;
+   const a=base.base+original[i]*base.pitch/12/FT,b=fit.base+runs[i]*fit.pitch/12/FT;
+   disputed++;
+   if(Math.abs(obs[i].z-b)+.1<Math.abs(obs[i].z-a))better++;
+  }
+  if(disputed<12||better<.64*disputed)continue;
+  const pitch=Math.round(fit.pitch*4)/4;
+  const offsets=obs.map((s,i)=>s.z-runs[i]*pitch/12/FT).sort((a,b)=>a-b);
+  const eave=Math.round(offsets[Math.floor(offsets.length/2)]*4)/4;
+  ranked.push({model:other,roof:{pitch,eave,gables,basis:'lidar'},error:fit.error});
+ }
+ for(const item of ranked.sort((a,b)=>a.error-b.error)){
+  const draft=join(item.model,item.roof,origin);
+  if(draft?.counts.ridge&&draft.faces.some(f=>f.edges.includes('Rake')))return item;
+ }
+ return null;
+}
+
+// Compare actual projected creases against independent optical data. A
+// matching seam needs a consistent sharp jump along its length, with
+// stable color on either side. Ignore foliage and deep shadows. No
+// imagery supplies a height or pitch. Parallel shadows alone cannot win.
+function photoCreases(model,evidence,origin,roof){
+ const {photo,span}=evidence||{};
+ if(!photo||!model.orthogonal||model.ring.length>16||model.sets.length>5||
+    !evidence.origin||!(span>0&&span<=120)||!Number.isInteger(photo.width)||
+    photo.width!==photo.height||photo.width>1024||span/photo.width>.4||
+    photo.data?.length!==4*photo.width**2)return null;
+ const n=photo.width,data=photo.data,near=Math.max(.3,span/n*1.25);
+ const shift=project(evidence.origin,origin);
+ const gray=(p,q,d)=>{
+  const x=Math.floor(n*(.5+(p.x+q.x*d-shift.x)/span)),y=Math.floor(n*(.5-(p.y+q.y*d-shift.y)/span));
+  if(x<0||x>=n||y<0||y>=n)return NaN;
+  const k=4*(y*n+x),r=data[k],g=data[k+1],b=data[k+2];
+  return data[k+3]<200||g>Math.max(r,b)+9||r+g+b<70?NaN:.3*r+.59*g+.11*b;
+ };
+ const fingerprints=new Set();
+ function score(other,choice){
+  const result=join(other,choice,origin);
+  if(!result)return null;
+  const seen=new Set(),axes=[];
+  let total=0,support=0;
+  for(const face of result.faces)for(const [i,kind] of face.edges.entries()){
+   if(!['Ridge','Hip','Valley'].includes(kind))continue;
+   const a=project(face.points[i],origin),b=project(face.points[(i+1)%face.points.length],origin);
+   const key=[coord(a),coord(b)].sort().join('|');
+   if(seen.has(key))continue;
+   seen.add(key);
+   const length=distance(a,b);
+   if(length<1.6)continue;
+   total+=length;
+   const axis=normal(a,b),count=Math.max(6,Math.ceil(length/.4));
+   let plus=0,minus=0;
+   for(let j=0;j<count;j++){
+    const t=.12+.76*(j+.5)/count;
+    const p={x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t};
+    const l=gray(p,axis,-near),r=gray(p,axis,near),delta=l-r;
+    if(!(Math.abs(delta)>=15&&Math.abs(gray(p,axis,-near*2)-l)<10&&Math.abs(gray(p,axis,near*2)-r)<10))continue;
+    if(delta>0)plus++;else minus++;
+   }
+   const coverage=Math.max(plus,minus)/count;
+   if(coverage>=.62){
+    support+=length*coverage;
+    axes.push(axis);
+   }
+  }
+  const fingerprint=Array.from(seen).sort().join(';');
+  if(fingerprints.has(fingerprint))return null;
+  fingerprints.add(fingerprint);
+  const verified=support>=6&&support>=total*.56&&axes.some(a=>axes.some(b=>Math.abs(dot(a,b))<.88));
+  return {model:other,roof:choice,verified,value:support-.35*total};
+ }
+ const trials=[model,...wingModels(model)].map(other=>score(other,roof));
+ if(model.sets.length>1){
+  // Test only externally exposed ends. A gable on an internal support
+  // can otherwise extend a ridge straight through the opposite eave.
+  const ends=model.ends.filter(j=>model.sets.some(set=>gableEnds(model,set,true).includes(j)));
+  for(const ids of [...ends.map(j=>[j]),ends]){
+   const gables=new Set(ids);
+   if(model.sets.some(set=>!set.some(a=>!gables.has(a)&&set.some(b=>!gables.has(b)&&dot(model.lines[a],model.lines[b])<-.999))))continue;
+   trials.push(score(model,{...roof,gables}));
+  }
+ }
+ const ranked=trials.filter(Boolean).sort((a,b)=>b.value-a.value);
+ const candidate=ranked[0];
+ if(!candidate?.verified||ranked[1]&&candidate.value-ranked[1].value<Math.max(1.5,.13*candidate.value))return null;
+ return {model:candidate.model,roof:{...candidate.roof,basis:'imagery'}};
+}
+
 function inferredShape(model,roof){
+ if(model.inactive)return 'mixed';
  if(!roof.pitch)return 'flat';
  if(roof.shed!=null)return 'shed';
  if(!roof.gables.size)return 'hip';
@@ -484,6 +623,9 @@ function inferredShape(model,roof){
 }
 
 export function inferAerialRoof(points,evidence,options={}){
+ return fitRoof(points,evidence,options,false)||fitRoof(points,evidence,options,true);
+}
+function fitRoof(points,evidence,options,retry){
  if(!options||typeof options!=='object'||Array.isArray(options))return null;
  const {shape='auto',pitch:rise,eave:height}=options;
  if(!['auto','hip','flat','gable-long','gable-short'].includes(shape)||
@@ -495,16 +637,26 @@ export function inferAerialRoof(points,evidence,options={}){
  const origin={lat:points.reduce((s,p)=>s+p.lat,0)/points.length,lng:points.reduce((s,p)=>s+p.lng,0)/points.length};
  const ps=points.map(p=>project(p,origin));
  if(!validPolygon(ps)||ps.some(p=>Math.hypot(p.x,p.y)>160)||area(ps)<6)return null;
- const xy=simplify(ps);
+ const xy=retry?cleanSurvey(simplify(ps)):simplify(ps);
+ if(retry&&Math.abs(area(xy)-area(ps))>.015*area(ps))return null;
  if(xy.length<3||xy.length>36||!validPolygon(xy))return null;
  if(xy.reduce((s,p,i)=>s+cross({x:0,y:0},p,xy[(i+1)%xy.length]),0)<0)xy.reverse();
- let model=prepare(xy);
+ let model=prepare(xy,retry,area(ps));
  if(!model)return null;
  const samples=observations(model,evidence,origin);
  let roof=chooseRoof(model,samples);
- if(shape==='auto'&&rise!==0&&roof.basis==='assumed'&&!samples.length){
+ const primary=model;
+ if(shape==='auto'&&rise!==0){
+  const fit=fitWings(model,roof,samples,origin);
+  if(fit){model=fit.model;roof=fit.roof;}
+ }
+ if(shape==='auto'&&rise!==0&&roof.basis==='assumed'){
   const ends=photoGable(model,evidence,origin);
   if(ends)roof={...roof,gables:ends,basis:'imagery'};
+  else{
+   const fit=photoCreases(model,evidence,origin,roof);
+   if(fit){model=fit.model;roof=fit.roof;}
+  }
  }
  const forced=shape!=='auto'||rise!==undefined||height!==undefined;
  const detected=inferredShape(model,roof);
@@ -523,7 +675,8 @@ export function inferAerialRoof(points,evidence,options={}){
   model={...model,singleRidge:shape};
   result=join(model,roof,origin);
  }
- if(!result&&shape==='auto'&&roof.gables.size){
+ if(!result&&shape==='auto'&&(roof.gables.size||model.inactive)){
+  model=primary;
   roof={pitch:rise??4,eave:height??10,gables:new Set(),basis:'assumed'};
   resolved='hip';
   result=join(model,roof,origin);
@@ -540,10 +693,12 @@ export function inferAerialRoof(points,evidence,options={}){
   basis==='lidar'?'lidar estimate with edits':basis==='imagery'?'imagery estimate with edits':'selected settings',
   rise===undefined&&pitch>0&&!fittedPitch?'assumed pitch':'',
   height===undefined&&!fittedHeight?'assumed eave':''].filter(Boolean).join(' · ')):
-  basis==='lidar'?'Lidar estimate':basis==='imagery'?'Likely gable from imagery · assumed dimensions':'Assumed hip roof';
+  basis==='lidar'?label[resolved]+' · lidar estimate':basis==='imagery'?label[resolved]+' from imagery · assumed dimensions':'Assumed hip roof · no reliable roof lines in survey data';
  const note=source+' · '+pitch+'/12 · '+eave+' ft eaves. Verify shape, pitch and heights.'+
   (model.singleRidge?' Separate wings could not be joined. Assumed a single ridge axis clipped to the outline.':'')+
+  (retry?' Smoothed map corners. Check short returns.':'')+
   (model.offset>.04?' Squared corners may shift up to '+Math.ceil(model.offset/FT*12)+' in.':'');
- return {...result,pitch,basis,note,shape:resolved,singleRidge:!!model.singleRidge};
+ const perimeter=result.faces.flatMap(face=>face.edges);
+ return {...result,eaves:perimeter.filter(kind=>kind==='Eave').length,rakes:perimeter.filter(kind=>kind==='Rake').length,pitch,basis,note,shape:resolved,singleRidge:!!model.singleRidge};
 }
 

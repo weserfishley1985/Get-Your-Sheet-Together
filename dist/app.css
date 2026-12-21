@@ -303,6 +303,8 @@
 .ot-legend span:nth-child(2){color:#ffc44d}
 .ot-legend span:nth-child(3){color:#39cbff}
 .ot-legend span:nth-child(4){color:#ff93aa}
+.ot-legend span:nth-child(5){color:#74e5c0}
+.ot-legend span:nth-child(6){color:#be96ff}
 .ot-fields{overflow:auto;scrollbar-color:#3a6580 #0c2539;padding:0 4px 8px 1px}
 .ot-tabs{position:sticky;top:0;background:#0d2436;z-index:2;padding:2px 0 8px}
 .ot-tabs button{flex:1}

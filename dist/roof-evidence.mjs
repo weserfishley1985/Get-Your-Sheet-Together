@@ -61,6 +61,7 @@ async function readRaster(url,signal){
  const limit=1024*1024;
  if(!response.ok||!response.body||Number(response.headers.get('content-length'))>limit){
   response.body?.cancel().catch(()=>{});
+  if(Number(response.headers.get('content-length'))>limit)throw new RangeError('Survey size limit');
   return null;
  }
  const reader=response.body.getReader(),chunks=[];
@@ -70,6 +71,7 @@ async function readRaster(url,signal){
   if(done)break;
   if((length+=value.byteLength)>limit||signal.aborted){
    reader.cancel().catch(()=>{});
+   if(length>limit)throw new RangeError('Survey size limit');
    return null;
   }
   chunks.push(value);
@@ -110,16 +112,26 @@ export async function loadRoofEvidence(points,signal){
  signal?.throwIfAborted();
  const frame=extent(points);
  if(!frame)return null;
- const {origin,span,local}=frame,source=local?'osip':'naip';
+ const {origin,span,local}=frame;
+ let source=local?'osip':'naip';
  const controller=new AbortController();
  const stop=()=>controller.abort();
  signal?.addEventListener('abort',stop,{once:true});
  const timer=setTimeout(stop,3300);
  // Image decoding is not abortable. Let late bitmaps close in raster().
  const canceled=new Promise(resolve=>controller.signal.addEventListener('abort',()=>resolve(null),{once:true}));
- const load=id=>Promise.race([raster(id,frame,controller.signal).catch(()=>null),canceled]);
+ let oversize=false;
+ const load=id=>Promise.race([raster(id,frame,controller.signal).catch(error=>{if(error instanceof RangeError)oversize=true;return null;}),canceled]);
  try{
-  const [heightGrid,photo]=await Promise.all([local?load('dogami'):null,load(source)]);
+  // Retry an unavailable Oregon image with the national survey under
+  // the same deadline. Never extend a canceled request or a byte limit.
+  const imagery=async()=>{
+   const first=await load(source);
+   if(first||!local||controller.signal.aborted||oversize)return first;
+   source='naip';
+   return load(source);
+  };
+  const [heightGrid,photo]=await Promise.all([local?load('dogami'):null,imagery()]);
   signal?.throwIfAborted();
   return heightGrid||photo?{origin,span,heightGrid,photo,imagery:photo?source:null}:null;
  }finally{

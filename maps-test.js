@@ -87,7 +87,7 @@ function draw(data){
  }
  for(const line of data.lines||[]){
   polygons.push(new google.maps.Polyline({map:provider,path:line.points,clickable:false,editable:false,
-   strokeColor:line.color,strokeWeight:3,zIndex:2}));
+   strokeColor:line.color,strokeWeight:line.kind==='Eave'||line.kind==='Rake'?4:3,zIndex:2}));
  }
  if(first){
   const bounds=new google.maps.LatLngBounds();
@@ -95,7 +95,7 @@ function draw(data){
   provider.fitBounds(bounds,40);
  }
  status(!data.inside?'Nearby building. Check carefully before using this outline.':
-  data.lines?.length?'Gold ridges · Blue hips · Pink valleys. Verify the estimated roof lines.':
+  data.lines?.length?'Gold ridges · Blue hips · Pink valleys · Green eaves · Purple rakes':
   enhanced?'Cyan marks possible roof sections. Check the edges and verify dimensions.':
   'Check the highlighted footprint. Verify roof edges and measurements separately.');
 }

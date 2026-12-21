@@ -978,6 +978,8 @@ svg.leaflet-image-layer.leaflet-interactive path {
 .ot-legend span:nth-child(2){color:#ffc44d}
 .ot-legend span:nth-child(3){color:#39cbff}
 .ot-legend span:nth-child(4){color:#ff93aa}
+.ot-legend span:nth-child(5){color:#74e5c0}
+.ot-legend span:nth-child(6){color:#be96ff}
 .ot-fields{overflow:auto;scrollbar-color:#3a6580 #0c2539;padding:0 4px 8px 1px}
 .ot-tabs{position:sticky;top:0;background:#0d2436;z-index:2;padding:2px 0 8px}
 .ot-tabs button{flex:1}
@@ -1320,7 +1322,23 @@ const azimuth=(n,angle)=>wrap(Math.atan2(-n.x,-n.y)*180/Math.PI-angle*180/Math.P
 function simplify(ps){
  return ps.filter((p,i)=>Math.abs(turn(ps,i))>EPS);
 }
-function frame(points){
+// Vector tiles can quantize a short return by a whole pixel. Only retry
+// failed fits, and only simplify points between nearly collinear neighbors.
+// Never run this simplification on a junction or a shared facet edge.
+function cleanSurvey(points){
+ const ring=points.slice();
+ while(ring.length>4){
+  const at=ring.findIndex((b,i)=>{
+   const a=ring[(i+ring.length-1)%ring.length],c=ring[(i+1)%ring.length];
+   const ab=distance(a,b),bc=distance(b,c),ac=distance(a,c);
+   return ac>Math.max(ab,bc)&&Math.abs(cross(a,b,c))<=Math.min(.38*ac,.16*ab*bc);
+  });
+  if(at<0)break;
+  ring.splice(at,1);
+ }
+ return ring;
+}
+function frame(points,retry,target){
  const edges=points.map((a,i)=>{
   const b=points[(i+1)%points.length];
   return {length:distance(a,b),angle:Math.atan2(b.y-a.y,b.x-a.x)};
@@ -1334,7 +1352,10 @@ function frame(points){
   const b=xy[(i+1)%xy.length],key=Math.abs(b.x-a.x)<Math.abs(b.y-a.y)?'x':'y';
   return {key,value:(a[key]+b[key])/2,err:Math.abs(a[key]-b[key])/distance(a,b)};
  });
- if(lines.some((l,i)=>l.err>.16||l.key===lines[(i+1)%lines.length].key))return null;
+ if(lines.some((l,i)=>{
+  const delta=Math.abs(xy[i][l.key]-xy[(i+1)%xy.length][l.key]);
+  return l.key===lines[(i+1)%lines.length].key||(l.err>.16&&(!retry||l.err>.45||delta>.44));
+ }))return null;
  // Coalesce short quantization discrepancies between aligned walls.
  for(const key of ['x','y']){
   const ordered=lines.filter(l=>l.key===key).sort((a,b)=>a.value-b.value);
@@ -1353,9 +1374,10 @@ function frame(points){
  // Match nominally equal spans across different tangent-plane origins.
  for(const key of ['x','y']){
   const zero=Math.min(...raw.map(p=>p[key]));
-  for(const p of raw)p[key]=zero+Math.round((p[key]-zero)*1000)/1000;
+  const units=retry?20:1000;
+  for(const p of raw)p[key]=zero+Math.round((p[key]-zero)*units)/units;
  }
- const scale=Math.sqrt(area(xy)/area(raw));
+ const scale=Math.sqrt(target/area(raw));
  if(Math.abs(scale-1)>.025)return null;
  const ring=raw.map(p=>({x:p.x*scale,y:p.y*scale}));
  const offset=Math.max(...ring.map((p,i)=>distance(rotate(p,adjusted),points[i])));
@@ -1396,8 +1418,9 @@ function cover(ring,lines){
  return sets;
 }
 
-function prepare(xy){
- const ortho=frame(xy);
+function prepare(xy,retry,target){
+ const ortho=frame(xy,retry,target);
+ if(retry&&!ortho)return null;
  if(!ortho&&xy.some((p,i)=>turn(xy,i)<-EPS))return null;
  const {ring,angle,offset}=ortho||{ring:xy,angle:0,offset:0};
  const lines=[],ends=[];
@@ -1424,11 +1447,11 @@ function gableEnds(model,set,long){
 // A supporting line may be a gable end of one wing and an eave of
 // another. Retain both clipping boundaries and compare heights only
 // on the slopes that are active in that particular wing.
-function gabledModel(model,long){
+function gabledModel(model,long,include=()=>true){
  if(!model.orthogonal)return null;
- const sets=model.sets.map(set=>{
+ const sets=model.sets.map((set,i)=>{
   const wing=set.slice();
-  wing.ends=gableEnds(model,set,long);
+  wing.ends=include(i)?gableEnds(model,set,long):[];
   return wing;
  });
  const inactive=new Set(model.lines.map((_,i)=>i));
@@ -1773,7 +1796,125 @@ function join(model,roof,origin){
  return {origin,footprint:ring.map(geo),faces,counts,wallHeight:roof.eave};
 }
 
+// Each wing can end in a gable while its neighbor still has hips.
+// Keep individual clipping boundaries instead of disabling one support
+// across the entire building. Test a bounded number of alternatives.
+function wingModels(model){
+ if(!model.orthogonal||model.sets.length<2||model.sets.length>8||model.ring.length>22)return [];
+ const all=[gabledModel(model,true),gabledModel(model,false)];
+ for(let i=0;i<model.sets.length;i++){
+  const candidate=gabledModel(model,true,j=>i===j);
+  all.push(candidate);
+ }
+ return all;
+}
+function fitWings(model,roof,obs,origin){
+ if(!obs.length||roof.pitch===0||roof.shed!=null)return null;
+ const candidates=wingModels(model);
+ if(!candidates.length)return null;
+ const original=obs.map(s=>envelope(s.ds,model.sets,roof.gables));
+ const base=regression(obs,original);
+ const ranked=[];
+ for(const other of candidates){
+  const gables=new Set(),runs=obs.map(s=>envelope(s.ds,other.sets,gables));
+  const fit=regression(obs,runs);
+  if(fit.pitch<.49||fit.pitch>20||fit.base<4||fit.base>155||
+     fit.error>1||fit.error>=base.error-Math.max(.008,.14*base.error))continue;
+  // Require improvement where the shapes actually disagree. A single
+  // high vent or a tree on one corner should not remove an entire hip.
+  let disputed=0,better=0;
+  for(let i=0;i<runs.length;i++){
+   if(Math.abs(runs[i]-original[i])<.45)continue;
+   const a=base.base+original[i]*base.pitch/12/FT,b=fit.base+runs[i]*fit.pitch/12/FT;
+   disputed++;
+   if(Math.abs(obs[i].z-b)+.1<Math.abs(obs[i].z-a))better++;
+  }
+  if(disputed<12||better<.64*disputed)continue;
+  const pitch=Math.round(fit.pitch*4)/4;
+  const offsets=obs.map((s,i)=>s.z-runs[i]*pitch/12/FT).sort((a,b)=>a-b);
+  const eave=Math.round(offsets[Math.floor(offsets.length/2)]*4)/4;
+  ranked.push({model:other,roof:{pitch,eave,gables,basis:'lidar'},error:fit.error});
+ }
+ for(const item of ranked.sort((a,b)=>a.error-b.error)){
+  const draft=join(item.model,item.roof,origin);
+  if(draft?.counts.ridge&&draft.faces.some(f=>f.edges.includes('Rake')))return item;
+ }
+ return null;
+}
+
+// Compare actual projected creases against independent optical data. A
+// matching seam needs a consistent sharp jump along its length, with
+// stable color on either side. Ignore foliage and deep shadows. No
+// imagery supplies a height or pitch. Parallel shadows alone cannot win.
+function photoCreases(model,evidence,origin,roof){
+ const {photo,span}=evidence||{};
+ if(!photo||!model.orthogonal||model.ring.length>16||model.sets.length>5||
+    !evidence.origin||!(span>0&&span<=120)||!Number.isInteger(photo.width)||
+    photo.width!==photo.height||photo.width>1024||span/photo.width>.4||
+    photo.data?.length!==4*photo.width**2)return null;
+ const n=photo.width,data=photo.data,near=Math.max(.3,span/n*1.25);
+ const shift=project(evidence.origin,origin);
+ const gray=(p,q,d)=>{
+  const x=Math.floor(n*(.5+(p.x+q.x*d-shift.x)/span)),y=Math.floor(n*(.5-(p.y+q.y*d-shift.y)/span));
+  if(x<0||x>=n||y<0||y>=n)return NaN;
+  const k=4*(y*n+x),r=data[k],g=data[k+1],b=data[k+2];
+  return data[k+3]<200||g>Math.max(r,b)+9||r+g+b<70?NaN:.3*r+.59*g+.11*b;
+ };
+ const fingerprints=new Set();
+ function score(other,choice){
+  const result=join(other,choice,origin);
+  if(!result)return null;
+  const seen=new Set(),axes=[];
+  let total=0,support=0;
+  for(const face of result.faces)for(const [i,kind] of face.edges.entries()){
+   if(!['Ridge','Hip','Valley'].includes(kind))continue;
+   const a=project(face.points[i],origin),b=project(face.points[(i+1)%face.points.length],origin);
+   const key=[coord(a),coord(b)].sort().join('|');
+   if(seen.has(key))continue;
+   seen.add(key);
+   const length=distance(a,b);
+   if(length<1.6)continue;
+   total+=length;
+   const axis=normal(a,b),count=Math.max(6,Math.ceil(length/.4));
+   let plus=0,minus=0;
+   for(let j=0;j<count;j++){
+    const t=.12+.76*(j+.5)/count;
+    const p={x:a.x+(b.x-a.x)*t,y:a.y+(b.y-a.y)*t};
+    const l=gray(p,axis,-near),r=gray(p,axis,near),delta=l-r;
+    if(!(Math.abs(delta)>=15&&Math.abs(gray(p,axis,-near*2)-l)<10&&Math.abs(gray(p,axis,near*2)-r)<10))continue;
+    if(delta>0)plus++;else minus++;
+   }
+   const coverage=Math.max(plus,minus)/count;
+   if(coverage>=.62){
+    support+=length*coverage;
+    axes.push(axis);
+   }
+  }
+  const fingerprint=Array.from(seen).sort().join(';');
+  if(fingerprints.has(fingerprint))return null;
+  fingerprints.add(fingerprint);
+  const verified=support>=6&&support>=total*.56&&axes.some(a=>axes.some(b=>Math.abs(dot(a,b))<.88));
+  return {model:other,roof:choice,verified,value:support-.35*total};
+ }
+ const trials=[model,...wingModels(model)].map(other=>score(other,roof));
+ if(model.sets.length>1){
+  // Test only externally exposed ends. A gable on an internal support
+  // can otherwise extend a ridge straight through the opposite eave.
+  const ends=model.ends.filter(j=>model.sets.some(set=>gableEnds(model,set,true).includes(j)));
+  for(const ids of [...ends.map(j=>[j]),ends]){
+   const gables=new Set(ids);
+   if(model.sets.some(set=>!set.some(a=>!gables.has(a)&&set.some(b=>!gables.has(b)&&dot(model.lines[a],model.lines[b])<-.999))))continue;
+   trials.push(score(model,{...roof,gables}));
+  }
+ }
+ const ranked=trials.filter(Boolean).sort((a,b)=>b.value-a.value);
+ const candidate=ranked[0];
+ if(!candidate?.verified||ranked[1]&&candidate.value-ranked[1].value<Math.max(1.5,.13*candidate.value))return null;
+ return {model:candidate.model,roof:{...candidate.roof,basis:'imagery'}};
+}
+
 function inferredShape(model,roof){
+ if(model.inactive)return 'mixed';
  if(!roof.pitch)return 'flat';
  if(roof.shed!=null)return 'shed';
  if(!roof.gables.size)return 'hip';
@@ -1784,6 +1925,9 @@ function inferredShape(model,roof){
 }
 
 function inferAerialRoof(points,evidence,options={}){
+ return fitRoof(points,evidence,options,false)||fitRoof(points,evidence,options,true);
+}
+function fitRoof(points,evidence,options,retry){
  if(!options||typeof options!=='object'||Array.isArray(options))return null;
  const {shape='auto',pitch:rise,eave:height}=options;
  if(!['auto','hip','flat','gable-long','gable-short'].includes(shape)||
@@ -1795,16 +1939,26 @@ function inferAerialRoof(points,evidence,options={}){
  const origin={lat:points.reduce((s,p)=>s+p.lat,0)/points.length,lng:points.reduce((s,p)=>s+p.lng,0)/points.length};
  const ps=points.map(p=>project(p,origin));
  if(!validPolygon(ps)||ps.some(p=>Math.hypot(p.x,p.y)>160)||area(ps)<6)return null;
- const xy=simplify(ps);
+ const xy=retry?cleanSurvey(simplify(ps)):simplify(ps);
+ if(retry&&Math.abs(area(xy)-area(ps))>.015*area(ps))return null;
  if(xy.length<3||xy.length>36||!validPolygon(xy))return null;
  if(xy.reduce((s,p,i)=>s+cross({x:0,y:0},p,xy[(i+1)%xy.length]),0)<0)xy.reverse();
- let model=prepare(xy);
+ let model=prepare(xy,retry,area(ps));
  if(!model)return null;
  const samples=observations(model,evidence,origin);
  let roof=chooseRoof(model,samples);
- if(shape==='auto'&&rise!==0&&roof.basis==='assumed'&&!samples.length){
+ const primary=model;
+ if(shape==='auto'&&rise!==0){
+  const fit=fitWings(model,roof,samples,origin);
+  if(fit){model=fit.model;roof=fit.roof;}
+ }
+ if(shape==='auto'&&rise!==0&&roof.basis==='assumed'){
   const ends=photoGable(model,evidence,origin);
   if(ends)roof={...roof,gables:ends,basis:'imagery'};
+  else{
+   const fit=photoCreases(model,evidence,origin,roof);
+   if(fit){model=fit.model;roof=fit.roof;}
+  }
  }
  const forced=shape!=='auto'||rise!==undefined||height!==undefined;
  const detected=inferredShape(model,roof);
@@ -1823,7 +1977,8 @@ function inferAerialRoof(points,evidence,options={}){
   model={...model,singleRidge:shape};
   result=join(model,roof,origin);
  }
- if(!result&&shape==='auto'&&roof.gables.size){
+ if(!result&&shape==='auto'&&(roof.gables.size||model.inactive)){
+  model=primary;
   roof={pitch:rise??4,eave:height??10,gables:new Set(),basis:'assumed'};
   resolved='hip';
   result=join(model,roof,origin);
@@ -1840,11 +1995,13 @@ function inferAerialRoof(points,evidence,options={}){
   basis==='lidar'?'lidar estimate with edits':basis==='imagery'?'imagery estimate with edits':'selected settings',
   rise===undefined&&pitch>0&&!fittedPitch?'assumed pitch':'',
   height===undefined&&!fittedHeight?'assumed eave':''].filter(Boolean).join(' · ')):
-  basis==='lidar'?'Lidar estimate':basis==='imagery'?'Likely gable from imagery · assumed dimensions':'Assumed hip roof';
+  basis==='lidar'?label[resolved]+' · lidar estimate':basis==='imagery'?label[resolved]+' from imagery · assumed dimensions':'Assumed hip roof · no reliable roof lines in survey data';
  const note=source+' · '+pitch+'/12 · '+eave+' ft eaves. Verify shape, pitch and heights.'+
   (model.singleRidge?' Separate wings could not be joined. Assumed a single ridge axis clipped to the outline.':'')+
+  (retry?' Smoothed map corners. Check short returns.':'')+
   (model.offset>.04?' Squared corners may shift up to '+Math.ceil(model.offset/FT*12)+' in.':'');
- return {...result,pitch,basis,note,shape:resolved,singleRidge:!!model.singleRidge};
+ const perimeter=result.faces.flatMap(face=>face.edges);
+ return {...result,eaves:perimeter.filter(kind=>kind==='Eave').length,rakes:perimeter.filter(kind=>kind==='Rake').length,pitch,basis,note,shape:resolved,singleRidge:!!model.singleRidge};
 }
 
 
@@ -2138,7 +2295,7 @@ async function autoOutline(location){
   const {hit,source,reason}=await findRoofOutline(click,pickFootprint,{signal:controller.signal,progress:autoStatus});
   if(controller.signal.aborted||base!==state||tool!=='auto'||view!=='map')return;
   if(!hit){
-   autoStatus(reason==='unavailable'?'Building maps are unavailable. Try again.':reason==='partial'?'No match · some sources unavailable':'No single mapped building at this point');
+   autoStatus(reason==='unavailable'?'Building maps are unavailable. Try again.':reason==='ambiguous'?'Two nearby buildings · click closer to the roof center':reason==='partial'?'No match · some sources unavailable':'No single mapped building at this point');
    footprintTip('Try the roof center, Trace rectangle or Draw plane.');
    return;
   }
@@ -2162,14 +2319,15 @@ function outlineName(source,detailCredit,n){
 function aerialEstimate(draft){
  const {ridge,hip,valley}=draft.counts;
  return [draft.faces.length+' plane'+(draft.faces.length===1?'':'s'),ridge+' ridge'+(ridge===1?'':'s'),
-  hip+' hip'+(hip===1?'':'s'),valley+(valley===1?' valley':' valleys')].join(' · ')+'. '+draft.note;
+  hip+' hip'+(hip===1?'':'s'),valley+(valley===1?' valley':' valleys'),
+  draft.eaves+' eave'+(draft.eaves===1?'':'s'),draft.rakes+' rake'+(draft.rakes===1?'':'s')].join(' · ')+'. '+draft.note;
 }
 function roofLines(draft){
  const seen=new Set(),lines=[];
  for(const face of draft?.faces||[])face.edges.forEach((kind,i)=>{
-  if(!['Ridge','Hip','Valley'].includes(kind))return;
+  if(!['Ridge','Hip','Valley','Eave','Rake'].includes(kind))return;
   const a=face.points[i],b=face.points[(i+1)%face.points.length],key=roofEdgeKey(a,b,face);
-  if(!seen.has(key)){seen.add(key);lines.push({points:[a,b],color:colors[kind]});}
+  if(!seen.has(key)){seen.add(key);lines.push({points:[a,b],kind,color:colors[kind]});}
  });
  return lines;
 }
@@ -2231,7 +2389,7 @@ function describeFootprint(hit,source,click){
  const replace=sample||distant;
  if(!dupe&&!replace&&state.outlines.length>=20)return {error:'This project already contains 20 outlines'};
  const size=area(hit.points.map(p=>project(p,click)))/(FT*FT);
- const label=hit.tuned?'Adjusted outline':hit.alignment?'Aligned outline':source.id==='trace'?'Traced rectangle':hit.inside?'Mapped footprint':'Nearby building · check selection';
+ const label=hit.tuned?'Adjusted outline':!hit.inside?'Nearby building · check selection':hit.alignment?'Aligned outline':source.id==='trace'?'Traced rectangle':'Mapped footprint';
  const count=hit.sections?.length||0;
  const added=count?' · '+count+' added section'+(count===1?'':'s'):'';
  let draft=null;
@@ -2270,8 +2428,8 @@ function showFootprint(hit,source,click,enhanced=hit.originalPoints?hit:null){
    L.polygon(section.points.map(lat),{interactive:false,color:'#67edff',weight:2,fillColor:'#00d9ff',fillOpacity:.42}).addTo(previewLayer);
   }
   L.polygon(hit.points.map(lat),{interactive:false,color:'#ffe57d',weight:4,fillColor:'#ffe57d',fillOpacity:.12,dashArray:'9 4'}).addTo(previewLayer);
-  for(const {points,color} of info.lines){
-   L.polyline(points.map(lat),{interactive:false,color,weight:2.5}).addTo(previewLayer);
+  for(const {points,color,kind} of info.lines){
+   L.polyline(points.map(lat),{interactive:false,color,weight:kind==='Eave'||kind==='Rake'?4:3}).addTo(previewLayer);
   }
   $('#buildOutline3D').hidden=!info.draft;
   $('#useOutline').classList.toggle('primary',!info.draft);
@@ -2290,7 +2448,7 @@ function showFootprint(hit,source,click,enhanced=hit.originalPoints?hit:null){
   $('#outlineAdvice').textContent=info.advice;
   $('#useOutline').textContent=info.button;
   $('#outlineReview').hidden=false;
-  autoStatus(info.dupe?'This outline is already in your project':info.lines.length&&hit.inside?'Gold ridges · Blue hips · Pink valleys':source.id==='trace'?'Check your rectangle':!hit.inside?'Nearest edge is '+feet(hit.distance/FT)+' away':withSections?'Check the cyan roof sections':enhanced?'Original mapped footprint':'Check the highlighted building');
+  autoStatus(info.dupe?'This outline is already in your project':info.lines.length&&hit.inside?'Gold ridges · Blue hips · Pink valleys · Green eaves · Purple rakes':source.id==='trace'?'Check your rectangle':!hit.inside?'Nearest edge is '+feet(hit.distance/FT)+' away':withSections?'Check the cyan roof sections':enhanced?'Original mapped footprint':'Check the highlighted building');
   // Preserve zoom and position while comparing the two outlines.
   if(firstPreview)focusOutline(hit.points,true);
 }
@@ -2304,7 +2462,7 @@ $('#tuneOutline').onclick=()=>{
 $('#toggleSections').onclick=()=>{
  if(!review?.enhanced||review.base!==state||view!=='map'||tool!=='auto')return;
  const {enhanced,hit,source,click}=review;
- const next=hit===enhanced?{...hit,points:hit.originalPoints,originalPoints:null,sections:[],alignment:null,tuning:undefined,tuned:false,detailSource:null}:enhanced;
+ const next=hit===enhanced?{...hit,...hit.originalPick,points:hit.originalPoints,originalPoints:null,sections:[],alignment:null,tuning:undefined,tuned:false,detailSource:null}:enhanced;
  showFootprint(next,source,click,enhanced);
 };
 $('#retryOutline').onclick=()=>{
@@ -5560,7 +5718,8 @@ return {parsePMHeader,readBuildingTile};
 };
 factories["footprint-service"]=function(){
 const {loadRoofEvidence}=use("roof-evidence");
-const {alignRoofOutline}=use("roof-alignment");
+const {pickFootprint,hasSameFootprint}=use("footprint-geometry");
+const {alignRoofOutline,betterFootprint}=use("roof-alignment");
 const {inferAerialRoof}=use("aerial-roof");
 const {detectRoofSections}=use("roof-sections");
 const {readBuildingTile}=use("footprint-pmtiles");
@@ -5687,6 +5846,14 @@ async function readFootprints(source,click,signal){
  return data;
 }
 
+// Equally near buildings on opposite sides of a gap need another click.
+function oppositeSides(click,a,b){
+ const center=points=>points.reduce((p,q)=>({
+  x:p.x+(q.lng-click.lng)*Math.cos(click.lat*Math.PI/180),y:p.y+q.lat-click.lat
+ }),{x:0,y:0});
+ const u=center(a),v=center(b);
+ return u.x*v.x+u.y*v.y<0;
+}
 async function findFootprint(click,pick,{signal,progress=()=>{},request=readFootprints,limit=15000,perSource=9500}={}){
  if(!Number.isFinite(click?.lat)||!Number.isFinite(click.lng)||Math.abs(click.lat)>85||Math.abs(click.lng)>180)throw Error('Outside the supported map.');
  const end=Date.now()+limit,requests=new Set(),near=[];
@@ -5738,7 +5905,12 @@ async function findFootprint(click,pick,{signal,progress=()=>{},request=readFoot
    await Promise.all([osm(),...maps.map(source=>check(source,perSource))]);
   }
   signal?.throwIfAborted();
-  return found||near.sort((a,b)=>a.hit.distance-b.hit.distance)[0]||{hit:null,reason:!answers?'unavailable':failures?'partial':'empty'};
+  near.sort((a,b)=>a.hit.distance-b.hit.distance);
+  if(!found&&near[0]?.hit.points&&near.slice(1).some(({hit})=>hit.points&&hit.distance-near[0].hit.distance<.5&&
+    !hasSameFootprint(near[0].hit.points,hit.points)&&oppositeSides(click,near[0].hit.points,hit.points))){
+   return {hit:null,reason:'ambiguous'};
+  }
+  return found||near[0]||{hit:null,reason:!answers?'unavailable':failures?'partial':'empty'};
  }finally{
   signal?.removeEventListener('abort',cancel);
   cancel();
@@ -5746,31 +5918,73 @@ async function findFootprint(click,pick,{signal,progress=()=>{},request=readFoot
 }
 
 
-// A verified map hit is always usable on its own. Detail requests have a
-// separate time budget and never change which building was selected.
+// Compare one more public record while the independent surveys load.
+// Do not wait for an unresponsive provider after the comparison deadline.
+async function secondRecord(result,click,pick,{signal,request=readFootprints,perSource=9500}){
+ if(!result.hit.inside||!['tiles','overture'].includes(result.source.id))return null;
+ const region=sourcesFor(click).find(s=>s.id==='or'||s.id==='usa');
+ if(!region)return null;
+ const controller=new AbortController(),stop=()=>controller.abort();
+ signal?.addEventListener('abort',stop,{once:true});
+ const timer=setTimeout(stop,Math.min(perSource,2100));
+ try{
+  const canceled=new Promise(resolve=>controller.signal.addEventListener('abort',()=>resolve(null),{once:true}));
+  const data=await Promise.race([request(region,click,controller.signal),canceled]);
+  if(controller.signal.aborted||!data)return null;
+  const hit=pick(data,click);
+  if(hit?.inside&&hit.points?.length&&!hasSameFootprint(hit.points,result.hit.points))return {hit,source:region};
+ }catch{/* The first record remains usable. */}
+ finally{clearTimeout(timer);signal?.removeEventListener('abort',stop);}
+ return null;
+}
+
+function verifyClick(points,click,hit){
+ const ring=[...points,points[0]].map(p=>[p.lng,p.lat]);
+ const check=pickFootprint({type:'Polygon',coordinates:[ring]},click);
+ if(!check||hit.inside&&!check.inside||!hit.inside&&check.distance>hit.distance+.05)return null;
+ return {inside:check.inside,distance:check.distance};
+}
+
 async function findRoofOutline(click,pick,options={}){
- const result=await findFootprint(click,pick,options);
+ let result=await findFootprint(click,pick,options);
  const {signal,progress,evidence=loadRoofEvidence}=options;
- const originalPoints=result.hit?.points;
+ let originalPoints=result.hit?.points;
  if(!originalPoints||originalPoints.length>180)return result;
  signal?.throwIfAborted();
- progress?.('Checking for attached roof sections…');
+ progress?.('Checking the roof edges and attached sections…');
  try{
-  const grid=await evidence(originalPoints,signal);
+  const [grid,other]=await Promise.all([evidence(originalPoints,signal),secondRecord(result,click,pick,options)]);
   signal?.throwIfAborted();
-  // Kept only for the lifetime of this preview, never copied into a project.
-  if(grid)result.hit={...result.hit,evidence:grid};
+  if(!grid)return result;
+  if(other&&betterFootprint(originalPoints,other.hit.points,grid)&&inferAerialRoof(other.hit.points,grid)){
+   result=other;originalPoints=other.hit.points;
+  }
+  // Keep the survey and original click classification in the preview only.
+  result.hit={...result.hit,evidence:grid};
   const detail=detectRoofSections(originalPoints,grid);
   const initial=detail?.points||originalPoints;
-  let alignment=null;
-  try{
-   alignment=alignRoofOutline(initial,grid);
-   // Keep a buildable starting outline if automatic shifts lose a junction.
-   if(alignment&&!inferAerialRoof(alignment.points,grid)&&inferAerialRoof(initial,grid))alignment=null;
-  }catch{alignment=null;}
-  if(detail||alignment){
+  const alignment=alignRoofOutline(initial,grid);
+  const choices=[];
+  if(alignment)choices.push({points:alignment.points,detail,alignment});
+  if(detail){
+   choices.push({points:initial,detail,alignment:null});
+   if(!alignment||!verifyClick(initial,click,result.hit)){
+    const bare=alignRoofOutline(originalPoints,grid);
+    if(bare)choices.push({points:bare.points,detail:null,alignment:bare});
+   }
+  }
+  let buildable;
+  for(const candidate of choices){
+   const match=verifyClick(candidate.points,click,result.hit);
+   if(!match)continue;
+   if(!inferAerialRoof(candidate.points,grid)){
+    buildable??=!!inferAerialRoof(originalPoints,grid);
+    if(buildable||candidate!==choices.at(-1))continue;
+   }
    const layers=[grid.heightGrid&&'DOGAMI lidar',grid.imagery==='osip'?'OSIP':grid.imagery==='naip'?'USGS NAIP':null].filter(Boolean);
-   const hit={...result.hit,...detail,points:alignment?.points||initial,alignment,originalPoints,detailSource:layers.join(' + ')};
+   const originalPick={inside:result.hit.inside,distance:result.hit.distance};
+   const hit={...result.hit,...candidate.detail,...match,points:candidate.points,alignment:candidate.alignment,
+    originalPoints,originalPick,detailSource:layers.join(' + ')};
    return {...result,hit};
   }
  }catch{
@@ -6119,7 +6333,7 @@ function setupGoogleTest({button,position,prepare,describe,tune,accept}){
   frame.title='Google Maps satellite test';
   frame.referrerPolicy='origin';
   const path=location.pathname.endsWith('/dist/index.html')||location.pathname.endsWith('/dist/')?'../maps-test.html':'maps-test.html';
-  frame.src=new URL(path+'?model=2',location.href).href;
+  frame.src=new URL(path+'?model=3',location.href).href;
   dialog=document.createElement('dialog');
   dialog.id='googleMapTest';
   dialog.setAttribute('aria-label','Test Google Maps');
@@ -6178,12 +6392,12 @@ function setupGoogleTest({button,position,prepare,describe,tune,accept}){
     const {hit,source,reason}=await findRoofOutline(click,pickFootprint,{signal:controller.signal,progress});
     if(controller.signal.aborted)return;
     if(!hit){
-     progress(reason==='unavailable'?'Building services unavailable. Try again or end the test.':'No clear footprint. Click closer to the center of a different roof.');
+     progress(reason==='unavailable'?'Building services unavailable. Try again or end the test.':reason==='ambiguous'?'Two nearby buildings. Click the center of the roof you want.':'No clear footprint. Click closer to the center of the roof.');
      return;
     }
     const info=describe(hit,source,click);
     const original=hit.originalPoints
-     ?describe({...hit,points:hit.originalPoints,originalPoints:null,sections:[],alignment:null,detailSource:null},source,click):null;
+     ?describe({...hit,...hit.originalPick,points:hit.originalPoints,originalPoints:null,sections:[],alignment:null,detailSource:null},source,click):null;
     const address=point(place?.point)&&typeof place.address==='string'?{point:point(place.point),address:place.address.slice(0,300)}:null;
     if(info.error){
      if(original&&!original.error)show(id,original,null,address);
@@ -6703,7 +6917,7 @@ const controls=`
 <div class="ot-work">
  <div class="ot-picture">
   <div id="otMap" aria-label="Editable roof outline on Esri aerial imagery"></div>
-  <div class="ot-legend"><span>● Outline</span><span>━ Ridge</span><span>━ Hip</span><span>━ Valley</span>
+  <div class="ot-legend"><span>● Outline</span><span>━ Ridge</span><span>━ Hip</span><span>━ Valley</span><span>━ Eave</span><span>━ Rake</span>
   <label><input type="checkbox" id="otBefore"> Original</label><label><input type="checkbox" id="otLines" checked> Roof lines</label></div>
  </div>
  <div class="ot-fields">
@@ -6847,8 +7061,8 @@ function tuneRoof(info,describe,apply){
   const ps=points(),edges=outlineEdges(ps);
   const line=(path,color,extra={})=>L.polyline(path,{interactive:false,weight:3,color,...extra}).addTo(layer);
   if(el('Before').checked)line([...before,before[0]],'#ffffff',{dashArray:'4 5',weight:2.5});
-  if(el('Lines').checked)for(const item of current.lines)line(item.points,item.color,{weight:2.5});
   L.polygon(ps,{color:'#ffe074',fillOpacity:.08,interactive:false,weight:3}).addTo(layer);
+  if(el('Lines').checked)for(const item of current.lines)line(item.points,item.color,{weight:3});
   edges.forEach(({mid},i)=>{
    const active=mode==='One'&&edge===i;
    const choose=()=>{edge=i;tab('One');};
@@ -10762,7 +10976,70 @@ function edgeEstimates(points,index,evidence){
  return out;
 }
 
-return {alignRoofOutline,edgeEstimates};
+// Two datasets can describe the same house differently. Prefer another
+// footprint only when they substantially overlap AND its perimeter follows
+// more measured roof-to-ground breaks. Sparse data or a tie keeps the first.
+function betterFootprint(points,other,evidence){
+ const {origin,span,heightGrid,photo}=evidence||{};
+ if(!origin||!(span>0&&span<=120)||!points||!other||points.length>64||other.length>64)return false;
+ const left=points.map(p=>project(p,origin)),right=other.map(p=>project(p,origin));
+ const all=left.concat(right);
+ if(!validPolygon(left)||!validPolygon(right)||all.some(p=>Math.max(Math.abs(p.x),Math.abs(p.y))>span/2-2))return false;
+ const useZ=usable(heightGrid,span,1),useRGB=usable(photo,span,4);
+ if(!useZ&&!useRGB)return false;
+ const xs=all.map(p=>p.x),ys=all.map(p=>p.y);
+ const x0=Math.min(...xs),y0=Math.min(...ys),w=Math.max(...xs)-x0,h=Math.max(...ys)-y0;
+ function inside(x,y,ring){
+  let hit=false;
+  for(let i=0,j=ring.length-1;i<ring.length;j=i++){
+   const a=ring[j],b=ring[i];
+   if((a.y>y)!==(b.y>y)&&x<a.x+(y-a.y)*(b.x-a.x)/(b.y-a.y))hit=!hit;
+  }
+  return hit;
+ }
+ let intersection=0,union=0;
+ for(let i=0;i<36;i++)for(let j=0;j<36;j++){
+  const x=x0+(i+.5)*w/36,y=y0+(j+.5)*h/36;
+  const a=inside(x,y,left),b=inside(x,y,right);
+  if(a||b)union++;
+  if(a&&b)intersection++;
+ }
+ if(!union||intersection<union*.64)return false;
+ function support(ring){
+  const sign=Math.sign(ring.reduce((sum,a,i)=>{
+   const b=ring[(i+1)%ring.length];return sum+a.x*b.y-b.x*a.y;
+  },0));
+  let height=0,tone=0,perimeter=0,valid=0;
+  for(const [i,a] of ring.entries()){
+   const b=ring[(i+1)%ring.length],length=distance(a,b);
+   const count=Math.max(2,Math.ceil(length/.55)),weight=length/count;
+   const ux=(b.x-a.x)/length,uy=(b.y-a.y)/length;
+   for(let j=0;j<count;j++){
+    const s=(j+.5)*weight;
+    const at=d=>({x:a.x+ux*s+sign*uy*d,y:a.y+uy*s-sign*ux*d});
+    perimeter+=weight;
+    if(useZ){
+     const v=[-.6,.6].map(d=>heightGrid.data[pixel(heightGrid,span,at(d))]);
+     if(v.every(Number.isFinite))valid+=weight;
+     const d=heightBreak(at,heightGrid,span);
+     if(d!==null)height+=weight*Math.max(0,1-Math.abs(d)/1.12);
+    }
+    if(useRGB){
+     const d=photoBreak(at,photo,span);
+     if(d!==null)tone+=weight*Math.max(0,1-Math.abs(d)/.9);
+    }
+   }
+  }
+  return {z:height/perimeter,rgb:tone/perimeter,valid:valid/perimeter};
+ }
+ const a=support(left),b=support(right);
+ if(useZ&&Math.min(a.valid,b.valid)>.65){
+  return b.z>=.5&&b.z>a.z+.09&&(!useRGB||b.rgb>=a.rgb-.12);
+ }
+ return b.rgb>=.63&&b.rgb>a.rgb+.18;
+}
+
+return {alignRoofOutline,edgeEstimates,betterFootprint};
 };
 factories["roof-evidence"]=function(){
 const {R,rad}=use("geometry");
@@ -10828,6 +11105,7 @@ async function readRaster(url,signal){
  const limit=1024*1024;
  if(!response.ok||!response.body||Number(response.headers.get('content-length'))>limit){
   response.body?.cancel().catch(()=>{});
+  if(Number(response.headers.get('content-length'))>limit)throw new RangeError('Survey size limit');
   return null;
  }
  const reader=response.body.getReader(),chunks=[];
@@ -10837,6 +11115,7 @@ async function readRaster(url,signal){
   if(done)break;
   if((length+=value.byteLength)>limit||signal.aborted){
    reader.cancel().catch(()=>{});
+   if(length>limit)throw new RangeError('Survey size limit');
    return null;
   }
   chunks.push(value);
@@ -10877,16 +11156,26 @@ async function loadRoofEvidence(points,signal){
  signal?.throwIfAborted();
  const frame=extent(points);
  if(!frame)return null;
- const {origin,span,local}=frame,source=local?'osip':'naip';
+ const {origin,span,local}=frame;
+ let source=local?'osip':'naip';
  const controller=new AbortController();
  const stop=()=>controller.abort();
  signal?.addEventListener('abort',stop,{once:true});
  const timer=setTimeout(stop,3300);
  // Image decoding is not abortable. Let late bitmaps close in raster().
  const canceled=new Promise(resolve=>controller.signal.addEventListener('abort',()=>resolve(null),{once:true}));
- const load=id=>Promise.race([raster(id,frame,controller.signal).catch(()=>null),canceled]);
+ let oversize=false;
+ const load=id=>Promise.race([raster(id,frame,controller.signal).catch(error=>{if(error instanceof RangeError)oversize=true;return null;}),canceled]);
  try{
-  const [heightGrid,photo]=await Promise.all([local?load('dogami'):null,load(source)]);
+  // Retry an unavailable Oregon image with the national survey under
+  // the same deadline. Never extend a canceled request or a byte limit.
+  const imagery=async()=>{
+   const first=await load(source);
+   if(first||!local||controller.signal.aborted||oversize)return first;
+   source='naip';
+   return load(source);
+  };
+  const [heightGrid,photo]=await Promise.all([local?load('dogami'):null,imagery()]);
   signal?.throwIfAborted();
   return heightGrid||photo?{origin,span,heightGrid,photo,imagery:photo?source:null}:null;
  }finally{
@@ -11657,9 +11946,25 @@ function projections(rows,edge,{heightGrid,photo},compact=false){
    if((first>1&&!before)||(i<rows.length-2&&!after))continue;
    if(median(portion.map(r=>r.beyond))<30)continue;
   }
-  const start=first<=1?0:first*stride;
-  const end=i>=rows.length-2?edge.length:(i+1)*stride;
-  runs.push({start,end,depth});
+  let start=first<=1?0:first*stride;
+  let end=i>=rows.length-2?edge.length:(i+1)*stride;
+  let extent=depth;
+  // Height cells are coarser than the photograph. When both boundaries
+  // agree, use the finer optical return to trim partial cells at either
+  // end. Keep flush corners and adjacent steps in their original stations.
+  if(!compact&&useHeight&&photo&&depth>=1.25){
+   const matched=portion.filter(r=>paired(r)&&Math.abs(r.attached-depth)<=.4);
+   if(matched.length>=portion.length*.75){
+    const front=median(matched.map(r=>r.attached));
+    if(Math.abs(front-depth)<=.26)extent=front;
+    if(start&&before&&matched[0]===portion[1])start+=stride;
+    if(end<edge.length&&after&&matched.at(-1)===portion.at(-2))end-=stride;
+    if(end-start<2.25||(end-start)*extent<3.5){
+     start=first<=1?0:first*stride;end=i>=rows.length-2?edge.length:(i+1)*stride;extent=depth;
+    }
+   }
+  }
+  runs.push({start,end,depth:extent});
  }
  return runs;
 }

@@ -117,6 +117,12 @@ for(const poly of [null,[],rectangle(-97,32,100.1),rectangle(-97,32,10,100.1),re
 }
 assert.equal(requests.length,0);
 
+// A failed state image can use national coverage under the same timeout.
+serve=r=>r.url.host==='imagery.oregonexplorer.info'?new Response('offline',{status:503}):success(r);
+const retry=await loadRoofEvidence(or);
+assert.equal(retry.imagery,'naip');
+assert.ok(retry.heightGrid);
+assert.equal(requests.at(-1).url.host,'imagery.nationalmap.gov');
 serve=r=>r.lidar?new Response('offline',{status:503}):success(r);
 assert.equal((await loadRoofEvidence(or)).heightGrid,null);
 serve=r=>r.lidar?heightResponse(r.n,NaN):success(r);

@@ -167,7 +167,7 @@ async function autoOutline(location){
   const {hit,source,reason}=await findRoofOutline(click,pickFootprint,{signal:controller.signal,progress:autoStatus});
   if(controller.signal.aborted||base!==state||tool!=='auto'||view!=='map')return;
   if(!hit){
-   autoStatus(reason==='unavailable'?'Building maps are unavailable. Try again.':reason==='partial'?'No match · some sources unavailable':'No single mapped building at this point');
+   autoStatus(reason==='unavailable'?'Building maps are unavailable. Try again.':reason==='ambiguous'?'Two nearby buildings · click closer to the roof center':reason==='partial'?'No match · some sources unavailable':'No single mapped building at this point');
    footprintTip('Try the roof center, Trace rectangle or Draw plane.');
    return;
   }
@@ -191,14 +191,15 @@ function outlineName(source,detailCredit,n){
 function aerialEstimate(draft){
  const {ridge,hip,valley}=draft.counts;
  return [draft.faces.length+' plane'+(draft.faces.length===1?'':'s'),ridge+' ridge'+(ridge===1?'':'s'),
-  hip+' hip'+(hip===1?'':'s'),valley+(valley===1?' valley':' valleys')].join(' · ')+'. '+draft.note;
+  hip+' hip'+(hip===1?'':'s'),valley+(valley===1?' valley':' valleys'),
+  draft.eaves+' eave'+(draft.eaves===1?'':'s'),draft.rakes+' rake'+(draft.rakes===1?'':'s')].join(' · ')+'. '+draft.note;
 }
 function roofLines(draft){
  const seen=new Set(),lines=[];
  for(const face of draft?.faces||[])face.edges.forEach((kind,i)=>{
-  if(!['Ridge','Hip','Valley'].includes(kind))return;
+  if(!['Ridge','Hip','Valley','Eave','Rake'].includes(kind))return;
   const a=face.points[i],b=face.points[(i+1)%face.points.length],key=roofEdgeKey(a,b,face);
-  if(!seen.has(key)){seen.add(key);lines.push({points:[a,b],color:colors[kind]});}
+  if(!seen.has(key)){seen.add(key);lines.push({points:[a,b],kind,color:colors[kind]});}
  });
  return lines;
 }
@@ -260,7 +261,7 @@ function describeFootprint(hit,source,click){
  const replace=sample||distant;
  if(!dupe&&!replace&&state.outlines.length>=20)return {error:'This project already contains 20 outlines'};
  const size=area(hit.points.map(p=>project(p,click)))/(FT*FT);
- const label=hit.tuned?'Adjusted outline':hit.alignment?'Aligned outline':source.id==='trace'?'Traced rectangle':hit.inside?'Mapped footprint':'Nearby building · check selection';
+ const label=hit.tuned?'Adjusted outline':!hit.inside?'Nearby building · check selection':hit.alignment?'Aligned outline':source.id==='trace'?'Traced rectangle':'Mapped footprint';
  const count=hit.sections?.length||0;
  const added=count?' · '+count+' added section'+(count===1?'':'s'):'';
  let draft=null;
@@ -299,8 +300,8 @@ function showFootprint(hit,source,click,enhanced=hit.originalPoints?hit:null){
    L.polygon(section.points.map(lat),{interactive:false,color:'#67edff',weight:2,fillColor:'#00d9ff',fillOpacity:.42}).addTo(previewLayer);
   }
   L.polygon(hit.points.map(lat),{interactive:false,color:'#ffe57d',weight:4,fillColor:'#ffe57d',fillOpacity:.12,dashArray:'9 4'}).addTo(previewLayer);
-  for(const {points,color} of info.lines){
-   L.polyline(points.map(lat),{interactive:false,color,weight:2.5}).addTo(previewLayer);
+  for(const {points,color,kind} of info.lines){
+   L.polyline(points.map(lat),{interactive:false,color,weight:kind==='Eave'||kind==='Rake'?4:3}).addTo(previewLayer);
   }
   $('#buildOutline3D').hidden=!info.draft;
   $('#useOutline').classList.toggle('primary',!info.draft);
@@ -319,7 +320,7 @@ function showFootprint(hit,source,click,enhanced=hit.originalPoints?hit:null){
   $('#outlineAdvice').textContent=info.advice;
   $('#useOutline').textContent=info.button;
   $('#outlineReview').hidden=false;
-  autoStatus(info.dupe?'This outline is already in your project':info.lines.length&&hit.inside?'Gold ridges · Blue hips · Pink valleys':source.id==='trace'?'Check your rectangle':!hit.inside?'Nearest edge is '+feet(hit.distance/FT)+' away':withSections?'Check the cyan roof sections':enhanced?'Original mapped footprint':'Check the highlighted building');
+  autoStatus(info.dupe?'This outline is already in your project':info.lines.length&&hit.inside?'Gold ridges · Blue hips · Pink valleys · Green eaves · Purple rakes':source.id==='trace'?'Check your rectangle':!hit.inside?'Nearest edge is '+feet(hit.distance/FT)+' away':withSections?'Check the cyan roof sections':enhanced?'Original mapped footprint':'Check the highlighted building');
   // Preserve zoom and position while comparing the two outlines.
   if(firstPreview)focusOutline(hit.points,true);
 }
@@ -333,7 +334,7 @@ $('#tuneOutline').onclick=()=>{
 $('#toggleSections').onclick=()=>{
  if(!review?.enhanced||review.base!==state||view!=='map'||tool!=='auto')return;
  const {enhanced,hit,source,click}=review;
- const next=hit===enhanced?{...hit,points:hit.originalPoints,originalPoints:null,sections:[],alignment:null,tuning:undefined,tuned:false,detailSource:null}:enhanced;
+ const next=hit===enhanced?{...hit,...hit.originalPick,points:hit.originalPoints,originalPoints:null,sections:[],alignment:null,tuning:undefined,tuned:false,detailSource:null}:enhanced;
  showFootprint(next,source,click,enhanced);
 };
 $('#retryOutline').onclick=()=>{
