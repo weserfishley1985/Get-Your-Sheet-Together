@@ -1066,6 +1066,18 @@ svg.leaflet-image-layer.leaflet-interactive path {
 .pp-help{font-size:12px;line-height:1.4;color:#b9d6e8}
 @media(pointer:coarse){#panelPosition button{min-width:38px;min-height:40px}.pp-track{height:36px}}
 #three.positioning [data-opening-fill]{pointer-events:visiblePainted}
+
+/* The model can be narrow even on a wide desktop with both sidebars. */
+#threeTip.positioning{container-type:inline-size}
+@container (max-width:420px){
+ #panelPosition{padding:6px}
+ #panelPosition .pp-tools{gap:4px}
+ #panelPosition button{font-size:12px;padding:5px;min-width:30px;min-height:36px}
+ #panelPosition input{width:52px;height:36px;font-size:16px}
+ #panelPosition .pp-amount label{margin:0 2px;gap:2px;font-size:12px}
+ #panelPosition .pp-track{margin:5px 0 3px}
+ #panelPosition .pp-help{font-size:11px}
+}
 #shareGate{position:fixed;inset:0;display:grid;place-items:center;padding:clamp(12px,4vw,24px);background:#0b2031;z-index:9999}
 #shareGate>div{max-width:31rem}#shareBar .shareProject small{font-size:.75rem;letter-spacing:.12em;color:#5adaff;font-weight:650}
 #shareGate h1{font-size:1.75rem;margin:.7rem 0}#shareGate p{color:#bfd3e1;line-height:1.55}

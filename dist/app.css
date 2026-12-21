@@ -391,3 +391,15 @@
 .pp-help{font-size:12px;line-height:1.4;color:#b9d6e8}
 @media(pointer:coarse){#panelPosition button{min-width:38px;min-height:40px}.pp-track{height:36px}}
 #three.positioning [data-opening-fill]{pointer-events:visiblePainted}
+
+/* The model can be narrow even on a wide desktop with both sidebars. */
+#threeTip.positioning{container-type:inline-size}
+@container (max-width:420px){
+ #panelPosition{padding:6px}
+ #panelPosition .pp-tools{gap:4px}
+ #panelPosition button{font-size:12px;padding:5px;min-width:30px;min-height:36px}
+ #panelPosition input{width:52px;height:36px;font-size:16px}
+ #panelPosition .pp-amount label{margin:0 2px;gap:2px;font-size:12px}
+ #panelPosition .pp-track{margin:5px 0 3px}
+ #panelPosition .pp-help{font-size:11px}
+}
