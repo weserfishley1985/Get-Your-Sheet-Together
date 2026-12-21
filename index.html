@@ -3111,7 +3111,7 @@ function depthEditor(part){
  const value=south.confirmed?'Current supplier depth':'Estimated depth';
  return '<details class="sp-review"><summary>'+label+'</summary>'+
    '<p>'+value+' · '+feet(south.depth)+'. Use the horizontal distance from the south wall to the outside roof edge. The ridge stays fixed.</p>'+
-   '<form class="sp-form"><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'+
+   '<form class="sp-form" method="dialog"><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'+
    '<label>Feet<input type="number" name="depthFeet" min="0" step="1" required inputmode="numeric"></label>'+
    '<label>Inches<input type="number" name="depthInches" min="0" max="11.9999" step="0.0001" value="0" required inputmode="decimal"></label></div>'+
    '<p role="alert" hidden></p><button class="full primary" type="submit">Apply supplier depth</button></form></details>';
@@ -3163,7 +3163,7 @@ drawingReferences.onclick = () => {
  showDialog('Drawing references','<button id="checkFinishes" class="full">Review wall finishes</button>'+html);
  $('#checkFinishes').onclick=reviewWallFinishes;
  const linked=parts.filter(p=>canSetSouthDepth(state,p));
- $('#dialogContent .sp-form').forEach((form,i)=>hookDepthForm(form,linked[i]));
+ document.querySelectorAll('#dialogContent .sp-form').forEach((form,i)=>hookDepthForm(form,linked[i]));
 };
 
 // The hosted bundle includes the local PDF writer. Keep print available independently.
