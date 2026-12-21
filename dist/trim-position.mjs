@@ -31,6 +31,9 @@ export function setupTrimPosition({getState,getViewer,checkpoint,render,enter,to
  const guide=document.createElementNS('http://www.w3.org/2000/svg','svg');
  guide.id='trimGuide';guide.setAttribute('aria-hidden','true');
  host.after(guide);
+ const help=document.createElement('span');
+ help.id='trimLegend';help.textContent='Drag gold dots · ○ Start';help.hidden=true;
+ guide.after(help);
  const box=document.createElement('section');
  box.hidden=true;box.id='trimPosition';box.setAttribute('aria-label','Trim seam position');
  box.innerHTML='<div class="tm-top"><select aria-label="Trim run"></select>'+
@@ -129,11 +132,11 @@ export function setupTrimPosition({getState,getViewer,checkpoint,render,enter,to
   }
   box.hidden=false;tip.classList.add('trim-positioning');host.classList.add('moving-trim');
   refresh();enter();
-  toast('Drag the trim or gold joints. The hollow circle marks the start.');
+  help.hidden=false;
  }
  function close(redraw=true){
   if(box.hidden)return;
-  cancel(false);box.hidden=true;
+  cancel(false);box.hidden=true;help.hidden=true;
   host.classList.remove('moving-trim');tip.classList.remove('trim-positioning');guide.replaceChildren();
   if(redraw)render();
  }

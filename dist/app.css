@@ -442,3 +442,11 @@
  .tm-track{height:28px;background:linear-gradient(transparent 12px,#58def9 12px 16px,transparent 16px)}
  .tm-track::before,.tm-track::after,.tm-track i{top:14px}
 }
+
+/* Keep the workspace usable while a short status message is visible. */
+#toast{pointer-events:none}
+body:has(#threeTip.trim-positioning) #toast,body:has(#threeTip.positioning) #toast{top:12px;bottom:auto}
+#three.moving-trim{bottom:min(144px,33%)}
+.workspace:has(#three.moving-trim){background:#0a2032}
+#trimLegend{position:absolute;z-index:5;left:12px;top:16px;color:#ffda90;background:#0e2739e8;border:1px solid #395568;border-radius:8px;padding:7px 10px;pointer-events:none;font-size:12px}
+@media(max-width:480px){#trimLegend{left:6px;top:12px;font-size:11px;padding:5px}}
