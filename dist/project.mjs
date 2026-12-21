@@ -4,7 +4,7 @@ import {wallPanelDefaults} from './wall-panels.mjs';
 import {getWalls,validateOpening} from './walls.mjs';
 import {trimDefaults,readTrimSettings} from './roof-trim.mjs';
 
-export const PROJECT_VERSION=15;
+export const PROJECT_VERSION=16;
 export const EDGE_TYPES=['Unlabeled','Ridge','Hip','Valley','Rake','Eave','Flashing'];
 export const REPORT_EDGE_TYPES=['Ridge','Hip','Valley','Rake','Eave'];
 
@@ -80,7 +80,7 @@ function readWallFinishes(raw,allWalls){
 
 export function parseProject(input){
  const raw=typeof input==='string'?JSON.parse(input):structuredClone(input);
- if(!raw||![2,3,4,5,6,7,8,9,10,11,12,13,14,15].includes(raw.version)||!Array.isArray(raw.faces))throw Error('Unsupported or missing project-file version');
+ if(!raw||![2,3,4,5,6,7,8,9,10,11,12,13,14,15,PROJECT_VERSION].includes(raw.version)||!Array.isArray(raw.faces))throw Error('Unsupported or missing project-file version');
  if(raw.faces.length>100)throw Error('Project has too many roof planes');
  const origin={lat:finite(raw.origin?.lat,-85,85,'project latitude'),lng:finite(raw.origin?.lng,-180,180,'project longitude')};
  const validatePoints=(points,label)=>{
@@ -93,6 +93,10 @@ export function parseProject(input){
  const faces=raw.faces.map((face,index)=>{
   const points=validatePoints(face.points,`Roof plane ${index+1}`);
   const extras = {};
+  if(face.covering!==undefined){
+   if(!['membrane','deck'].includes(face.covering))throw Error('Unsupported roof covering');
+   extras.covering=face.covering;
+  }
   if (raw.version >= 11) {
    if (face.independent !== undefined && typeof face.independent !== 'boolean') throw Error('Invalid roof connection setting');
    if (face.independent) extras.independent = true;
@@ -212,6 +216,31 @@ export function parseProject(input){
  if(raw.wallOpenings!==undefined&&(!Array.isArray(raw.wallOpenings)||raw.wallOpenings.length>200))throw Error('Invalid wall openings');
  const wallOpenings=[],allWalls=getWalls({building,walls,origin,faces});
  const wallFinishes=readWallFinishes(raw,allWalls);
+ if(sourceWall.overrides!==undefined){
+  const list=sourceWall.overrides;
+  if(!Array.isArray(list)||list.length>allWalls.length)throw Error('Invalid per-wall profiles');
+  const seen=new Set();
+  wallPanels.overrides=list.map(v=>{
+   if(!v||seen.has(v.wallId)||allWalls.filter(w=>w.id===v.wallId).length!==1)
+    throw Error('Panel profile references a missing or duplicate wall.');
+   seen.add(v.wallId);
+   if(v.reference===true)return {wallId:v.wallId,reference:true};
+   const p=getPanelProfile(v.profileId,'wall');
+   if(!p||!p.widths.includes(v.width))throw Error('Invalid wall profile or coverage');
+   const entry={wallId:v.wallId,profileId:p.id,width:v.width};
+   if(v.panStyle!=null){
+    if(selectedPan(p,v.width,v.panStyle)?.id!==v.panStyle)throw Error('Unsupported pan for '+p.name);
+    entry.panStyle=v.panStyle;
+   }
+   if(v.color!=null){
+    if(!/^#[0-9a-f]{6}$/i.test(v.color))throw Error('Invalid wall finish color');
+    entry.color=v.color;
+    entry.colorName=cleanText(v.colorName,60)||'Custom color';
+   }
+   if(v.gauge)entry.gauge=cleanText(v.gauge,30);
+   return entry;
+  });
+ }
  // A roof step can split one side of a chase into short flashing runs.
  for(const wall of allWalls.filter(w=>walls.some(x=>x.id===w.id)))if(wall.widthFeet<(wall.chimney ? .24 : .99)||wall.widthFeet>(wall.chimney?16:500.01))throw Error('Invalid standalone wall length');
  for(const o of raw.wallOpenings||[]){
@@ -219,7 +248,7 @@ export function parseProject(input){
   if(!wall) throw Error('Opening references a missing wall');
   const opening={
    id:cleanText(o.id,100)||'opening-'+wallOpenings.length,wallId:wall.id,
-   kind:o.kind==='Window'?'Window':o.kind==='Garage door'?'Garage door':'Door',
+   kind:o.kind==='Infill'?'Infill':o.kind==='Window'?'Window':o.kind==='Garage door'?'Garage door':'Door',
    offset:finite(o.offset,0,10000,'opening offset'),width:finite(o.width,.01,500,'opening width'),
    height:finite(o.height,.01,200,'opening height'),sill:finite(o.sill,0,200,'opening sill')
   };

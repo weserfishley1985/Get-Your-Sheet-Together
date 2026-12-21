@@ -124,6 +124,8 @@ function exteriorTrim(state,settings) {
 
 export function roofTrimLayout(state) {
  const settings={...trimDefaults,...state.trim};
+ // Keep reference roofs in the model but out of metal trim runs.
+ if(state.faces.some(f=>f.covering))state={...state,faces:state.faces.filter(f=>!f.covering)};
  const extra=buildingTrimParts(state,settings);
  const segments=[...exteriorTrim(state,settings),...extra.parts];
  const totals=trimTypes.filter(([key])=>settings[key]).map(([,kind])=>({kind,length:0,pieces:0,runs:0}));

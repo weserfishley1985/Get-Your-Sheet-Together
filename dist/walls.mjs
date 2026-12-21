@@ -1,4 +1,5 @@
 import {FT,project,distance,planeData} from './geometry.mjs';
+import {getPanelProfile,selectedPan} from './panel-catalog.mjs';
 import {fitSteppedProfile} from './scan-wall-fit.mjs';
 
 // Return piecewise straight wall tops at the actual intersections with the
@@ -63,6 +64,7 @@ function roofWallProfile(wall, faces, returns=[]) {
 
 export function getWalls(state){
  const walls=[],roofData=new Map(),byId=new Map((state.faces||[]).map(f=>[f.id,f]));
+ const overrides=new Map((state.wallPanels?.overrides||[]).map(v=>[v.wallId,v]));
  const finishes=new Map((state.wallFinishes||[]).map(f=>[f.wallId,f]));
  const parts=state.building?.parts||(state.building?.footprint?[state.building]:[]);
  for(const [i,part] of parts.entries()){
@@ -94,6 +96,16 @@ export function getWalls(state){
   const a=project(wall.a,state.origin),b=project(wall.b,state.origin);
   const result={...wall,a,b,widthFeet:distance(a,b)/FT,openings:(state.wallOpenings||[]).filter(o=>o.wallId===wall.id)};
   if(finishes.has(wall.id))result.finish=finishes.get(wall.id);
+  const custom=overrides.get(wall.id);
+  if(custom?.reference){
+   result.panelSettings={...state.wallPanels,profileId:undefined,panelType:'No siding',reference:true,show:false,color:'#727d86'};
+  }else if(custom){
+   const profile=getPanelProfile(custom.profileId,'wall');
+   const {overrides:ignore,...base}=state.wallPanels;
+   const {wallId,...spec}=custom;
+   result.panelSettings={...base,...spec,panelType:profile.name,
+    panStyle:selectedPan(profile,spec.width,spec.panStyle)?.id};
+  }
   if(roofs&&result.widthFeet>0)result.profile=roofWallProfile(result,roofs,returns);
   // A raised gable has its peak at midspan. Read both cheek directions
   // from the low end so each panel uses the lower left corner as datum.

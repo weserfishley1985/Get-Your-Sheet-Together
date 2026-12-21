@@ -164,12 +164,12 @@ export function wallCutsCsv(state,layout,row,panels=row.panels) {
     const values={'Record':name,'Project':project,'Wall':row.name,...fields};
     lines.push(headings.map(h=>values[h]??''));
   };
-  record('Basis',{'Notes':wallBasis(row,state,layout.settings)+((row.profile?.needsReview||row.cutReview)?' Provisional cuts. Verify wall profile and openings.':'')});
+  record('Basis',{'Notes':wallBasis(row,state,(row.settings||layout.settings))+((row.profile?.needsReview||row.cutReview)?' Provisional cuts. Verify wall profile and openings.':'')});
   for(const note of sourceNotes(state,row))record('Drawing note',{'Notes':note});
-  for(const [length,count] of blankGroups(panels))record('Order group',{'Quantity':count,'Order blank (in)':length,'Width coverage (in)':layout.settings.width});
+  for(const [length,count] of blankGroups(panels))record('Order group',{'Quantity':count,'Order blank (in)':length,'Width coverage (in)':(row.settings||layout.settings).width});
   for(const p of panels){
     const id={'Panel ID':p.id,'Strip':p.stripNumber};
-    record('Panel',{...id,'Quantity':1,'Order blank (in)':blankInches(p),'Width coverage (in)':layout.settings.width,'Installed width (in)':p.installedWidthInches,'Wall start (ft)':p.startFeet,'Wall end (ft)':p.endFeet,'Required incl allowance (in)':p.rawLengthInches,'End allowance (in)':layout.settings.allowance,'Over maximum':p.oversize?'Yes':'No','Notes':p.gridStartFeet<0?'Trim '+inches(-12*p.gridStartFeet)+' from left of blank.':''});
+    record('Panel',{...id,'Quantity':1,'Order blank (in)':blankInches(p),'Width coverage (in)':(row.settings||layout.settings).width,'Installed width (in)':p.installedWidthInches,'Wall start (ft)':p.startFeet,'Wall end (ft)':p.endFeet,'Required incl allowance (in)':p.rawLengthInches,'End allowance (in)':(row.settings||layout.settings).allowance,'Over maximum':p.oversize?'Yes':'No','Notes':p.gridStartFeet<0?'Trim '+inches(-12*p.gridStartFeet)+' from left of blank.':''});
     p.profilePoints.forEach((v,i)=>record('Top vertex',{...id,'Polygon vertex':i+1,'X from left (in)':v.x,'Y from bottom (in)':v.y}));
     for(const cut of p.cutouts){
       const opening={...id,'Opening ID':cut.openingId,'Opening kind':cut.kind,'Cut type':cut.cutType,'Touched edges':cut.edges.join(' + ')};
@@ -186,11 +186,11 @@ export function printCutSheets(state,layout,row,panels,logo='') {
   const drawingNotes=notes.length?'<details open><summary>Drawing references for review</summary><ul>'+notes.map(note=>'<li>'+xml(note)+'</li>').join('')+'</ul></details>':'';
   const context=[state.customer?.name,state.address].filter(Boolean).map(xml).join(' · ');
   const groups=blankGroups(panels).map(([len,count])=>'<tr><td>'+inches(len)+'</td><td>'+count+'</td></tr>').join('');
-  const info=xml(row.name)+' · '+panels.length+' panels'+(panels.length?' · '+inches(layout.settings.width)+' effective coverage · '+inches(layout.settings.allowance)+' total end allowance.':'');
+  const info=xml(row.name)+' · '+panels.length+' panels'+(panels.length?' · '+inches((row.settings||layout.settings).width)+' effective coverage · '+inches((row.settings||layout.settings).allowance)+' total end allowance.':'');
   const table=groups?'<table><thead><tr><th>Order length in this packet</th><th>Qty</th></tr></thead><tbody>'+groups+'</tbody></table>':'';
   return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+xml(title)+' | '+REPORT_APP+'</title><style>'+css+
-    'body{color:#172e3b;margin:0 auto;max-width:740px;padding:20px}.wall-sheet .ws-figure{max-height:290px}main>section{break-before:page;page-break-before:always}p,li{orphans:3;widows:3}.ws-cut,.ws-data>div,svg{break-inside:avoid}.ws-cut{break-inside:auto}@page{margin:0.5in}@media print{body{padding:0;font-size:10pt}.wall-sheet{font-size:10pt}.wall-sheet .ws-figure{max-height:2.55in;print-color-adjust:exact}.ws-cut{font-size:9pt}.wall-sheet h3,.wall-sheet h4{break-after:avoid}}'+REPORT_HEADER_CSS+'</style></head><body class="wall-sheet">'+reportFrame(logo,'<header><h1>Wall panel cut sheets</h1><h2>'+xml(title)+'</h2><p>'+context+'</p><p>'+info+'</p><p>'+xml(wallBasis(row,state,layout.settings))+'</p>'+finishDiagram(row)+drawingNotes+table+'</header><main>'+
-    panels.map(p=>'<section><p>'+xml(state.quote?.projectName||REPORT_APP)+' · wall panel cut sheet</p>'+panelDetails(row,p,layout.settings)+'<p class="ws-note">'+xml(basis)+'</p></section>').join('')+'</main>')+'</body></html>';
+    'body{color:#172e3b;margin:0 auto;max-width:740px;padding:20px}.wall-sheet .ws-figure{max-height:290px}main>section{break-before:page;page-break-before:always}p,li{orphans:3;widows:3}.ws-cut,.ws-data>div,svg{break-inside:avoid}.ws-cut{break-inside:auto}@page{margin:0.5in}@media print{body{padding:0;font-size:10pt}.wall-sheet{font-size:10pt}.wall-sheet .ws-figure{max-height:2.55in;print-color-adjust:exact}.ws-cut{font-size:9pt}.wall-sheet h3,.wall-sheet h4{break-after:avoid}}'+REPORT_HEADER_CSS+'</style></head><body class="wall-sheet">'+reportFrame(logo,'<header><h1>Wall panel cut sheets</h1><h2>'+xml(title)+'</h2><p>'+context+'</p><p>'+info+'</p><p>'+xml(wallBasis(row,state,(row.settings||layout.settings)))+'</p>'+finishDiagram(row)+drawingNotes+table+'</header><main>'+
+    panels.map(p=>'<section><p>'+xml(state.quote?.projectName||REPORT_APP)+' · wall panel cut sheet</p>'+panelDetails(row,p,(row.settings||layout.settings))+'<p class="ws-note">'+xml(basis)+'</p></section>').join('')+'</main>')+'</body></html>';
 }
 function downloadCutFile(text,type,name) {
   const url=URL.createObjectURL(new Blob([text],{type}));
@@ -281,7 +281,7 @@ export function showWallCutSheets({state,layout,showDialog,wallId,offsetFeet}) {
     const current=row.panels[index];strip.value=String(current.stripNumber);
     prev.disabled=index===0;next.disabled=index===row.panels.length-1;
     status.textContent='Installed panel '+(index+1)+' of '+row.panels.length+' · '+row.name+'.';
-    panelContent.innerHTML=panelDetails(row,current,layout.settings);
+    panelContent.innerHTML=panelDetails(row,current,(row.settings||layout.settings));
     batch.value=String(Math.floor(index/batchSize));
   }
   function changeWall(index,station){
@@ -289,7 +289,7 @@ export function showWallCutSheets({state,layout,showDialog,wallId,offsetFeet}) {
     summaryBody.replaceChildren();batch.replaceChildren();
     const groups=blankGroups(row.panels);
     finishView.innerHTML=finishDiagram(row);
-    basisNote.textContent=wallBasis(row,state,layout.settings);
+    basisNote.textContent=wallBasis(row,state,(row.settings||layout.settings));
     const summary=element('p',row.count+' installed panels · '+measure(row.area)+' sq ft net siding.');summaryBody.append(summary);
     if(groups.length) {
       const table=element('table'),head=table.createTHead().insertRow(),body=table.createTBody();

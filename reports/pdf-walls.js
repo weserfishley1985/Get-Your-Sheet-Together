@@ -1,11 +1,10 @@
 // Each elevation uses the installed wall cells. The order table uses the same
 // length groups as the interactive cut list, including gaps in strip numbers.
 function drawWallPages(ctx,schedule) {
- const {page,txt,rect,line,polygon,feet,num,C}=ctx;
+ const {page,txt,rect,line,polygon,feet,num,C,wallSpec,wood}=ctx;
  const {wall,layout}=schedule;
  const right={align:'right'},center={align:'center'};
  const label=(s,x,y,opt={})=>txt(s,x,y,8.2,{bold:true,color:C.muted,...opt});
- const material=[wall.name,wall.gauge,wall.settings.width+'" coverage',wall.settings.offsetInches?'Shift '+wall.settings.offsetInches+'"':'',wall.pan,wall.finish].filter(Boolean).join('   /   ');
 
  function elevation(row) {
   const segments=row.profile?.segments?.length?row.profile.segments:
@@ -47,6 +46,11 @@ function drawWallPages(ctx,schedule) {
    const a=X(o.offset),b=X(o.offset+o.width),sill=Y(o.sill);
    const h1=Y(o.sill+o.height),h2=Y(o.sill+(o.endHeight??o.height));
    if(a<left-.001||b>edge+.001||sill>base+.001||Math.min(h1,h2)<Y(peak)-.001)continue;
+   if(wood(o)){
+    polygon([[a,sill],[b,sill],[b,h2],[a,h1]],'#E7BC82','#865523',.65);
+    if(b-a>32&&sill-Math.max(h1,h2)>10)label('WOOD',(a+b)/2,(sill+Math.max(h1,h2))/2-4,{...center,color:'#603A18'});
+    continue;
+   }
    line(a,h1,a,sill,C.teal,.75);
    line(b,h2,b,sill,C.teal,.75);
    if(!row.cutReview){
@@ -86,7 +90,7 @@ function drawWallPages(ctx,schedule) {
 
  function quantities(row){
   const lf=row.panels.reduce((n,p)=>n+p.length,0);
-  const facts=[['PANELS',String(row.panels.length)],['OPENINGS',String(row.openings.length)],
+  const facts=[['PANELS',String(row.panels.length)],['OPENINGS',String(row.openings.filter(o=>!wood(o)).length)],
    ['NET SIDING',num(row.area,1)+' sq ft'],['ORDER LENGTH',num(lf,1)+' lin ft']];
   facts.forEach(([k,v],i)=>{
    const x=40+i*137;
@@ -96,9 +100,8 @@ function drawWallPages(ctx,schedule) {
   line(40,402,572,402,C.rule,.8);
  }
 
- function heading(y){
+ function heading(y,s){
   txt('Order lengths',40,y,13,{bold:true,color:C.navy});
-  const s=wall.settings;
   txt(s.maxLength+' ft limit   /   '+s.allowance+'" end allowance',572,y+2,9,{...right,color:C.muted,maxWidth:350});
  }
 
@@ -153,18 +156,19 @@ function drawWallPages(ctx,schedule) {
    bySize.get(k).count++;
   }
   if(!bySize.size||y+44+bySize.size*17>677)return;
-  txt('Opening sizes',40,y,12,{bold:true,color:C.navy});
+  const hasWood=row.openings.some(wood);
+  txt(hasWood?'Opening and wood infill sizes':'Opening sizes',40,y,12,{bold:true,color:C.navy});
   const cols=[47,236,402,492,563];
   y+=20;
   rect(40,y,532,18,C.navy);
-  ['Opening','Width (in)','Left / right height (in)','Sill (in)','Qty'].forEach((s,j)=>
+  [hasWood?'Cutout':'Opening','Width (in)','Left / right height (in)','Sill (in)','Qty'].forEach((s,j)=>
    label(s,cols[j],y+4,{color:C.white,align:j?'right':'left'}));
   y+=18;
   const inches=n=>String(Number((n*12).toFixed(3)));
   let index=0;
   for(const o of bySize.values()){
    if(index++%2===0)rect(40,y,532,17,C.faint);
-   [o.kind,inches(o.width),inches(o.height)+' / '+inches(o.end),inches(o.sill),String(o.count)].forEach((s,j)=>
+   [wood(o)?'Wood infill':o.kind,inches(o.width),inches(o.height)+' / '+inches(o.end),inches(o.sill),String(o.count)].forEach((s,j)=>
     txt(s,cols[j],y+3,9.5,{align:j?'right':'left',bold:j===4,maxWidth:[110,66,150,78,50][j]}));
    y+=17;
   }
@@ -172,22 +176,26 @@ function drawWallPages(ctx,schedule) {
  }
 
  for(const [index,row] of layout.rows.entries()){
+  if(row.settings?.reference)continue;
   const surface=wall.surfaces[index],rows=entries(surface.groups);
+  const spec=wallSpec(row),s=spec.settings;
+  const hasWood=row.openings.some(wood);
+  const material=[spec.name,s.width+'" coverage',spec.gauge,s.offsetInches?'Shift '+s.offsetInches+'"':'',spec.finish,spec.pan].filter(Boolean).join('   /   ');
   const over=row.panels.filter(p=>p.oversize).length;
   const warnings=[over?over+' over length limit':'',surface.review?'Review wall profile and openings':''].filter(Boolean);
   let offset=0,part=0;
   do{
    const tag='W'+String(index+1).padStart(2,'0');
    page('Wall panels   /   '+tag+(part?'   /   Continued '+(part+1):''),row.name);
-   const finish=row.finish?(row.finish.height?'Masonry base to '+feet(row.finish.height)+'   /   Siding above   /   '+[wall.name,wall.gauge].filter(Boolean).join('   /   ')+'   /   '+wall.settings.width+'" coverage':'Full-height masonry   /   No siding panels') : material;
+   const finish=row.finish?(row.finish.height?'Masonry base to '+feet(row.finish.height)+'   /   Siding above   /   '+material:'Full-height masonry   /   No siding panels') : material;
    txt(finish,40,103,10,{color:C.teal,bold:true,maxWidth:532});
    if(!part){elevation(row);quantities(row);}
    const y=part?127:415;
-   if(row.panels.length)heading(y);
+   if(row.panels.length)heading(y,s);
    const capacity=part?35:15;
    const chunk=rows.slice(offset,offset+capacity*2);
    if(!chunk.length){
-    txt(row.masonryArea?'Masonry covers the wall. No siding is included in the order.':'No siding remains on this wall after deducting openings.',40,y+4,10);
+    txt(row.masonryArea?'Masonry covers the wall. No siding is included in the order.':hasWood?'No metal siding remains after wood infill and opening cuts.':'No siding remains on this wall after deducting openings.',40,y+4,10);
     if(!part)openingSummary(row,y+38);
    }
    else if(chunk.length<=10){
@@ -203,7 +211,7 @@ function drawWallPages(ctx,schedule) {
    if(warnings.length)txt(warnings.join('   /   '),40,681,9.5,{bold:true,color:C.alert,maxWidth:532});
    line(40,698,572,698,C.rule,.7);
    txt(row.masonryArea?'Tan areas show masonry. '+num(row.masonryArea,1)+' sq ft after openings is excluded from the siding estimate.':row.infill?'Read strips from left to right. This infill fits above the lower roof. Check both sloped edges.':'Read strips from left to right. The order includes full-height blanks before opening cuts.',40,705,9.3,{color:C.muted,maxWidth:532});
-   txt(row.masonryArea?'Verify the finish against elevations. Measure siding from the top of masonry where applicable.':row.infill?'The elevation heights start at floor level. Strip dimensions start at each blank’s low corner.':'"With cuts" counts panels crossing a door or window. Verify top slopes and opening sizes on site.',40,718,9.3,{color:C.muted,maxWidth:532});
+   txt(hasWood?'Gold areas show wood infill. These tongue-and-groove sections are excluded from metal siding.':row.masonryArea?'Verify the finish against elevations. Measure siding from the top of masonry where applicable.':row.infill?'The elevation heights start at floor level. Strip dimensions start at each blank’s low corner.':'"With cuts" counts panels crossing a door or window. Verify top slopes and opening sizes on site.',40,718,9.3,{color:C.muted,maxWidth:532});
   }while(offset<rows.length);
  }
 }

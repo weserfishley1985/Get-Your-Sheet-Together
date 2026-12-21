@@ -40,6 +40,21 @@ export function openingFills(wall,opening,outward=1){
   }
   return inner;
  }
+ // Cedar tongue-and-groove spandrels fill the aperture itself. Carry the
+ // same straight or sloped head across each board, without window trim.
+ if(kind==='Infill'){
+  const boards=Math.min(128,Math.max(1,Math.round(w*12/5.5)));
+  const tones=['#bd7644','#c5814c','#b97040','#ca8852','#c17c47'];
+  const joint=Math.min(.012,w/boards*.06);
+  const head=x=>h+(k-h)*x/w;
+  for(let i=0;i<boards;i++){
+   const start=w*i/boards,end=w*(i+1)/boards;
+   const right=i===boards-1?end:end-joint;
+   plate([start,right,0,head(start),head(right)],0,tones[i%tones.length]);
+   if(right<end)plate([right,end,0,head(right),head(end)],0,'#75462d');
+  }
+  return facets;
+ }
  const trim=Math.min(.18,w*.06,low*.06),recess=-trim*.65;
  const rim=border([0,w,0,h,k],trim*.76,0,0,'#dae6df');
  const inner=border(rim,trim*.24,0,recess,'#88a2a8','#385765');

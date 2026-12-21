@@ -11,6 +11,10 @@ import {chimneyGroups} from './chimney-geometry.mjs';
 import {trimCrossings,trimInk} from './trim-joints.mjs';
 import {roofTrimLayout} from './roof-trim.mjs';
 
+function plainRoofColor(face){
+ return face.covering==='membrane'?'#d5dadd':face.covering==='deck'?'#727f89':null;
+}
+
 let viewerCount=0;
 // Compatibility preview for browsers where WebGL is disabled. It deliberately
 // uses the same geographic plane data as the WebGL renderer, but is an SVG
@@ -54,14 +58,21 @@ export function createViewer(host){
    if(!owners.has(id))owners.set(id,[]);
    owners.get(id).push({member,surface});
   }
-  const fills=new Map();
-  if(state.showOpeningFills===true)for(const row of walls.rows){
+  const fills=new Map(),wallSections=new Map(),profiles=new Map();
+  for(const row of walls.rows){
+   const settings=row.settings||row.panelSettings||walls.settings;
+   if(settings.show){
+    const key=[settings.profileId,settings.width,settings.panStyle].join('|');
+    if(!profiles.has(key))profiles.set(key,sections(settings,'wall'));
+    wallSections.set(row,profiles.get(key));
+   }
    for(const opening of row.openings){
+    if(opening.kind!=='Infill'&&state.showOpeningFills!==true)continue;
     const facets=openingFills(row,opening,row.outward||winding.get(row.id)||1);
     if(facets.length)fills.set(opening,facets);
    }
   }
-  cached={faces,walls,winding,trims,wallTrim,roofTrim,fills,roof:sections(state.settings,'roof'),wall:sections(walls.settings,'wall'),mesh:new Map()};
+  cached={faces,walls,winding,trims,wallTrim,roofTrim,fills,roof:sections(state.settings,'roof'),wallSections,mesh:new Map()};
   return cached;
  }
  function update(nextState,nextSummary,nextPanels,reset=false){cached=null;state=nextState;summary=nextSummary;showPanels=nextPanels;redraw(reset);}
@@ -163,7 +174,7 @@ export function createViewer(host){
    if(!el||el.getAttribute('data-finish')==='masonry')return;
    const roof=faces.find(f=>f.row.face.id===el.getAttribute('data-roof-id'))?.row.face;
    const wall=wallLayout.rows.find(w=>w.id===el.getAttribute('data-wall-id'));
-   if(!roof&&!wall)return;
+   if((!roof&&!wall)||(roof&&plainRoofColor(roof)))return;
    const {kind,across,along}=panelBasis(roof,wall);
    const [a,b]=point(...across),[c,d]=point(...along),det=a*d-b*c;
    if(Math.abs(det)<.04)return;
@@ -184,8 +195,9 @@ export function createViewer(host){
    clip.append(make('polygon',{points:outline}));
    if(!openingDefs){openingDefs=make('defs');svg.append(openingDefs);}
    openingDefs.append(clip);
-   const layers=make('g',{'data-opening-fill':opening.kind,'pointer-events':'none','clip-path':'url(#'+id+')'});
-   layers.append(make('polygon',{points:outline,fill:'#385765'}));
+   const infill=opening.kind==='Infill';
+   const layers=make('g',{'data-opening-fill':opening.kind,'pointer-events':infill?'visiblePainted':'none','clip-path':'url(#'+id+')'});
+   layers.append(make('polygon',{points:outline,fill:infill?'#75462d':'#385765'}));
    const faces=facets.map(({points,color})=>({
     z:points.reduce((sum,p)=>sum+depth(p.x,p.y,p.z),0)/points.length,
     points:points.map(p=>screen(point(p.x,p.y,p.z))).join(' '),fill:color
@@ -220,6 +232,7 @@ export function createViewer(host){
    }
   }
   for(const row of wallLayout.rows){
+   const settings=row.settings||row.panelSettings||wallLayout.settings;
    const peak=(v,c)=>Math.max(v,c.topLeft,c.topRight);
    const heightFeet=(row.masonryCells||[]).reduce(peak,row.cells.reduce(peak,0))||row.height;
    const z=depth((row.a.x+row.b.x)/2,(heightFeet+(row.baseHeight||0))*FT/2,-(row.a.y+row.b.y)/2);
@@ -227,7 +240,7 @@ export function createViewer(host){
    function drawCell(cell,panel,stone){
     const corners=wallCellCorners(cell);
     const points=corners.map(([x,z])=>{const p=wallPoint(row,x,z);return screen(point(p.x,p.y,p.z))});
-    const attrs={'data-wall-cell':'true','data-wall-id':row.id,points:points.join(' '),fill:wallLayout.settings.show?wallLayout.settings.color:'#6f8f9a'};
+    const attrs={'data-wall-cell':'true','data-wall-id':row.id,points:points.join(' '),fill:settings.show?settings.color:'#6f8f9a'};
     if(stone){attrs.fill=stone;attrs['data-finish']='masonry';}
     if(panel)attrs['data-strip-center']=String((panel.startFeet+panel.endFeet)/2);
     svg.append(make('polygon',attrs));
@@ -236,11 +249,11 @@ export function createViewer(host){
     const stone=masonryFill(row);
     for(const cell of row.masonryCells)drawCell(cell,null,stone);
    }
-   if(wallLayout.settings.show){
+   if(settings.show){
     for(const panel of row.panels)for(const cell of panel.cells)drawCell(cell,panel);
     const dx=row.b.x-row.a.x,dz=row.a.y-row.b.y,span=Math.hypot(dx,dz)||1;
-    const formed=drawMesh(row,model.wall,wallLayout.settings.color,wallLayout.settings.width,dx/span,dz/span,section=>wallPanelSurface(row,section,row.outward||model.winding.get(row.id)||1));
-    const batten=formed&&wallLayout.settings.profileId==='board-batten';
+    const formed=drawMesh(row,model.wallSections.get(row),settings.color,settings.width,dx/span,dz/span,section=>wallPanelSurface(row,section,row.outward||model.winding.get(row.id)||1));
+    const batten=formed&&settings.profileId==='board-batten';
     if(!formed||batten)for(const seam of wallPanelSeams(row)){
      const pts=[seam.bottom,seam.top].map(z=>{const p=wallPoint(row,seam.station,z);return screen(point(p.x,p.y,p.z))});
      svg.append(make('polyline',{'data-wall-seam':'true',points:pts.join(' '),fill:'none',stroke:batten?'#213b49':'#d2e8ee','stroke-opacity':batten?.48:1,'stroke-width':1,'pointer-events':'none'}));
@@ -274,9 +287,12 @@ export function createViewer(host){
    }
    // From above the roof pitch, the upper overhang hides everything below it.
    const upper=upperRoofs.has(row.face.id) && view.tilt>row.face.pitch/12;
-   jobs.push({depth:upper ? -Infinity : z,draw:()=>{svg.append(make('polygon',{points:shape.map(p=>screen([p.x,p.y])).join(' '),'data-roof-id':row.face.id,fill:state.settings.color,stroke:'#d5f2ff','stroke-width':2}));const angle=row.face.bearing*Math.PI/180;
-   const formed=showPanels&&row.panels.length&&drawMesh(row,model.roof,state.settings.color,state.settings.width,Math.cos(angle),Math.sin(angle),section=>roofPanelSurface(row,section,state.settings.width,triangulatePanelFace(row.uv)),Math.sin(angle),-row.face.pitch/12,-Math.cos(angle));
-   if(showPanels&&!formed)for(const panel of row.panels)svg.append(make('polyline',{points:[...panel.polygon,panel.polygon[0]].map(p=>screen(point(p.x,data.height(p)+.03,-p.y))).join(' '),fill:'none',stroke:'#c5e3e9','stroke-width':.8,'pointer-events':'none'}));
+   const plain=plainRoofColor(row.face);
+   jobs.push({depth:upper ? -Infinity : z,draw:()=>{
+   svg.append(make('polygon',{points:shape.map(p=>screen([p.x,p.y])).join(' '),'data-roof-id':row.face.id,fill:plain||state.settings.color,stroke:'#d5f2ff','stroke-width':2}));
+   const angle=row.face.bearing*Math.PI/180;
+   const formed=!plain&&showPanels&&row.panels.length&&drawMesh(row,model.roof,state.settings.color,state.settings.width,Math.cos(angle),Math.sin(angle),section=>roofPanelSurface(row,section,state.settings.width,triangulatePanelFace(row.uv)),Math.sin(angle),-row.face.pitch/12,-Math.cos(angle));
+   if(!plain&&showPanels&&!formed)for(const panel of row.panels)svg.append(make('polyline',{points:[...panel.polygon,panel.polygon[0]].map(p=>screen(point(p.x,data.height(p)+.03,-p.y))).join(' '),fill:'none',stroke:'#c5e3e9','stroke-width':.8,'pointer-events':'none'}));
    drawTrim(model.roofTrim.get(row.face.id));}
   });}
   for(const cap of chimneyGroups(state))for(const face of cap.surfaces){

@@ -1,5 +1,15 @@
 # Release record
 
+## Separate roof coverings and wall profiles
+
+R3 calculation change. Use **Roof & wall materials** in Live Takeoff to specify membrane and deck surfaces, reference walls or an individual cladding profile, gauge, width, pan and finish. Non-panel surfaces remain visible in the model. Metal roof area and cuts exclude membrane and deck. Wall cuts and schedules use each wall's coverage. The optional price calculator still uses a common wall rate.
+
+**Compatibility.** Format 16 reads editable files from versions 2 through 15. Use the updated planner for new files. Both the planner and shared viewer include these changes.
+
+**PASS.** Thirteen automated suites, including mixed materials, cut and trim calculations and project round trips, plus local PDF fixture checks. **NOT VERIFIED** at commit time on the new hosted build or in the field.
+
+**Rollback.** Restore all changed modules, report scripts, tests, release notes and both HTML viewers together from 0ab578ef2863de8b6ba7464fddfec57100660a14. Keep a copy of format 16 projects for the updated reader.
+
 ## Show fitted trim before pricing — December 21, 2026
 
 R3 follow-up. Unpriced casing, fascia and other applied trim now show their fitted quantities immediately. An older quote that already charges for measured edges retains its prior basis. No project format change.

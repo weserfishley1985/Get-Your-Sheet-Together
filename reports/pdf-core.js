@@ -26,7 +26,11 @@ async function buildProjectFile(input,mode,includePlans,progress){
  const trim=use('roof-trim').roofTrimLayout(state);
  const quote=mode==='cuts'?null:quoteTotals(state,summary,edges);
  const title=state.quote.projectName.trim()||'Roof project';
- if(!total)throw new Error('Add roof or wall panels before creating the report.');
+ const referenceType=r=>r.face.covering==='membrane'?'Membrane':r.face.covering==='deck'?'Deck':'';
+ const reference=summary.rows.filter(referenceType);
+ const wood=o=>o.kind==='Infill'||o.kind==='Wood';
+ const woodCount=layout.rows.reduce((n,r)=>n+r.openings.filter(wood).length,0);
+ if(!total&&!reference.length&&!woodCount)throw new Error('Add roof or wall panels before creating the report.');
  progress('Preparing the report…');
  const lib=await loadWriter();
  const doc=await lib.PDFDocument.create();
@@ -112,7 +116,38 @@ async function buildProjectFile(input,mode,includePlans,progress){
   txt(name,40,58,25,{bold:true,maxWidth:530});
   return sheet;
  }
- const ctx={page,txt,rect,line,polygon,wrap,feet,num,C};
+ // Group actual order blanks by product, never by a project's default wall width.
+ const {getPanelProfile,selectedPan}=use('panel-catalog');
+ const products=new Map(),byWall=new Map();
+ for(const r of layout.rows){
+  const s=r.settings||layout.settings;
+  const profile=getPanelProfile(s.profileId,'wall');
+  const name=profile?.name||s.panelType||wall.name;
+  const pan=selectedPan(profile,s.width,s.panStyle)?.label||'';
+  const finish=s.colorName&&s.colorName!=='Custom color'?s.colorName:s.color;
+  const key=JSON.stringify([s.profileId,name,s.width,s.gauge,pan,finish,s.color]);
+  const product=products.get(key)||{name,pan,finish,color:s.color,gauge:s.gauge,settings:s,qty:0,lf:0,area:0,net:0};
+  if(r.panels.length){
+   if(!products.has(key)){product.code='TYPE '+(products.size+1);products.set(key,product);}
+   const length=r.panels.reduce((n,p)=>n+p.length,0);
+   product.qty+=r.panels.length;
+   product.lf+=length;product.area+=length*s.width/12;product.net+=r.area;
+  }
+  byWall.set(r,{...product,settings:s});
+ }
+ const wallSpec=r=>byWall.get(r);
+ const mixed=products.size>1;
+ const referenceGroups=['Membrane','Deck'].map(name=>{
+  const rows=reference.filter(r=>referenceType(r)===name);
+  return {name,count:rows.length,area:rows.reduce((sum,r)=>sum+r.surface,0)/FT**2};
+ }).filter(g=>g.count);
+ const referenceText=referenceGroups.map(g=>g.name+' '+num(g.area)+' sq ft').join('   /   ');
+ const metalArea=reference.length?summary.rows.reduce((sum,r)=>sum+(referenceType(r)?0:r.surface),0)/FT**2:summary.surface;
+ const exclusions=[
+  referenceText&&referenceText+' (reference only)',
+  woodCount&&'Wood infill excluded from metal siding'
+ ].filter(Boolean).join('   /   ');
+ const ctx={page,txt,rect,line,polygon,wrap,feet,num,C,wallSpec,wood};
  const tag=(text,x,y)=>txt(text,x,y,9,{bold:true,color:C.teal});
  const body=(text,x,y,maxWidth=530)=>txt(text,x,y,10,{maxWidth,color:C.ink});
  function row(y,values,widths,{head=false,shade=false,h=21,right=[],emphasis=[],strong=[]}={}){
@@ -143,7 +178,7 @@ async function buildProjectFile(input,mode,includePlans,progress){
   txt(brief,40,94,11,{color:C.muted,maxWidth:360});
   txt(date,572,94,10,{align:'right',color:C.muted});
   if(images.length)imageAt(images[0],40,120,532,280);
-  else if(summary.count)drawPlan(40,120,532,280,false);
+  else if(summary.rows.length)drawPlan(40,120,532,280,false);
   else{
    rect(40,120,532,280,C.faint);
    txt(wall.qty+' wall panels',306,210,26,{align:'center',bold:true});
@@ -155,16 +190,24 @@ async function buildProjectFile(input,mode,includePlans,progress){
    txt(label,x,415,8.8,{color:C.cyan,bold:true});txt(num(n,0),x,432,23,{color:C.white,bold:true});
    if(i)line(x-16,414,x-16,457,'#31566a');
   });
+  if(exclusions)txt(exclusions,40,479,9.2,{color:C.teal,bold:true,maxWidth:530});
   let y=497;
-  for(const s of [roof,wall]){
+  const coverMaterials=[...(roof.qty?[roof]:[]),...products.values()];
+  const compact=coverMaterials.length>2;
+  const show=coverMaterials.length>3?coverMaterials.slice(0,2):coverMaterials;
+  for(const s of show){
    if(!s.qty)continue;
-   rect(40,y,5,41,s.color||C.teal);
-   tag(s.kind==='wall'?'WALLS':'ROOF',57,y+2);
-   txt(material(s),125,y,12,{bold:true,maxWidth:443});
+   rect(40,y,5,compact?29:41,s.color||C.teal);
+   tag(s===roof?'ROOF':mixed?s.code:'WALLS',57,y+2);
+   txt(material(s),125,y,compact?10.5:12,{bold:true,maxWidth:443});
    const swatch=s.finish==='Custom color'?'Custom '+s.color:s.finish||s.color;
-   txt(s.settings.width+'" coverage'+(s.settings.offsetInches?'   /   Shift '+s.settings.offsetInches+'"':'')+'   /   '+swatch+'   /   '+num(totalFeet(s),1)+' linear ft',125,y+21,10.5,{color:C.muted,maxWidth:445});
-   y+=57;
+   const order=s===roof?totalFeet(s):s.lf;
+   const qty=mixed?s.qty+' panels   /   '+num(s===roof?summary.orderArea:s.area)+' sq ft blanks   /   ':'';
+   txt(s.settings.width+'" coverage   /   '+qty+num(order,1)+' linear ft   /   '+(swatch||'')+(!mixed&&s.settings.offsetInches?'   /   Shift '+s.settings.offsetInches+'"':''),125,y+(compact?15:21),compact?9.4:10.5,{color:C.muted,maxWidth:445});
+   y+=compact?37:57;
   }
+  if(show.length<coverMaterials.length)body((coverMaterials.length-show.length)+' additional wall products. See the material list for details.',40,y);
+  if(!total)body('No metal panels on the listed surfaces.',40,y);
   line(40,616,572,616);
   tag('PROJECT GUIDE',40,631);
   if(quote.rows.length)txt('Estimate total   '+money(quote.total),572,629,11,{bold:true,align:'right',color:C.teal,maxWidth:330});
@@ -185,11 +228,12 @@ async function buildProjectFile(input,mode,includePlans,progress){
   y=row(y,['Material','Surface (sq ft)','Blanks (sq ft)','Longest blank'],w,{head:true,right,h:24});
   for(const [i,s] of [roof,wall].entries()){
    const lengths=s.surfaces.flatMap(r=>r.groups.map(g=>g.inches/12));
-   y=row(y,[i?'Net siding':'Sloped roof',num(i?layout.area:summary.surface),num(i?layout.orderArea:summary.orderArea),feet(lengths.reduce((m,v)=>Math.max(m,v),0))],w,{right,shade:i===0,h:26});
+   y=row(y,[i?'Net siding':reference.length?'Metal roof':'Sloped roof',num(i?layout.area:metalArea),num(i?layout.orderArea:summary.orderArea),feet(lengths.reduce((m,v)=>Math.max(m,v),0))],w,{right,shade:i===0,h:26});
   }
+  for(const g of referenceGroups)y=row(y,[g.name+' (reference)',num(g.area),'Excluded','-'],w,{right,h:21});
   line(40,y,572,y);
-  y=wrap((layout.masonryArea?num(layout.masonryArea,1)+' sq ft of masonry excluded. ':'')+'Net siding excludes openings. Blanks start at the floor or above masonry. Roof blanks include slope and end allowance.',40,y+14,532,10.2,{color:C.muted});
-  y=wrap('Model views are illustrative. Surface colors vary with lighting, and the drawings govern details omitted from the 3D model.',40,y+12,532,10.2,{color:C.muted});
+  y=wrap((woodCount?'Wood infill excluded. ':'')+(layout.masonryArea?num(layout.masonryArea,1)+' sq ft of masonry excluded. ':'')+'Net siding excludes openings. Roof blanks include slope and end allowance.',40,y+10,532,10,{color:C.muted});
+  y=wrap('Model views are illustrative. Surface colors vary with lighting, and the drawings govern details omitted from the 3D model.',40,y+7,532,10,{color:C.muted});
   const warnings=[summary.oversize?summary.oversize+' roof panels':'',layout.oversize?layout.oversize+' wall panels':''].filter(Boolean);
   if(warnings.length)wrap(warnings.join(' and ')+' exceed the current length limits. Review before ordering.',40,y+10,532,10,{color:C.alert,bold:true});
  }
@@ -204,7 +248,7 @@ async function buildProjectFile(input,mode,includePlans,progress){
   const rows=summary.rows.map((r,i)=>({r,i})).sort((a,b)=>b.r.flat-a.r.flat);
   for(const {r,i} of rows){
    const points=r.points.map(xy);
-   polygon(points,r.face.independent?'#c8e8e3':'#c9dce6',C.navy,.9);
+   polygon(points,referenceType(r)?(r.face.covering==='deck'?'#e4c79d':'#d0d4db'):r.face.independent?'#c8e8e3':'#c9dce6',C.navy,.9);
    for(const p of r.panels)polygon(p.polygon.map(xy),null,r.face.independent?'#6caaa3':'#86aabd',.42);
    polygon(points,null,C.navy,.9);
   }
@@ -222,22 +266,60 @@ async function buildProjectFile(input,mode,includePlans,progress){
   page('Roof layout','Roof plan and dimensions');
   drawPlan(40,102,532,307);
   txt('Plan view   /   Panel runs shown by line direction   /   Dimensions in feet and inches'+(schedule.chimneys?'   /   Orange = chimney':''),40,418,9.4,{color:C.muted});
-  let y=446;
+  if(reference.length)txt('Reference only   /   Gray = membrane    /    Tan = deck    /    No metal panels on these areas',40,430,9.4,{color:C.teal,bold:true});
+  let y=reference.length?451:446;
   const widths=[26,162,73,69,61,86,55],right=[2,3,4,5,6];
   const head=()=>row(y,['ID','Roof plane','Across','Run','Pitch','Area (sq ft)','Qty'],widths,{head:true,right});
   y=head();
   for(const [i,r] of summary.rows.entries()){
    if(y>694){page('Roof layout','Roof dimensions, continued');y=102;y=head();}
    const span=k=>(Math.max(...r.uv.map(v=>v[k]))-Math.min(...r.uv.map(v=>v[k])))/FT;
-   y=row(y,[i+1,r.face.name,feet(span('x')),feet(span('y')),r.face.pitch+'/12',num(r.surface/FT**2),r.panels.length],widths,{shade:i%2===0,right,strong:[0,6]});
+   y=row(y,[i+1,referenceType(r)?referenceType(r)+' / '+r.face.name:r.face.name,feet(span('x')),feet(span('y')),r.face.pitch+'/12',num(r.surface/FT**2),r.panels.length],widths,{shade:i%2===0,right,strong:[0,6]});
   }
-  if(y>643){page('Roof layout','Roof totals');y=102;}
+  if(y>(reference.length?622:643)){page('Roof layout','Roof totals');y=102;}
   line(40,y,572,y);
-  txt('Plan area  '+num(summary.flat)+' sq ft     /     Sloped area  '+num(summary.surface)+' sq ft     /     '+num(summary.surface/100,2)+' squares',40,y+12,10.6,{bold:true,maxWidth:531});
+  txt((reference.length?'All planes   /   Plan area  ':'Plan area  ')+num(summary.flat)+' sq ft     /     Sloped area  '+num(summary.surface)+' sq ft     /     '+num(summary.surface/100,2)+' squares',40,y+12,10.6,{bold:true,maxWidth:531});
+  if(reference.length){
+   txt('Metal roof '+num(metalArea)+' sq ft   /   '+referenceText+' (reference only)',40,y+30,10,{bold:true,color:C.teal,maxWidth:531});
+   y+=17;
+  }
   wrap('Across and run are horizontal spans across and along the slope. Area follows the pitch. Lower planes that extend under another roof are counted in full.',40,y+34,530,10,{color:C.muted});
  }
 
+ function mixedMaterials(){
+  if(!mixed&&!exclusions)return;
+  page('Material quantities','Metal panels and exclusions');
+  let y=102;
+  const space=height=>{if(y+height>727){page('Material quantities','Material quantities, continued');y=102;}};
+  tag('ROOF   /   SLOPED AREA',40,y);y+=18;
+  const widths=[189,85,100,70,88],right=[1,2,3,4];
+  y=row(y,['Surface','Planes','Area (sq ft)','Panels','Blanks (sq ft)'],widths,{head:true,right});
+  y=row(y,['Metal roof',summary.rows.length-reference.length,num(metalArea),roof.qty,num(summary.orderArea)],widths,{right,shade:true});
+  for(const g of referenceGroups)y=row(y,[g.name+' (reference only)',g.count,num(g.area),0,'Excluded'],widths,{right});
+  y=row(y,['All roof surfaces',summary.rows.length,num(summary.surface),roof.qty,num(summary.orderArea)],widths,{right,strong:[0,1,2,3,4]})+12;
+  if(reference.length)y=wrap('The roof plan includes reference surfaces. Only metal roof planes contribute panel blanks and roof panel prices.',40,y,532,10,{color:C.muted})+10;
+  if(products.size){
+   const head=()=>{
+    tag('METAL SIDING   /   ORDER BY PRODUCT',40,y);y+=18;
+    y=row(y,['Wall product','Panels','Linear ft','Net sq ft','Blanks (sq ft)'],widths,{head:true,right});
+   };
+   head();
+   for(const [i,p] of [...products.values()].entries()){
+    if(y>652){space(78);head();}
+    y=row(y,[p.code+'  /  '+p.name,p.qty,num(p.lf),num(p.net),num(p.area)],widths,{right,shade:i%2===0,strong:[1,4]});
+    txt([p.settings.width+'" coverage',p.gauge,p.finish,p.pan].filter(Boolean).join('   /   '),47,y+4,9.2,{color:C.muted,maxWidth:518});
+    y+=21;
+   }
+   space(41);line(40,y,572,y);
+   y=row(y,['All metal siding',wall.qty,num(totalFeet(wall)),num(layout.area),num(layout.orderArea)],widths,{right,strong:[0,1,2,3,4],h:25})+16;
+  }
+  space(109);
+  if(woodCount)y=wrap('Wood infill   /   '+woodCount+' tongue-and-groove '+(woodCount===1?'section is':'sections are')+' excluded from net metal siding. Check the cutouts on each affected elevation. Panels crossing a cutout use full order blanks.',40,y,532,10,{color:C.muted})+10;
+  if(layout.masonryArea)y=wrap(num(layout.masonryArea)+' sq ft of masonry excluded from net siding.',40,y,532,10,{color:C.muted})+10;
+  wrap('Verify finishes, field cuts and order lengths with the fabricator before ordering.',40,y,532,10,{bold:true,color:C.teal});
+ }
  function drawOrders(){
+  mixedMaterials();
   if(!roof.qty)return;
   const widths=[180,82,83,56,46,85],right=[2,3,4];
   function start(){
@@ -298,9 +380,11 @@ async function buildProjectFile(input,mode,includePlans,progress){
    const head=()=>{y=row(y,['Wall','Qty','Net sq ft','Blank sq ft','Linear ft'],widths,{head:true,right});};
    head();
    for(const [i,r] of layout.rows.entries()){
+    if(r.settings?.reference)continue;
     if(y>694){space(50);head();}
     const lf=r.panels.reduce((n,p)=>n+p.length,0);
-    y=row(y,[r.name,r.count,num(r.area),num(lf*wall.settings.width/12),num(lf)],widths,{right,shade:i%2===0});
+    const product=wallSpec(r);
+    y=row(y,[mixed&&r.count?product.code+' / '+r.name:r.name,r.count,num(r.area),num(lf*product.settings.width/12),num(lf)],widths,{right,shade:i%2===0});
    }
    space(30);line(40,y,572,y);y=row(y,['All walls',wall.qty,num(layout.area),num(layout.orderArea),num(totalFeet(wall))],widths,{right,strong:[0,1,2,3,4],h:24})+16;
   }
@@ -353,7 +437,7 @@ async function buildProjectFile(input,mode,includePlans,progress){
    for(const p of r.panels){
     const rows=[];
     for(const c of p.cutouts){
-     rows.push([c.kind,inch(c.xInches),inch(c.xInches+c.widthInches),inch(c.yInches),inch(c.headLeftInches),inch(c.headRightInches)]);
+     rows.push([wood(c)?'Wood infill':c.kind,inch(c.xInches),inch(c.xInches+c.widthInches),inch(c.yInches),inch(c.headLeftInches),inch(c.headRightInches)]);
     }
     if(!rows.length)rows.push(['None','-','-','-','-','-']);
     groups.push({p,rows});
@@ -386,11 +470,13 @@ async function buildProjectFile(input,mode,includePlans,progress){
     const first=list[0].p.stripNumber,last=list.at(-1).p.stripNumber;
     tag((first===last?'STRIP '+first:'STRIPS '+first+'-'+last)+'    /    ALL DIMENSIONS IN INCHES'+(list[0].p.gridStartFeet<0?'    /    TRIM '+inch(-12*list[0].p.gridStartFeet)+' LEFT OF #1':''),40,101);
     txt('Sheet '+(i+1)+' of '+layouts.length,572,101,9,{align:'right',color:C.muted});
-    wrap(r.finish?.height?'Siding starts at the top of masonry, '+feet(r.finish.height)+' above the floor. Measure all heights from this base and X offsets from the left edge of the strip.':r.infill?'Start at the low corner of each strip. Top and base heights at left and right are measured from that corner. Check the sloped lower cut and flashing clearance on site.':'Measure from the lower left of each installed strip. X is the offset from the left edge. Sill and head are heights above the base. L and R identify the two ends of the strip or opening.',40,119,532,9.6,{color:C.muted});
+    const spec=wallSpec(r);
+    txt([spec.name,spec.settings.width+'" coverage',spec.gauge,spec.finish,spec.pan].filter(Boolean).join('   /   '),40,115,9.3,{bold:true,color:C.teal,maxWidth:532});
+    wrap(r.finish?.height?'Siding starts at the top of masonry, '+feet(r.finish.height)+' above the floor. Measure all heights from this base and X offsets from the left edge of the strip.':r.infill?'Start at the low corner of each strip. Top and base heights at left and right are measured from that corner. Check the sloped lower cut and flashing clearance on site.':'Measure from the lower left of each installed strip. X is the offset from the left edge. Sill and head are heights above the base. L and R identify the two ends of the strip or opening.',40,129,532,9,{color:C.muted});
     const widths=[39,44,57,57,87,44,44,44,58,58],right=[1,2,3,5,6,7,8,9];
-    const lineHeight=Math.min(20,518/list.reduce((sum,g)=>sum+g.rows.length,0));
-    const fields=r.infill?['Cut','X left','X right','Low','Base L','Base R']:['Opening','X left','X right','Sill','Head L','Head R'];
-    let y=row(154,['Strip','Width','Top L','Top R',...fields],widths,{head:true,right,h:20});
+    const lineHeight=Math.min(20,505/list.reduce((sum,g)=>sum+g.rows.length,0));
+    const fields=r.infill?['Cut','X left','X right','Low','Base L','Base R']:[r.openings.some(wood)?'Cut':'Opening','X left','X right','Sill','Head L','Head R'];
+    let y=row(163,['Strip','Width','Top L','Top R',...fields],widths,{head:true,right,h:20});
     for(const [j,g] of list.entries()){
      const p=g.p,left=inch(p.profilePoints[0].y),rightTop=inch(p.profilePoints.at(-1).y);
      for(const [index,values] of g.rows.entries()){
@@ -399,7 +485,7 @@ async function buildProjectFile(input,mode,includePlans,progress){
      }
     }
     line(40,y,572,y);
-    wrap('Top heights describe the fitted panel. Use the wall elevation for order lengths. Verify each opening, profile change and angled cut on site before cutting.',40,y+9,530,9.2,{color:C.muted});
+    wrap((r.openings.some(wood)?'Wood infill is excluded from metal siding. ':'')+'Top heights describe the fitted panel. Use the wall elevation for order lengths. Verify each opening, profile change and angled cut on site before cutting.',40,y+9,530,9.2,{color:C.muted});
    }
   }
  }
@@ -468,6 +554,7 @@ async function buildProjectFile(input,mode,includePlans,progress){
    }
    y+=12;
   }
+  if(exclusions)messages('METAL PANEL EXCLUSIONS',linesFor(exclusions,531,10,false),C.muted);
   messages('PRICING CHECKS',notices.flatMap(n=>linesFor(n,531,10,false)),C.alert);
   messages('NOTES',linesFor(state.quote.notes,531,10,false),C.ink);
  }
@@ -479,7 +566,7 @@ async function buildProjectFile(input,mode,includePlans,progress){
  }
  if(mode==='cuts'){
   drawOrders();
-  if(wall.qty||layout.masonryArea)drawWallPages(ctx,schedule);
+  if(wall.qty||layout.masonryArea||woodCount)drawWallPages(ctx,schedule);
   if(wall.qty)drawStripDetails();
   if(trim.segments.length)drawTrimCuts();
  }else{
@@ -490,7 +577,7 @@ async function buildProjectFile(input,mode,includePlans,progress){
   if(opt.measurements)section('Roof plan',roofPlan);
   if(opt.material){
    section('Order quantities',()=>{drawOrders();drawNotes();});
-   if(wall.qty||layout.masonryArea)section('Wall elevations',()=>drawWallPages(ctx,schedule));
+   if(wall.qty||layout.masonryArea||woodCount)section('Wall elevations',()=>drawWallPages(ctx,schedule));
    if(wall.qty&&opt.panels)section('Strip details',drawStripDetails);
    if(trim.segments.length)section('Trim cuts',drawTrimCuts);
   }

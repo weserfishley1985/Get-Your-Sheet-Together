@@ -80,6 +80,7 @@ export function setupWallPanelControls({getState,checkpoint,render,showDialog,vi
     line.textContent=text;
     group.append(line);
    };
+   if(row.settings)note((getPanelProfile(row.settings.profileId,'wall')?.name||row.settings.panelType||'Wall panel')+' · '+row.settings.width+'″');
    const lengths=new Map();
    for(const panel of row.panels){
     if(!lengths.has(panel.length))lengths.set(panel.length,{count:0,over:panel.oversize});

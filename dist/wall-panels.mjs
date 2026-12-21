@@ -91,8 +91,9 @@ function openingCuts(opening,start,installedWidthInches,profile){
 const cellArea=cells=>cells.reduce((sum,c)=>sum+(c.right-c.left)*(c.top-c.bottom),0);
 
 export function wallPanelLayout(state){
- const settings={...wallPanelDefaults,...state.wallPanels},rows=[];
+ const defaults={...wallPanelDefaults,...state.wallPanels},rows=[];
  for(const [index,wall] of [...getWalls(state),...gableInfills(state)].entries()){
+  const settings=wall.panelSettings?{...wallPanelDefaults,...wall.panelSettings}:defaults;
   const {a,b,widthFeet}=wall;
   if(widthFeet<=0||wallBlankHeight(wall,0,widthFeet)<=0)continue;
   const unfit=new Set();
@@ -105,7 +106,7 @@ export function wallPanelLayout(state){
   const coverage=settings.width/12,lead=panelLead(settings)/12,total=Math.ceil((widthFeet+lead)/coverage-1e-7),panels=[];
   if(total>12000)throw Error('Wall is too long for the selected coverage.');
   const at=x=>({x:a.x+(b.x-a.x)*x/widthFeet,y:a.y+(b.y-a.y)*x/widthFeet});
-  for(let i=0;cells.length&&i<total;i++){
+  for(let i=0;!settings.reference&&cells.length&&i<total;i++){
    const gridStartFeet=i*coverage-lead,start=Math.max(0,gridStartFeet),end=Math.min(widthFeet,(i+1)*coverage-lead);
    const strip=wallFinishCells(wall,start,end).siding;
    if(!strip.length)continue;
@@ -131,11 +132,11 @@ export function wallPanelLayout(state){
     ...(base?{baseHeightFeet:base}:{}),cells:strip});
   }
   standardizePanelLengths(panels,{enabled:state.settings?.groupPanelLengths===true,maxLengthFeet:settings.maxLength});
-  rows.push({...wall,edge:index+1,cutReview:profileNeedsReview||unfit.size>0,panels,count:panels.length,length:panels.reduce((n,p)=>Math.max(n,p.length),0),
-   area:cellArea(cells),cells,masonryCells,masonryArea:cellArea(masonryCells)});
+  rows.push({...wall,settings,edge:index+1,cutReview:profileNeedsReview||unfit.size>0,panels,count:panels.length,length:panels.reduce((n,p)=>Math.max(n,p.length),0),
+   area:settings.reference?0:cellArea(cells),cells,masonryCells,masonryArea:cellArea(masonryCells)});
  }
- return {settings,rows,count:rows.reduce((n,r)=>n+r.count,0),area:rows.reduce((n,r)=>n+r.area,0),
+ return {settings:defaults,rows,count:rows.reduce((n,r)=>n+r.count,0),area:rows.reduce((n,r)=>n+r.area,0),
   masonryArea:rows.reduce((n,r)=>n+r.masonryArea,0),
-  orderArea:rows.reduce((n,r)=>n+r.panels.reduce((sum,p)=>sum+p.length*settings.width/12,0),0),
+  orderArea:rows.reduce((n,r)=>n+r.panels.reduce((sum,p)=>sum+p.length*r.settings.width/12,0),0),
   oversize:rows.reduce((n,r)=>n+r.panels.filter(p=>p.oversize).length,0)};
 }

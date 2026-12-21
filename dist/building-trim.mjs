@@ -105,7 +105,7 @@ function addCaps(state,settings,parts,warnings){
 function casingFrames(wall,casing){
  const eps=1e-6,banks=[],order=new Map(wall.openings.map((o,i)=>[o,i]));
  const level=o=>o.kind==='Window'&&(o.endHeight===undefined||o.height===o.endHeight);
- for(const o of [...wall.openings].sort((a,b)=>a.offset-b.offset)){
+ for(const o of wall.openings.filter(o=>o.kind!=='Infill').sort((a,b)=>a.offset-b.offset)){
   const bank=level(o)&&banks.find(b=>{
    const first=b.members[0],gap=o.offset-b.right;
    return level(first)&&gap>=-eps&&gap<2*casing-eps&&
@@ -136,13 +136,14 @@ function casingFrames(wall,casing){
  });
 }
 function addCasing(state,settings,parts,warnings){
- const casing=settings.casingWidth/12,clearance=panelLift(state.wallPanels,'wall'),orientation=new Map();
+ const casing=settings.casingWidth/12,orientation=new Map();
  const buildings=state.building?.parts||(state.building?.footprint?[state.building]:[]);
  buildings.forEach((part,i)=>{
   const sign=winding(part.footprint.map(p=>({x:p.lng,y:p.lat})));
   part.footprint.forEach((_,j)=>orientation.set((part.id||'building-'+i)+':'+j,sign));
  });
  for(const wall of getWalls(state)){
+  const clearance=panelLift(wall.panelSettings||state.wallPanels,'wall');
   const len=wall.widthFeet*FT,ux=(wall.b.x-wall.a.x)/len,uy=(wall.b.y-wall.a.y)/len,sign=orientation.get(wall.id)||1;
   const point=(station,height)=>({x:wall.a.x+ux*station*FT+sign*uy*clearance,y:wall.a.y+uy*station*FT-sign*ux*clearance,z:height*FT});
   const banks=casingFrames(wall,casing),frames=banks.map(b=>b.frame);

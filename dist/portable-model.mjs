@@ -91,6 +91,10 @@ function modelSnapshot(source) {
 
   const wallFinishes=(p.wallFinishes||[]).map(f=>({...f,wallId:wallIds.get(f.wallId)}));
   const {settings,wallPanels,trim,materials} = p;
+  if(wallPanels.overrides)wallPanels.overrides=wallPanels.overrides.map(v=>({
+    ...v,wallId:wallIds.get(v.wallId),...(v.gauge?{gauge:label(v.gauge,'Unspecified')}:{}),
+    ...(v.colorName?{colorName:label(v.colorName,'Custom color')}:{})
+  }));
   for (const option of [settings,wallPanels,trim]) {
     if (typeof option.color !== 'string') throw Error('Invalid color in embedded model.');
   }
@@ -124,7 +128,7 @@ export function readPortableModel(raw) {
     checkSize(raw);
     raw = JSON.parse(raw);
   } else if (raw && typeof raw==='object') checkSize(JSON.stringify(raw));
-  if (![11,12,13,14,PROJECT_VERSION].includes(raw?.version)) throw Error('Unsupported embedded model version.');
+  if (![11,12,13,14,15,PROJECT_VERSION].includes(raw?.version)) throw Error('Unsupported embedded model version.');
   // Reapply the same allowlist even if a third party supplied the attachment.
   return portableModel(raw);
 }
