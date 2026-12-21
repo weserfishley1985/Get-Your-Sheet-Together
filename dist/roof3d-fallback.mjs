@@ -1,3 +1,4 @@
+import {panelBasis} from './panel-position.mjs';
 import {getPanelProfile} from './panel-catalog.mjs';
 import {panelSection,roofPanelSurface,wallPanelSurface,triangulatePanelFace} from './panel-surfaces.mjs';
 import {FT,planeData,project} from './geometry.mjs';
@@ -16,7 +17,7 @@ let viewerCount=0;
 export function createViewer(host){
  const tileId='masonry-'+(++viewerCount);
  const homeAngle=Math.PI+.58,homeTilt=.46;
- let state,summary,showPanels,drag,down,moved=false,focusMode=false,anchor=null,view={target:{x:0,y:0,z:0},radius:40,theta:homeAngle,phi:.9,zoom:1,tilt:homeTilt};
+ let state,summary,showPanels,beginShift,drag,down,moved=false,focusMode=false,anchor=null,view={target:{x:0,y:0,z:0},radius:40,theta:homeAngle,phi:.9,zoom:1,tilt:homeTilt};
  const projected=(x,y,z)=>{const c=Math.cos(view.theta),s=Math.sin(view.theta),rx=z*s-x*c,depth=x*s+z*c;return {x:rx,y:-depth*view.tilt-y,depth}};
  const point=(x,y,z)=>{const p=projected(x,y,z);return [p.x,p.y]};
  const make=(tag,attrs={},text='')=>{const node=document.createElementNS('http://www.w3.org/2000/svg',tag);for(const [key,value]of Object.entries(attrs))node.setAttribute(key,value);node.textContent=text;return node};
@@ -135,6 +136,23 @@ export function createViewer(host){
    }
   }
   const wallLayout=model.walls;
+  beginShift=event=>{
+   const el=event.target.closest('[data-wall-id],[data-roof-id]');
+   if(!el||el.getAttribute('data-finish')==='masonry')return;
+   const roof=faces.find(f=>f.row.face.id===el.getAttribute('data-roof-id'))?.row.face;
+   const wall=wallLayout.rows.find(w=>w.id===el.getAttribute('data-wall-id'));
+   if(!roof&&!wall)return;
+   const {kind,across,along}=panelBasis(roof,wall);
+   const [a,b]=point(...across),[c,d]=point(...along),det=a*d-b*c;
+   if(Math.abs(det)<.04)return;
+   // Invert the original projection, including CSS scaling, before redraw
+   // replaces the SVG. Motion along a seam contributes no transverse shift.
+   const m=svg.getScreenCTM().inverse(),x0=event.clientX,y0=event.clientY;
+   return {kind,delta(x,y){
+    const dx=x-x0,dy=y-y0;
+    return ((m.a*dx+m.c*dy)*d-(m.b*dx+m.d*dy)*c)/det/scale*12/FT;
+   }};
+  };
   let tileDefs,wallNumber=0,openingDefs,openingNumber=0;
   function drawOpening(opening,outline,facets){
    // Recessed surfaces behind an oblique jamb must stay inside the visible
@@ -295,5 +313,5 @@ export function createViewer(host){
   if(state)redraw();
  }
  function captureViews(){return []}
- return {update,getViewState,setViewState,captureViews,setFocus,resetCamera,zoomBy};
+ return {update,panelDrag:event=>beginShift?.(event),getViewState,setViewState,captureViews,setFocus,resetCamera,zoomBy};
 }

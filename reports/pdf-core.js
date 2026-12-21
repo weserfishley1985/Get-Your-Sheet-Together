@@ -162,7 +162,7 @@ async function buildProjectFile(input,mode,includePlans,progress){
    tag(s.kind==='wall'?'WALLS':'ROOF',57,y+2);
    txt(material(s),125,y,12,{bold:true,maxWidth:443});
    const swatch=s.finish==='Custom color'?'Custom '+s.color:s.finish||s.color;
-   txt(s.settings.width+'" coverage   /   '+swatch+'   /   '+num(totalFeet(s),1)+' linear ft',125,y+21,10.5,{color:C.muted,maxWidth:445});
+   txt(s.settings.width+'" coverage'+(s.settings.offsetInches?'   /   Shift '+s.settings.offsetInches+'"':'')+'   /   '+swatch+'   /   '+num(totalFeet(s),1)+' linear ft',125,y+21,10.5,{color:C.muted,maxWidth:445});
    y+=57;
   }
   line(40,616,572,616);
@@ -242,12 +242,17 @@ async function buildProjectFile(input,mode,includePlans,progress){
   function start(){
    page('Cut list','Roof and canopy panels');
    txt(material(roof),40,105,12,{bold:true,maxWidth:530});
-   body(roof.settings.width+'" coverage    /    '+roof.settings.maxLength+' ft limit    /    '+roof.settings.allowance+'" end allowance    /    '+roof.qty+' total panels',40,127);
+   body(roof.settings.width+'" coverage    /    '+roof.settings.maxLength+' ft limit    /    '+roof.settings.allowance+'" end allowance    /    '+roof.qty+' total panels'+(roof.settings.offsetInches?'   /   Shift '+roof.settings.offsetInches+'"':''),40,127);
    return row(153,['Plane','Panels','Order length','Inches','Qty','Check'],widths,{head:true,right,h:25});
   }
   let y=start(),i=0;
   for(const r of roof.surfaces)for(const g of r.groups){
-   if(y>690)y=start();
+   const showEdges=r.edgeNote&&g===r.groups[0];
+   if(y>(showEdges?670:690))y=start();
+   if(showEdges){
+    txt('Edge strips   /   '+r.edgeNote.replaceAll('″','"'),40,y+3,9.2,{color:C.muted,maxWidth:530});
+    y+=17;
+   }
    const check=g.chimney?(g.oversize?'Over / ':'')+'Chimney '+g.chimney:g.oversize?'Over limit':'Within limit';
    y=row(y,[r.name,g.numbers,feet(g.inches/12),g.inches,g.qty,check],widths,{h:23,shade:i++%2===0,right,strong:[4],emphasis:g.oversize||g.chimney?[5]:[]});
   }
@@ -358,7 +363,7 @@ async function buildProjectFile(input,mode,includePlans,progress){
    for(const [i,list] of layouts.entries()){
     page('Wall cut details',r.name);
     const first=list[0].p.stripNumber,last=list.at(-1).p.stripNumber;
-    tag((first===last?'STRIP '+first:'STRIPS '+first+'-'+last)+'    /    ALL DIMENSIONS IN INCHES',40,101);
+    tag((first===last?'STRIP '+first:'STRIPS '+first+'-'+last)+'    /    ALL DIMENSIONS IN INCHES'+(list[0].p.gridStartFeet<0?'    /    TRIM '+inch(-12*list[0].p.gridStartFeet)+' LEFT OF #1':''),40,101);
     txt('Sheet '+(i+1)+' of '+layouts.length,572,101,9,{align:'right',color:C.muted});
     wrap(r.finish?.height?'Siding starts at the top of masonry, '+feet(r.finish.height)+' above the floor. Measure all heights from this base and X offsets from the left edge of the strip.':r.infill?'Start at the low corner of each strip. Top and base heights at left and right are measured from that corner. Check the sloped lower cut and flashing clearance on site.':'Measure from the lower left of each installed strip. X is the offset from the left edge. Sill and head are heights above the base. L and R identify the two ends of the strip or opening.',40,119,532,9.6,{color:C.muted});
     const widths=[39,44,57,57,87,44,44,44,58,58],right=[1,2,3,5,6,7,8,9];

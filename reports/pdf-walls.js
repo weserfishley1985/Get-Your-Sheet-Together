@@ -5,7 +5,7 @@ function drawWallPages(ctx,schedule) {
  const {wall,layout}=schedule;
  const right={align:'right'},center={align:'center'};
  const label=(s,x,y,opt={})=>txt(s,x,y,8.2,{bold:true,color:C.muted,...opt});
- const material=[wall.name,wall.gauge,wall.settings.width+'" coverage',wall.pan,wall.finish].filter(Boolean).join('   /   ');
+ const material=[wall.name,wall.gauge,wall.settings.width+'" coverage',wall.settings.offsetInches?'Shift '+wall.settings.offsetInches+'"':'',wall.pan,wall.finish].filter(Boolean).join('   /   ');
 
  function elevation(row) {
   const segments=row.profile?.segments?.length?row.profile.segments:

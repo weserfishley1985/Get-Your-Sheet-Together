@@ -1,5 +1,13 @@
 # Release record
 
+## Moving roof and wall panels — December 21, 2026
+
+R3 · Panel grids, formed surfaces, cut sheets, reports and project persistence. In Move panels, a single drag shifts every roof run or every siding run. Opposing slopes retain their relative alignment. Wall shifts follow each wall’s own start. Offsets are optional signed inches in the roof and wall settings in project format 15. Missing values retain existing starts. Shared projects display the saved layout without the editing tools. Trim and building geometry are unchanged.
+
+**PASS in V8.** Main and shared bundle syntax, simulated drag and cancellation, independent groups, fixed area, full stock on both partials, 16″ profiles, wall cutouts, CSV, wall sheets, project and portable model round trips, and existing geometry, pricing, panel and aerial model tests. A 40 ft gable with a 4″ shift uses 31 blanks per slope with 4″ and 12″ edges. **NOT VERIFIED at build time.** Hosted pointer gestures, browser downloads, touch devices and field fit. Confirm narrow strips, laps and profile details before ordering.
+
+**Rollback checkpoint.** Before panel positioning · 8fef99b06340b94a43e6332cd62e6c67ae903406 (format 15). Fixed panel starts. Restore all source and both generated pages from this revision to roll back. Earlier readers ignore optional offsets.
+
 ## Map selection and roof edges — December 21, 2026
 
 Auto-outline checks competing US building footprints against independent survey edges. A refined outline must retain the selected click. An ambiguous gap between nearby roofs prompts another selection. The planner can retry a failed roof fit with small map rounding errors removed and compare gabled and hipped wings with height or optical data. Both map previews and Fine-tune include eaves and rakes. Project format 15 and existing links are unchanged.

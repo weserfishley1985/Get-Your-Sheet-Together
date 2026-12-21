@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import {FT,unproject,gableHouseTemplate,summarize} from './dist/geometry.mjs';
+import {panelBasis,panelShift} from './dist/panel-position.mjs';
+import {getPanelProfile} from './dist/panel-catalog.mjs';
+import {panelSection,roofPanelSurface,triangulatePanelFace,wallPanelSurface} from './dist/panel-surfaces.mjs';
+import {wallPanelLayout} from './dist/wall-panels.mjs';
+import {wallPanelSeams} from './dist/walls.mjs';
+import {panelSchedule,cutListCsv} from './dist/panel-cut-list.mjs';
+import {wallCutsCsv,printCutSheets} from './dist/wall-cut-sheet.mjs';
+import {createProjectState,parseProject,snapshotProject} from './dist/project.mjs';
+import {portableModel,readPortableModel} from './dist/portable-model.mjs';
+
+const close=(a,b)=>assert.ok(Math.abs(a-b)<1e-5,a+' vs '+b);
+const state=createProjectState();
+const house=gableHouseTemplate({widthFeet:40,depthFeet:20,pitch:6,eaveHeight:10});
+const geo=point=>unproject(point,state.origin);
+state.faces=house.faces.map((face,i)=>({...face,id:'plane-'+i,points:face.points.map(geo)}));
+state.walls=[0,1].map(i=>({id:'end-'+i,name:'End '+i,height:10,a:geo({x:0,y:i*FT*8}),b:geo({x:FT*20,y:i*FT*8})}));
+state.wallOpenings=[{id:'window',wallId:'end-1',kind:'Window',offset:3,width:5,height:4,sill:3}];
+state.wallPanels={width:16,show:true,allowance:0,maxLength:20,color:'#abcdef'};
+const roof=s=>summarize(s.faces,s.origin,s.settings);
+const original=roof(state),before=wallPanelLayout(state);
+assert.equal(original.count,60);
+assert.equal(before.count,30);
+const boundary=row=>[row.panels[0],row.panels.at(-1)].map(p=>Math.round(p.installedWidthInches));
+const widths=r=>r.panels.reduce((n,p)=>n+p.installedWidthInches,0);
+assert.equal(panelShift(16,16),0);
+assert.equal(panelShift(-20,16),-4);
+assert.equal(panelShift(32.125,16),.125);
+const blank=JSON.stringify([state.faces,state.walls,state.wallOpenings,state.trim]);
+state.settings.offsetInches=4;
+const shifted=roof(state);
+assert.equal(shifted.count,62);
+assert.deepEqual(shifted.rows.map(boundary),[[12,4],[4,12]]);
+for(const row of shifted.rows){
+ close(widths(row),480);
+ close(row.panels.reduce((n,p)=>n+p.coverage,0),row.surface/FT**2);
+ for(const p of row.panels)close(p.orderArea,p.length*16/12);
+ close(panelBasis(row.face).across[0],1);
+}
+close(shifted.surface,original.surface);
+assert.deepEqual(before,wallPanelLayout(state));
+const section=panelSection(getPanelProfile('versa-span-produced-in-salem','roof'),16);
+const mesh=r=>roofPanelSurface(r,section,16,triangulatePanelFace(r.uv));
+const a=mesh(original.rows[1]),b=mesh(shifted.rows[1]);
+assert.ok(a.length&&b.length&&a.some((v,i)=>Math.abs(v-b[i])>1e-5));
+state.wallPanels.offsetInches=4;
+const walls=wallPanelLayout(state);
+assert.equal(walls.count,32);
+close(walls.area,before.area);
+assert.deepEqual(roof(state),shifted);
+for(const row of walls.rows){
+ assert.deepEqual(boundary(row),[4,12]);
+ close(widths(row),240);
+ close(row.panels[0].gridStartFeet,-1);
+ close(row.panels[0].startFeet,0);
+ close(row.panels.at(-1).endFeet,20);
+ assert.ok(wallPanelSeams(row).some(s=>Math.abs(12*s.station-4)<1e-6));
+}
+const siding=panelSection(getPanelProfile('board-batten','wall'),16);
+const wa=wallPanelSurface(before.rows[0],siding),wb=wallPanelSurface(walls.rows[0],siding);
+assert.ok(wa.length&&wb.length&&wa.some((v,i)=>Math.abs(v-wb[i])>1e-5));
+const windowCuts=walls.rows[1].panels.flatMap(p=>p.cutouts);
+close(windowCuts.reduce((w,c)=>w+c.widthInches,0),60);
+assert.ok(windowCuts.length>=4);
+assert.match(wallCutsCsv(state,walls,walls.rows[1]),/Trim 12/);
+assert.match(printCutSheets(state,walls,walls.rows[0],walls.rows[0].panels),/Trim from left/);
+assert.match(cutListCsv(panelSchedule(state,shifted)),/Panel shift 4/);
+assert.equal(JSON.stringify([state.faces,state.walls,state.wallOpenings,state.trim]),blank);
+state.wallPanels.offsetInches=-4;
+const negative=wallPanelLayout(state);
+assert.deepEqual(boundary(negative.rows[0]),[12,4]);
+for(const saved of [parseProject(snapshotProject(state)),readPortableModel(portableModel(state))]){
+ assert.equal(saved.settings.offsetInches,4);
+ assert.equal(saved.wallPanels.offsetInches,-4);
+ assert.equal(roof(saved).count,62);
+ assert.deepEqual(boundary(wallPanelLayout(saved).rows[0]),[12,4]);
+}
+assert.throws(()=>parseProject({...state,settings:{...state.settings,offsetInches:'bad'}}),/shift/);
+assert.throws(()=>parseProject({...state,wallPanels:{...state.wallPanels,offsetInches:121}}),/shift/);
+state.settings.offsetInches=16;
+state.wallPanels.offsetInches=-16;
+assert.deepEqual(roof(state),original);
+assert.deepEqual(wallPanelLayout(state).rows,before.rows);
+console.log('Panel positioning passed for both slopes, wall openings, formed profiles, edge cuts, exports and project round trips.');

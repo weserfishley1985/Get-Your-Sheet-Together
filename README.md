@@ -88,6 +88,12 @@ Run `node build-standalone.mjs` with Node 22 or newer. It writes both `index.htm
 
 ## Use the app
 
+### Move roof and wall panels
+
+In **Panels & 3D**, choose **Move panels**. Drag across a roof or a wall to shift that entire group, or pick **Roof** or **Walls** and drag the strip below the model. Drag on the background to orbit. Use the minus and plus controls for eighth-inch steps, or type the shift in inches. **Reset** restores the selected group’s original start. **Done** returns to inspection. Undo reverses one completed movement. Use **Save project** to keep the shifts.
+
+The grid repeats every coverage width. Opposite, parallel roof slopes move in the same physical direction along the ridge. Each wall moves relative to its own start. Perimeters, openings and trim stay in place. The shift can create two partial edge strips and increase the blank count. The takeoff orders full-width stock for both strips. Check the edge widths, usable ribs and lap direction before cutting. Older versions of the app ignore the shifts.
+
 [Open the customer app](https://weserfishley1985.github.io/Get-Your-Sheet-Together/)
 
 1. Start typing an address, choose an autocomplete result, and confirm the building on the aerial map.

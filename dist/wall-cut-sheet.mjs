@@ -84,12 +84,13 @@ function panelDrawing(panel,settings) {
   const orderWidth=settings.width, orderLength=blankInches(panel);
   const profile=panel.profilePoints;
   const plotWidth=320,plotHeight=280,scale=Math.min(plotWidth/Math.max(orderWidth,width),plotHeight/profile.reduce((bound,p)=>Math.max(bound,p.y),orderLength));
-  const left=(540-orderWidth*scale)/2, bottom=315;
+  const trimLeft=(panel.startFeet-(panel.gridStartFeet??panel.startFeet))*12;
+  const left=(540-orderWidth*scale)/2+trimLeft*scale, bottom=315;
   const x=v=>(left+v*scale).toFixed(3), y=v=>(bottom-v*scale).toFixed(3);
   const path=points=>points.map((p,i)=>(i?'L':'M')+x(p.x)+' '+y(p.y)).join(' ')+'Z';
   const outline=[{x:0,y:0},{x:width,y:0},...profile.slice().reverse()];
   const root=path(outline);
-  let shapes='<rect x="'+x(0)+'" y="'+y(orderLength)+'" width="'+(orderWidth*scale).toFixed(3)+'" height="'+(orderLength*scale).toFixed(3)+'" fill="#f4f7f9" stroke="#677881" stroke-dasharray="4 3"/>';
+  let shapes='<rect x="'+x(-trimLeft)+'" y="'+y(orderLength)+'" width="'+(orderWidth*scale).toFixed(3)+'" height="'+(orderLength*scale).toFixed(3)+'" fill="#f4f7f9" stroke="#677881" stroke-dasharray="4 3"/>';
   shapes+='<path d="'+root+'" fill="#bad9de" stroke="#17475b" stroke-width="1.6"/>';
   panel.cutouts.forEach((cut,index)=>{
     const color=cut.kind==='Window'?'#176487':cut.kind==='Garage door'?'#9a4d11':'#704b85';
@@ -121,6 +122,7 @@ function panelDetails(row,panel,settings) {
     ['Order blank',inches(blankInches(panel))+' long × '+inches(settings.width)+' coverage'],
     ['Installed strip width',inches(panel.installedWidthInches)],
     ['Strip starts from wall start',feet(panel.startFeet)],
+    ...(panel.gridStartFeet<0?[['Trim from left of blank',inches(-12*panel.gridStartFeet)]]:[]),
     ['Strip ends from wall start',feet(panel.endFeet)],
     ['Left fitted height',inches(top[0].y)],
     ['Right fitted height',inches(top.at(-1).y)],
@@ -167,7 +169,7 @@ export function wallCutsCsv(state,layout,row,panels=row.panels) {
   for(const [length,count] of blankGroups(panels))record('Order group',{'Quantity':count,'Order blank (in)':length,'Width coverage (in)':layout.settings.width});
   for(const p of panels){
     const id={'Panel ID':p.id,'Strip':p.stripNumber};
-    record('Panel',{...id,'Quantity':1,'Order blank (in)':blankInches(p),'Width coverage (in)':layout.settings.width,'Installed width (in)':p.installedWidthInches,'Wall start (ft)':p.startFeet,'Wall end (ft)':p.endFeet,'Required incl allowance (in)':p.rawLengthInches,'End allowance (in)':layout.settings.allowance,'Over maximum':p.oversize?'Yes':'No'});
+    record('Panel',{...id,'Quantity':1,'Order blank (in)':blankInches(p),'Width coverage (in)':layout.settings.width,'Installed width (in)':p.installedWidthInches,'Wall start (ft)':p.startFeet,'Wall end (ft)':p.endFeet,'Required incl allowance (in)':p.rawLengthInches,'End allowance (in)':layout.settings.allowance,'Over maximum':p.oversize?'Yes':'No','Notes':p.gridStartFeet<0?'Trim '+inches(-12*p.gridStartFeet)+' from left of blank.':''});
     p.profilePoints.forEach((v,i)=>record('Top vertex',{...id,'Polygon vertex':i+1,'X from left (in)':v.x,'Y from bottom (in)':v.y}));
     for(const cut of p.cutouts){
       const opening={...id,'Opening ID':cut.openingId,'Opening kind':cut.kind,'Cut type':cut.cutType,'Touched edges':cut.edges.join(' + ')};

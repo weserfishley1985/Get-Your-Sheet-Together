@@ -1,5 +1,5 @@
 import {parseProject, snapshotProject, PROJECT_VERSION} from './project.mjs';
-import {FT, distance, project, unproject, toUV} from './geometry.mjs';
+import {FT, distance, project, unproject, toUV, panelLead, roofShiftSign} from './geometry.mjs';
 
 // A PDF carries the editable model only. Save project remains the full
 // workspace backup, including the original location, pricing and annotations.
@@ -44,7 +44,7 @@ function modelSnapshot(source) {
     roofIds.set(face.id,id);
     const points = face.points.map(relocate);
     const across = points.map(pt=>toUV(project(pt,origin),face.bearing).x);
-    if (Math.ceil((Math.max(...across)-Math.min(...across)-1e-8)/(p.settings.width/12*FT)) > 3000)
+    if (Math.ceil((Math.max(...across)-Math.min(...across)+panelLead(p.settings,roofShiftSign(face.bearing))/12*FT-1e-8)/(p.settings.width/12*FT)) > 3000)
       throw Error('The model exceeds the panel limit on a roof plane.');
     return {...face,id,points,name:label(face.name,'Roof '+(i+1))};
   });
@@ -53,7 +53,7 @@ function modelSnapshot(source) {
   }));
   function checkWall(a,b) {
     const widthFeet = distance(project(a,origin),project(b,origin))/FT;
-    if (Math.ceil(widthFeet/(p.wallPanels.width/12)-1e-7)>12000)
+    if (Math.ceil((widthFeet+panelLead(p.wallPanels)/12)/(p.wallPanels.width/12)-1e-7)>12000)
       throw Error('The model exceeds the panel limit on a wall.');
   }
   const walls = p.walls.map((wall,i)=>{

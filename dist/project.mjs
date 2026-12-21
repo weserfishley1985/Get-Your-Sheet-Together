@@ -93,6 +93,7 @@ export function parseProject(input){
  const defaults=createProjectState(),settings=raw.settings||{};
  if (raw.version >= 8 && settings.groupPanelLengths !== undefined && typeof settings.groupPanelLengths !== 'boolean') throw Error('Invalid panel length grouping setting');
  const cleanSettings={groupPanelLengths:raw.version>=8 && settings.groupPanelLengths===true,width:finite(settings.width,1,120,'panel coverage width'),maxLength:finite(settings.maxLength,1,200,'maximum panel length'),allowance:finite(settings.allowance,0,48,'panel allowance'),color:/^#[a-f\d]{6}$/i.test(settings.color||'')?settings.color:defaults.settings.color,autoSnap:settings.autoSnap!==false,snapTolerance:finite(settings.snapTolerance??6,.5,24,'junction snap tolerance'),gridSnap:settings.gridSnap!==false};
+ if(settings.offsetInches!==undefined)cleanSettings.offsetInches=finite(settings.offsetInches,-120,120,'roof panel shift');
  const roofProfile=getPanelProfile(settings.profileId,'roof');
  if(roofProfile?.widths?.includes(cleanSettings.width)){
   cleanSettings.profileId=roofProfile.id;
@@ -201,6 +202,7 @@ export function parseProject(input){
   validateOpening(wall,opening,wallOpenings);
   wallOpenings.push(opening);
  }
+ if(sourceWall.offsetInches!==undefined)wallPanels.offsetInches=finite(sourceWall.offsetInches,-120,120,'wall panel shift');
  const trim=readTrimSettings(raw.trim||{});
  const wallProfile=getPanelProfile(sourceWall.profileId,'wall');
  if(wallProfile?.widths?.includes(wallPanels.width)){

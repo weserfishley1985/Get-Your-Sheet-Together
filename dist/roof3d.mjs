@@ -1,3 +1,4 @@
+import {panelBasis} from './panel-position.mjs';
 import * as THREE from './vendor/three.module.js';
 import {wallPanelLayout} from './wall-panels.mjs';
 import {wallPoint,wallPanelSeams,wallCellCorners,openingCorners} from './walls.mjs';
@@ -40,6 +41,29 @@ export function createViewer(host){
  function zoomBy(factor){radius=boundRadius(radius*factor);draw();}
  function setFocus(on){focusMode=Boolean(on);renderer.domElement.style.cursor=focusMode?'crosshair':'';}
  function resetCamera(){if(home)setViewState(home);}
+ // Freeze the starting surface. Regenerating panels during a drag replaces
+ // its mesh, and a window or an adjacent face may pass under the pointer.
+ function panelDrag(event){
+  const rect=renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();
+  const aim=(x,y)=>ray.setFromCamera(new THREE.Vector2((x-rect.left)/rect.width*2-1,1-2*(y-rect.top)/rect.height),camera);
+  aim(event.clientX,event.clientY);
+  const targets=group.children.filter(o=>o.visible&&o.isMesh&&(o.userData.roof||o.userData.wall||o.userData.openingFill));
+  const hit=ray.intersectObjects(targets,false)[0];
+  if(!hit||hit.object.userData.masonry||hit.object.userData.openingFill)return;
+  const {roof,wall}=hit.object.userData;
+  const {kind,across,along}=panelBasis(roof,wall);
+  const axis=new THREE.Vector3(...across);
+  const normal=axis.clone().cross(new THREE.Vector3(...along)).normalize();
+  const plane=new THREE.Plane().setFromNormalAndCoplanarPoint(normal,hit.point);
+  const facing=ray.ray.direction.dot(normal);
+  if(Math.abs(facing)<.045)return;
+  return {kind,delta(x,y){
+   aim(x,y);
+   if(ray.ray.direction.dot(normal)*Math.sign(facing)<.025)return NaN;
+   const point=ray.ray.intersectPlane(plane,new THREE.Vector3());
+   return point?point.sub(hit.point).dot(axis)*12/FT:NaN;
+  }};
+ }
  let pickStart=null;
  renderer.domElement.addEventListener('pointerdown',e=>pickStart={x:e.clientX,y:e.clientY});
  renderer.domElement.addEventListener('pointerup',e=>{
@@ -71,7 +95,7 @@ export function createViewer(host){
  function clear(){group.traverse(x=>{x.geometry?.dispose();if(Array.isArray(x.material))x.material.forEach(m=>m.dispose());else x.material?.dispose()});scene.remove(group);group=new THREE.Group();scene.add(group)}
  function line(points,color,width=1){const g=new THREE.BufferGeometry().setFromPoints(points);const l=new THREE.Line(g,new THREE.LineBasicMaterial({color,linewidth:width}));group.add(l);return l}
  function marker(point,color,radius=.14){const dot=new THREE.Mesh(new THREE.SphereGeometry(radius,18,12),new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:.2,roughness:.5}));dot.position.copy(point);group.add(dot)}
- function mesh(points,data,color,offset=0){const contour=points.map(p=>new THREE.Vector2(p.x,p.y));const indices=THREE.ShapeUtils.triangulateShape(contour,[]).flat();const positions=points.flatMap(p=>[p.x,data.height(p)+offset,-p.y]);const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setIndex(indices);geometry.computeVertexNormals();const roof=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({color,metalness:.48,roughness:.38,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1}));roof.castShadow=true;roof.receiveShadow=true;roof.userData.roof=true;group.add(roof)}
+ function mesh(points,data,color,face,offset=0){const contour=points.map(p=>new THREE.Vector2(p.x,p.y));const indices=THREE.ShapeUtils.triangulateShape(contour,[]).flat();const positions=points.flatMap(p=>[p.x,data.height(p)+offset,-p.y]);const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setIndex(indices);geometry.computeVertexNormals();const roof=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({color,metalness:.48,roughness:.38,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1}));roof.castShadow=true;roof.receiveShadow=true;roof.userData.roof=face;group.add(roof)}
  function formedSurface(positions,color,userdata) {
   if(!positions.length)return false;
   const geometry=new THREE.BufferGeometry();
@@ -106,7 +130,7 @@ export function createViewer(host){
   const material=new THREE.MeshStandardMaterial({map:stoneMap,roughness:.97,side:THREE.DoubleSide,
    polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1});
   const surface=new THREE.Mesh(geometry,material);
-  surface.userData={wall:row,outward};
+  surface.userData={wall:row,outward,masonry:true};
   surface.castShadow=true;surface.receiveShadow=true;group.add(surface);
  }
  const seamKey=(a,b)=>[a,b].map(p=>`${p.x.toFixed(3)},${p.y.toFixed(3)}`).sort().join('|');
@@ -116,9 +140,9 @@ export function createViewer(host){
  const enclosed=new Set((state.building?.parts||[]).filter(p=>p.stepped&&p.roofFaceIds?.length).flatMap(p=>p.roofFaceIds||[]));
  const profile=showPanels?getPanelProfile(state.settings.profileId,'roof'):null;
  const roofSection=panelSection(profile,state.settings.width,state.settings.panStyle);
-const faceData=new Map(),joints=junctionReport(state.faces,state.origin),vertexJoints=vertexJunctionReport(state.faces,state.origin),shared=new Set(joints.map(j=>seamKey(j.a,j.b)));for(const row of summary.rows){const data=planeData(row.face,state.origin);faceData.set(row.face.id,data);mesh(data.points,data,state.settings.color);if(!state.trim?.fascia)fascia(data.points,data,shared);const to3=(p,offset=0)=>new THREE.Vector3(p.x,data.height(p)+offset,-p.y);line([...data.points,data.points[0]].map(p=>to3(p,.015)),0xbcefff);const contour=row.uv.map(p=>new THREE.Vector2(p.x,p.y));
+const faceData=new Map(),joints=junctionReport(state.faces,state.origin),vertexJoints=vertexJunctionReport(state.faces,state.origin),shared=new Set(joints.map(j=>seamKey(j.a,j.b)));for(const row of summary.rows){const data=planeData(row.face,state.origin);faceData.set(row.face.id,data);mesh(data.points,data,state.settings.color,row.face);if(!state.trim?.fascia)fascia(data.points,data,shared);const to3=(p,offset=0)=>new THREE.Vector3(p.x,data.height(p)+offset,-p.y);line([...data.points,data.points[0]].map(p=>to3(p,.015)),0xbcefff);const contour=row.uv.map(p=>new THREE.Vector2(p.x,p.y));
  const formed=showPanels && row.panels.length && roofSection.length &&
-  formedSurface(roofPanelSurface(row,roofSection,state.settings.width,THREE.ShapeUtils.triangulateShape(contour,[])),state.settings.color,{roof:true,coverage:state.settings.width});
+  formedSurface(roofPanelSurface(row,roofSection,state.settings.width,THREE.ShapeUtils.triangulateShape(contour,[])),state.settings.color,{roof:row.face,coverage:state.settings.width});
  if(showPanels&&!formed)for(const panel of row.panels){
   line([...panel.polygon,panel.polygon[0]].map(p=>to3(p,.035)),panel.oversize?0xffb960:0xc5e3e9);
  }
@@ -253,5 +277,5 @@ const faceData=new Map(),joints=junctionReport(state.faces,state.origin),vertexJ
    draw();
   }
  }
- return {update,getViewState,setViewState,captureViews:reportViews,setFocus,resetCamera,zoomBy,dispose};
+ return {update,panelDrag,getViewState,setViewState,captureViews:reportViews,setFocus,resetCamera,zoomBy,dispose};
 }

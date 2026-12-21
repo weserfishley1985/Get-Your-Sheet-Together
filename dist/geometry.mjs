@@ -84,21 +84,38 @@ export function solvePlaneJunctions(faces,origin,{tolerance=.0254,snapTolerance=
   return {changed:false,rejected:rejected+1,restored:true,topology:{changed:false,moved:0,inserted:0},report:junctionReport(faces,origin,tolerance),vertexReport:vertexJunctionReport(faces,origin,tolerance)}}
  return {changed,rejected,restored:false,topology,report:junctionReport(faces,origin,tolerance),vertexReport:vertexJunctionReport(faces,origin,tolerance)};
 }
+// In a parallel pair, the across-slope axes can be reversed. Pick the
+// same world direction so both sides translate together along the ridge.
+export function roofShiftSign(bearing){
+ const {u}=axes(bearing);
+ return (Math.abs(u.x)>=Math.abs(u.y)-1e-10?u.x:u.y)<0?-1:1;
+}
+// Distance back to the first stock edge. Always keep the clipped starter
+// and the finishing strip, even when a run is shorter than one coverage.
+export function panelLead(settings,sign=1){
+ const width=settings.width,offset=(settings.offsetInches||0)*sign;
+ const cut=((-offset%width)+width)%width;
+ return cut<1e-6||width-cut<1e-6?0:cut;
+}
+
 export function panelLayout(face, origin, settings) {
   const data = planeData(face, origin), poly = data.uv;
   const width = settings.width / 12 * FT, factor = slopeFactor(face.pitch);
   const allowance = settings.allowance / 12 * FT;
   const lo = Math.min(...poly.map(p => p.x)), hi = Math.max(...poly.map(p => p.x));
-  const count = Math.ceil((hi - lo - 1e-8) / width);
+  const gridStart=lo-panelLead(settings,roofShiftSign(face.bearing))/12*FT;
+  const count = Math.ceil((hi - gridStart - 1e-8) / width);
   if (!Number.isFinite(count) || count > 3000) return [];
   const panels = [];
   for (let i = 0; i < count; i++) {
-    const start = lo + i * width;
+    const start = gridStart + i * width;
     const clipped = clipX(clipX(poly, start, true), start + width, false);
     if (clipped.length < 3 || area(clipped) < 1e-6) continue;
     const low = Math.min(...clipped.map(p => p.y)), high = Math.max(...clipped.map(p => p.y));
     panels.push({
-      index:i + 1, polygon:clipped.map(p => fromUV(p, face.bearing)),
+      index:i + 1, gridStart,
+      installedWidthInches:(Math.min(hi,start+width)-Math.max(lo,start))*12/FT,
+      polygon:clipped.map(p => fromUV(p, face.bearing)),
       rawLengthInches:measuredPanelInches(((high - low) * factor + allowance) / FT * 12),
       coverage:area(clipped) * factor / FT**2
     });

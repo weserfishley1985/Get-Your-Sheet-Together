@@ -1,3 +1,4 @@
+import {panelLead} from './geometry.mjs';
 import {wallFinishCells,getWalls,gableInfills,wallBlankHeight,validateOpening,openingHeadAt,openingRoofCrossings} from './walls.mjs';
 import {standardizePanelLengths,measuredPanelInches} from './panel-lengths.mjs';
 export const wallPanelDefaults={show:false,width:36,maxLength:20,allowance:0,color:'#82949e'};
@@ -101,11 +102,11 @@ export function wallPanelLayout(state){
   const profileNeedsReview=Boolean(wall.profile?.needsReview);
   const {siding:cells,masonry:masonryCells}=wallFinishCells(wall);
   const band=wall.finish?.height||0;
-  const coverage=settings.width/12,total=Math.ceil(widthFeet/coverage-1e-7),panels=[];
+  const coverage=settings.width/12,lead=panelLead(settings)/12,total=Math.ceil((widthFeet+lead)/coverage-1e-7),panels=[];
   if(total>12000)throw Error('Wall is too long for the selected coverage.');
   const at=x=>({x:a.x+(b.x-a.x)*x/widthFeet,y:a.y+(b.y-a.y)*x/widthFeet});
   for(let i=0;cells.length&&i<total;i++){
-   const start=i*coverage,end=Math.min(widthFeet,(i+1)*coverage);
+   const gridStartFeet=i*coverage-lead,start=Math.max(0,gridStartFeet),end=Math.min(widthFeet,(i+1)*coverage-lead);
    const strip=wallFinishCells(wall,start,end).siding;
    if(!strip.length)continue;
    const overlapping=wall.openings.filter(o=>o.offset<end&&o.offset+o.width>start);
@@ -125,7 +126,7 @@ export function wallPanelLayout(state){
      headLeftInches:0,headRightInches:rise,xInches:x,yInches:0,widthInches:installedWidthInches-x,heightInches:rise,
      points:[{x,y:0},{x:installedWidthInches,y:0},{x:installedWidthInches,y:rise}]});
    }
-   panels.push({id:`${wall.id}:panel-${i+1}`,stripNumber:i+1,startFeet:start,endFeet:end,installedWidthInches,
+   panels.push({id:`${wall.id}:panel-${i+1}`,stripNumber:i+1,gridStartFeet,startFeet:start,endFeet:end,installedWidthInches,
     rawLengthInches,profilePoints,cutouts,cutReview:profileNeedsReview||overlapping.some(o=>unfit.has(o)),a:at(start),b:at(end),height,
     ...(base?{baseHeightFeet:base}:{}),cells:strip});
   }

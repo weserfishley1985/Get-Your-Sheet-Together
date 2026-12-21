@@ -1,3 +1,4 @@
+import {panelShift} from './panel-position.mjs';
 import {getPanelProfile} from './panel-catalog.mjs';
 import {setupPanelCatalog} from './panel-catalog-controls.mjs';
 import {wallPanelDefaults,wallPanelLayout} from './wall-panels.mjs';
@@ -42,6 +43,7 @@ export function setupWallPanelControls({getState,checkpoint,render,showDialog,vi
   onApply({profile,panelType,gauge,width,maxLength,allowance,color,colorName,panStyle}){
    const state=getState(),prior=settings();
    const next={...prior,width,maxLength,allowance,color,colorName};
+   if(next.offsetInches)next.offsetInches=panelShift(next.offsetInches,width);
    if(profile){
     next.profileId=profile.id;
     delete next.panelType;

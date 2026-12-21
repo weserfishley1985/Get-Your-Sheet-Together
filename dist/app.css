@@ -370,3 +370,24 @@
 #wallCuts button{width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere}
 #wallCuts p{font-size:.82rem;line-height:1.5;margin:4px 3px;color:#b8cada}
 #wallCuts p.warning{color:#ffd08b}
+
+/* Keep panel positioning within the model viewport and off the geometry. */
+#three.positioning,#three.positioning canvas,#three.positioning svg{cursor:ew-resize}
+#movePanels,.panel-move-shortcut{color:#78e7ff;border-color:#2883a4}
+.panel-move-shortcut{width:100%;margin:0 0 7px}
+#threeTip.positioning{left:8px;right:8px;max-width:none;bottom:8px}
+#threeTip.positioning #threeActions,#threeTip.positioning #threeHint,#panelPosition[hidden]{display:none}
+#panelPosition{box-sizing:border-box;pointer-events:auto;max-width:462px;margin:auto;padding:9px 11px 8px;border:1px solid #36617a;border-radius:12px;background:#0e2639f7;box-shadow:0 5px 18px #00111d70;color:#d6edf8;font-size:13px}
+.pp-tools,.pp-tools div,.pp-tools label{display:flex;align-items:center;justify-content:center;gap:5px;flex-wrap:wrap;margin:0}
+.pp-tools div{gap:2px}
+#panelPosition button{padding:7px 9px;min-width:32px;min-height:33px;font-size:13px;line-height:1.15}
+#panelPosition button[aria-pressed="true"]{background:#175575;color:#96edff;border-color:#56cef0}
+#panelPosition .pp-done{background:#60daf2;color:#092535;font-weight:700}
+#panelPosition input{width:65px;padding:5px 3px;font-size:14px;height:33px;text-align:center;margin:0;appearance:textfield}
+#panelPosition input::-webkit-inner-spin-button,#panelPosition input::-webkit-outer-spin-button{-webkit-appearance:none}
+#panelPosition .pp-amount label{margin:0 4px}
+.pp-track{margin:8px 1px 6px;display:grid;place-items:center;height:30px;touch-action:none;cursor:ew-resize;border-inline:2px solid white;border-radius:3px;background-color:#27596d;background-image:linear-gradient(90deg,#8cedfa 0 2px,#123749 2px 5px,#286278 5px,#327489);background-size:25% 100%;user-select:none}
+.pp-track span{border-radius:10px;background:#0a2136;color:white;font:bold 17px/20px sans-serif;padding:0 7px;pointer-events:none}
+.pp-help{font-size:12px;line-height:1.4;color:#b9d6e8}
+@media(pointer:coarse){#panelPosition button{min-width:38px;min-height:40px}.pp-track{height:36px}}
+#three.positioning [data-opening-fill]{pointer-events:visiblePainted}

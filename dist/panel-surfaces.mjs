@@ -137,7 +137,7 @@ function appendProfile(out, poly, section, start, unit, toWorld) {
 // Clip original plan triangles against the installed panel grid. Each band is convex,
 // including on roofs where one cut strip covers disconnected areas.
 export function roofPanelSurface(row, section, width, triangles) {
- const out=[],bearing=row.face.bearing, across=Math.min(...row.uv.map(p=>p.x));
+ const out=[],bearing=row.face.bearing, across=row.panels?.[0]?.gridStart??Math.min(...row.uv.map(p=>p.x));
  const perPanel=width*INCH;
  const pitch=row.face.pitch/12, downslope=axes(bearing).v, factor=1/Math.hypot(1,pitch);
  const normal=[downslope.x*pitch*factor,factor,-downslope.y*pitch*factor];
@@ -167,7 +167,7 @@ export function wallPanelSurface(row, section, outward=1) {
  };
  for(const panel of row.panels)for(const cell of panel.cells){
   const polygon=wallCellCorners(cell).map(([x,y])=>({x,y}));
-  appendProfile(out,polygon,section,panel.startFeet,1/12,toWorld);
+  appendProfile(out,polygon,section,panel.gridStartFeet??panel.startFeet,1/12,toWorld);
   if(out.length>MAX_COORDINATES)return [];
  }
  return out;
