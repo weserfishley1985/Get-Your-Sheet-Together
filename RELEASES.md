@@ -1,5 +1,13 @@
 # Release record
 
+## Trim positioning and visible joints — December 21, 2026
+
+R3 · All five existing trim types. Trim pieces now use the selected stock length, optional overlap and offsets by enabled trim type. Both viewers place cross-joints on the actual trim surfaces. A temporary guide and drag strip show the selected run. Stock counts, run details, material reports and cut PDFs use the same layout. Format 15 accepts the additional fields and retains the original starts with zero lap for older projects. Quote rates still use measured edge length. Project geometry and panel offsets are unchanged.
+
+**PASS in V8.** Trim geometry and controller simulation, 23-run workshop, sloping edges, jambs, both ridge wings, stock and overlap arithmetic, grouped movement, cancellation, resets, SVG redraw, project and portable PDF round trips, both generated pages, prior panels, measurement and aerial model suites. **NOT VERIFIED at build time.** Hosted interaction, physical touchscreen, field dimensions and fabrication rules. The graphical joint limit is 24,000 per model. Quantities remain available for longer runs with a display warning. Verify short cuts, lap direction and manufacturer limits.
+
+**Rollback checkpoint.** Before trim positioning · b7fe2bc03e8a0d906737ec7936a0734aa52e3eb9 · format 15. Trim used a single stock length with no visible joints. Restore source and both generated pages together to roll back. Older readers ignore offsets and laps.
+
 ## Moving roof and wall panels — December 21, 2026
 
 R3 · Panel grids, formed surfaces, cut sheets, reports and project persistence. In Move panels, a single drag shifts every roof run or every siding run. Opposing slopes retain their relative alignment. Wall shifts follow each wall’s own start. Offsets are optional signed inches in the roof and wall settings in project format 15. Missing values retain existing starts. Shared projects display the saved layout without the editing tools. Trim and building geometry are unchanged.

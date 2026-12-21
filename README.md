@@ -88,6 +88,14 @@ Run `node build-standalone.mjs` with Node 22 or newer. It writes both `index.htm
 
 ## Use the app
 
+### Move trim seams
+
+In **Panels & 3D**, open **Building trim**, select ridge caps, opening casing, eave trim, rake trim or fascia, then set the stock length in feet and overlap in inches. Choose **Apply & move seams**. If trim is already installed, use **Move trim** on the model toolbar.
+
+Drag along a trim run or move the strip at the bottom of the model. **All trim** moves the enabled types by the same distance. Choose **Matching type** to adjust just the selected type. Use the run list for narrow or overlapping faces. Gold dots mark the selected run’s joints, measured from the hollow marker. The cyan guide shows the selected run even when it passes behind the building. Actual joints remain on the 3D surfaces when you click **Done**. Nudge by ⅛ inch, type a shift, reset the selected scope or use Undo. Save the project to keep the layout.
+
+Stock is counted separately for each run. The following piece covers the previous piece's lap. The exposed spacing is stock length minus overlap. One-piece runs remain unbroken. Check **Building trim** for the individual cuts and joint stations, or use the cut-list PDF. No offcut reuse, fabrication allowances or manufacturer-specific lap rules are assumed. Verify direction, minimum cuts and lap dimensions on site. The default lap is zero. Older app versions ignore trim offsets and overlap.
+
 ### Move roof and wall panels
 
 In **Panels & 3D**, choose **Move panels**. Drag across a roof or a wall to shift that entire group, or pick **Roof** or **Walls** and drag the strip below the model. Drag on the background to orbit. Use the minus and plus controls for eighth-inch steps, or type the shift in inches. **Reset** restores the selected group’s original start. **Done** returns to inspection. Undo reverses one completed movement. Use **Save project** to keep the shifts.

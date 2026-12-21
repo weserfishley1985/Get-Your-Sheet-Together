@@ -8,6 +8,7 @@ import {porchPostSides} from './porch-posts.mjs';
 import {chimneyGroups} from './chimney-geometry.mjs';
 import {getPanelProfile} from './panel-catalog.mjs';
 import {panelSection,roofPanelSurface,wallPanelSurface} from './panel-surfaces.mjs';
+import {trimCrossings,trimInk} from './trim-joints.mjs';
 import {roofTrimLayout} from './roof-trim.mjs';
 import {planeData,FT,project,junctionReport,vertexJunctionReport,planeEquation} from './geometry.mjs';
 
@@ -36,7 +37,7 @@ export function createViewer(host){
  let group=new THREE.Group();scene.add(group);let target=new THREE.Vector3(),radius=40,theta=.6,phi=.9,drag=null,focusMode=false,home=null;
  const minRadius=.35, maxRadius=10000;
  const boundRadius=value=>Math.max(minRadius,Math.min(maxRadius,value));
- function draw(force=false,width=0,height=0){if(host.hidden&&!force)return;const w=width||host.clientWidth||900,h=height||host.clientHeight||560;if(!w||!h)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.near=Math.max(.015,radius*.0005);camera.updateProjectionMatrix();camera.position.set(target.x+radius*Math.sin(phi)*Math.sin(theta),target.y+radius*Math.cos(phi),target.z+radius*Math.sin(phi)*Math.cos(theta));camera.lookAt(target);renderer.render(scene,camera)}
+ function draw(force=false,width=0,height=0){if(host.hidden&&!force)return;const w=width||host.clientWidth||900,h=height||host.clientHeight||560;if(!w||!h)return;renderer.setSize(w,h,false);camera.aspect=w/h;camera.near=Math.max(.015,radius*.0005);camera.updateProjectionMatrix();camera.position.set(target.x+radius*Math.sin(phi)*Math.sin(theta),target.y+radius*Math.cos(phi),target.z+radius*Math.sin(phi)*Math.cos(theta));camera.lookAt(target);renderer.render(scene,camera);if(!force&&host.classList?.contains('moving-trim'))host.dispatchEvent(new Event('trim-view'))}
  renderer.domElement.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY};renderer.domElement.setPointerCapture(e.pointerId)});renderer.domElement.addEventListener('pointermove',e=>{if(!drag)return;theta-=(e.clientX-drag.x)*.009;phi=Math.max(.06,Math.min(Math.PI/2-.025,phi+(e.clientY-drag.y)*.009));drag={x:e.clientX,y:e.clientY};draw()});renderer.domElement.addEventListener('pointerup',()=>drag=null);renderer.domElement.addEventListener('pointercancel',()=>drag=null);renderer.domElement.addEventListener('wheel',e=>{e.preventDefault();zoomBy(Math.exp(e.deltaY*.001))},{passive:false});const resizeObserver=new ResizeObserver(()=>draw());resizeObserver.observe(host);
  function zoomBy(factor){radius=boundRadius(radius*factor);draw();}
  function setFocus(on){focusMode=Boolean(on);renderer.domElement.style.cursor=focusMode?'crosshair':'';}
@@ -63,6 +64,41 @@ export function createViewer(host){
    const point=ray.ray.intersectPlane(plane,new THREE.Vector3());
    return point?point.sub(hit.point).dot(axis)*12/FT:NaN;
   }};
+ }
+ // Keep a triangle-to-run index for the batched trim mesh. The depth
+ // test includes the roof, wall and opening surfaces in front of a run.
+ function pickTrim(event){
+  const rect=renderer.domElement.getBoundingClientRect(),ray=new THREE.Raycaster();
+  ray.setFromCamera(new THREE.Vector2((event.clientX-rect.left)/rect.width*2-1,1-2*(event.clientY-rect.top)/rect.height),camera);
+  const hit=ray.intersectObjects(group.children.filter(o=>o.visible&&o.isMesh&&
+   (o.userData.trim||o.userData.roof||o.userData.wall||o.userData.openingFill)),false)[0];
+  return hit?.object.userData.trimRuns?.[hit.faceIndex];
+ }
+ function projectTrim(p){
+  const v=new THREE.Vector3(p.x,p.z,-p.y).applyMatrix4(camera.matrixWorldInverse),w=-v.z;
+  v.applyMatrix4(camera.projectionMatrix);
+  return {x:(1+v.x)*host.clientWidth/2,y:(1-v.y)*host.clientHeight/2,w};
+ }
+ let jointMesh;
+ function setTrimSeams(layout,redraw=true){
+  // Update only the cross sections while dragging. Normal depth testing
+  // keeps the opposite side of the building out of the foreground.
+  if(jointMesh){
+   group.remove(jointMesh);jointMesh.geometry.dispose();jointMesh.material.dispose();jointMesh=null;
+  }
+  const coords=[];
+  for(const member of layout.segments)for(const surface of member.surfaces){
+   for(const pair of trimCrossings(member,surface))for(const p of pair)coords.push(p.x,p.z,-p.y);
+  }
+  if(coords.length){
+   const geometry=new THREE.BufferGeometry();
+   geometry.setAttribute('position',new THREE.Float32BufferAttribute(coords,3));
+   const material=new THREE.LineBasicMaterial({color:trimInk(layout.settings.color),toneMapped:false});
+   jointMesh=new THREE.LineSegments(geometry,material);
+   jointMesh.renderOrder=2;
+   group.add(jointMesh);
+  }
+  if(redraw)draw();
  }
  let pickStart=null;
  renderer.domElement.addEventListener('pointerdown',e=>pickStart={x:e.clientX,y:e.clientY});
@@ -92,7 +128,7 @@ export function createViewer(host){
   const t=Math.max(0,Math.min(1,((hit.point.x-row.a.x)*dx+(-hit.point.z-row.a.y)*dy)/(dx*dx+dy*dy)));
   document.dispatchEvent(new CustomEvent('wall-picked',{detail:{wallId:row.id,offset:t*row.widthFeet}}));
  });
- function clear(){group.traverse(x=>{x.geometry?.dispose();if(Array.isArray(x.material))x.material.forEach(m=>m.dispose());else x.material?.dispose()});scene.remove(group);group=new THREE.Group();scene.add(group)}
+ function clear(){jointMesh=null;group.traverse(x=>{x.geometry?.dispose();if(Array.isArray(x.material))x.material.forEach(m=>m.dispose());else x.material?.dispose()});scene.remove(group);group=new THREE.Group();scene.add(group)}
  function line(points,color,width=1){const g=new THREE.BufferGeometry().setFromPoints(points);const l=new THREE.Line(g,new THREE.LineBasicMaterial({color,linewidth:width}));group.add(l);return l}
  function marker(point,color,radius=.14){const dot=new THREE.Mesh(new THREE.SphereGeometry(radius,18,12),new THREE.MeshStandardMaterial({color,emissive:color,emissiveIntensity:.2,roughness:.5}));dot.position.copy(point);group.add(dot)}
  function mesh(points,data,color,face,offset=0){const contour=points.map(p=>new THREE.Vector2(p.x,p.y));const indices=THREE.ShapeUtils.triangulateShape(contour,[]).flat();const positions=points.flatMap(p=>[p.x,data.height(p)+offset,-p.y]);const geometry=new THREE.BufferGeometry();geometry.setAttribute('position',new THREE.Float32BufferAttribute(positions,3));geometry.setIndex(indices);geometry.computeVertexNormals();const roof=new THREE.Mesh(geometry,new THREE.MeshStandardMaterial({color,metalness:.48,roughness:.38,side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1}));roof.castShadow=true;roof.receiveShadow=true;roof.userData.roof=face;group.add(roof)}
@@ -104,6 +140,9 @@ export function createViewer(host){
   const material=new THREE.MeshStandardMaterial({color,metalness:.18,roughness:.52,side:THREE.DoubleSide});
   const formed=new THREE.Mesh(geometry,material);
   formed.userData=userdata;
+  if(userdata.trim){
+   material.polygonOffset=true;material.polygonOffsetFactor=1;material.polygonOffsetUnits=2;
+  }
   formed.castShadow=true;formed.receiveShadow=true;
   group.add(formed);
   return true;
@@ -168,11 +207,15 @@ const faceData=new Map(),joints=junctionReport(state.faces,state.origin),vertexJ
   }
   formedSurface(triangles,0xab7d55,{chimneyCap:cap.id});
  }
- const trims=roofTrimLayout(state),trimTriangles=[];
+ const trims=roofTrimLayout(state),trimTriangles=[],trimRuns=[];
  for(const member of trims.segments)for(const {points} of member.surfaces){
-  for(let i=1;i<points.length-1;i++)for(const p of [points[0],points[i],points[i+1]])trimTriangles.push(p.x,p.z,-p.y);
+  for(let i=1;i<points.length-1;i++){
+   trimRuns.push(member.id);
+   for(const p of [points[0],points[i],points[i+1]])trimTriangles.push(p.x,p.z,-p.y);
+  }
  }
- formedSurface(trimTriangles,trims.settings.color,{trim:true});
+ formedSurface(trimTriangles,trims.settings.color,{trim:true,trimRuns});
+ setTrimSeams(trims,false);
  const cappedSeams=new Set(trims.segments.filter(member=>member.kind==='Ridge cap').map(member=>seamKey(member.a,member.b)));
  const wallLayout=wallPanelLayout(state);
  const wallProfile=wallLayout.settings.show?getPanelProfile(wallLayout.settings.profileId,'wall'):null;
@@ -277,5 +320,5 @@ const faceData=new Map(),joints=junctionReport(state.faces,state.origin),vertexJ
    draw();
   }
  }
- return {update,panelDrag,getViewState,setViewState,captureViews:reportViews,setFocus,resetCamera,zoomBy,dispose};
+ return {update,projectTrim,pickTrim,setTrimSeams,panelDrag,getViewState,setViewState,captureViews:reportViews,setFocus,resetCamera,zoomBy,dispose};
 }

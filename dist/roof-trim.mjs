@@ -1,4 +1,5 @@
 import {connectedRoofs,roofEdgeKey,FT,project,unproject,distance,validPolygon,planeEquation,planeData,toUV,junctionReport,vertexJunctionReport} from './geometry.mjs';
+import {placeTrimStock,trimShift} from './trim-joints.mjs';
 import {getPanelProfile} from './panel-catalog.mjs';
 import {getWalls} from './walls.mjs';
 import {buildingTrimParts,roofEdgeBand} from './building-trim.mjs';
@@ -27,6 +28,19 @@ export function readTrimSettings(raw={}) {
   settings[key]=value;
  }
  if(/^#[a-f\d]{6}$/i.test(raw.color||''))settings.color=raw.color;
+ const lap=raw.lapInches??0;
+ if(!Number.isFinite(lap)||lap<0||lap>Math.min(24,settings.stockLength*6))throw Error('Use a trim overlap from 0 to '+Math.min(24,settings.stockLength*6)+' inches.');
+ if(lap)settings.lapInches=lap;
+ if(raw.offsets!==undefined){
+  if(!raw.offsets||typeof raw.offsets!=='object'||Array.isArray(raw.offsets))throw Error('Invalid trim shifts.');
+  for(const [key] of trimTypes){
+   const shift=raw.offsets[key];
+   if(shift===undefined)continue;
+   if(!Number.isFinite(shift)||Math.abs(shift)>480)throw Error('Invalid trim shift.');
+   const value=trimShift(shift,12*settings.stockLength-lap);
+   if(value)(settings.offsets??={})[key]=value;
+  }
+ }
  return settings;
 }
 
@@ -87,7 +101,14 @@ function exteriorTrim(state,settings) {
    const surf=points=>({faceId:face.id,points});
    const front=(out,top,drop)=>surf([p(a,za+top,out),p(b,zb+top,out),p(b,zb-drop,out),p(a,za-drop,out)]);
    const top=(out,lift)=>surf([p(a,za+lift,0),p(b,zb+lift,0),p(b,zb+lift,out),p(a,za+lift,out)]);
-   const add=(kind,surfaces)=>members.push({kind,faceId:face.id,length,surfaces});
+   const add=(kind,surfaces)=>{
+    const frontSurface=surfaces[kind==='Rake trim'?surfaces.length-1:0].points;
+    const axis=[0,1].map(j=>{
+     const v=frontSurface[j],w=frontSurface[3-j];
+     return {...v,z:v.z+(w.z-v.z)*(kind==='Fascia'?.83:.5)};
+    });
+    members.push({kind,faceId:face.id,detail:face.name+' · '+type+' edge '+(i+1),length,axis,surfaces});
+   };
    if(settings.fascia)add('Fascia',[front(clearance,0,settings.fasciaDepth*inch),top(clearance,0)]);
    if(type==='Eave'&&settings.eave)add('Eave trim',[front(clearance+.004,.003,settings.eaveDepth*inch),top(clearance+.004,.003)]);
    if(type==='Rake'&&settings.rake){
@@ -106,10 +127,10 @@ export function roofTrimLayout(state) {
  const extra=buildingTrimParts(state,settings);
  const segments=[...exteriorTrim(state,settings),...extra.parts];
  const totals=trimTypes.filter(([key])=>settings[key]).map(([,kind])=>({kind,length:0,pieces:0,runs:0}));
+ placeTrimStock(segments,settings,trimTypes,extra.warnings);
  const byKind=new Map(totals.map(row=>[row.kind,row]));
  for(const member of segments){
   const row=byKind.get(member.kind);
-  member.pieces=Math.max(1,Math.ceil(member.length/settings.stockLength-1e-7));
   row.length+=member.length;row.pieces+=member.pieces;row.runs++;
  }
  return {settings,segments,totals,warnings:extra.warnings,eave:byKind.get('Eave trim')?.length||0,

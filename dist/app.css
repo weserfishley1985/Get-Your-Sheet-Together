@@ -403,3 +403,42 @@
  #panelPosition .pp-track{margin:5px 0 3px}
  #panelPosition .pp-help{font-size:11px}
 }
+
+/* The trim guide is an editor overlay. Cross-joints remain on the
+   installed surfaces in normal 3D, shared projects and exports. */
+#moveTrim,#applyMoveTrim{color:#8ceaff;border-color:#2883a4}
+#applyMoveTrim{margin-bottom:8px}
+#trimGuide{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:4;overflow:hidden}
+#three.moving-trim [data-trim-id]{pointer-events:all;cursor:grab}
+#three.moving-trim canvas{cursor:grab}
+#three.moving-trim [data-wall-id]:hover{stroke:none}
+#threeTip.trim-positioning{left:8px;right:8px;max-width:none;bottom:8px;container-type:inline-size}
+#threeTip.trim-positioning #threeActions,#threeTip.trim-positioning #threeHint,#trimPosition[hidden]{display:none}
+#trimPosition{box-sizing:border-box;max-width:476px;margin:auto;padding:9px 11px 7px;pointer-events:auto;border-radius:12px;border:1px solid #3c6a81;background:#0e2639fa;color:#d5ecf5;font-size:13px;box-shadow:0 5px 18px #00111d70}
+.tm-top{display:grid;grid-template-columns:minmax(0,1fr) 134px auto;gap:5px}
+#trimPosition button,#trimPosition select,#trimPosition input{min-width:0;height:32px;padding:4px 8px;font-size:13px;line-height:1.3;margin:0;text-overflow:ellipsis}
+#trimPosition .tm-done{font-weight:700;color:#082433;background:#61def5}
+#trimPosition .tm-adjust,#trimPosition label{display:flex;align-items:center;justify-content:center;gap:5px;margin:0}
+#trimPosition .tm-adjust{margin:5px 0 7px}
+#trimPosition input{width:77px;padding:3px;text-align:center;appearance:textfield}
+#trimPosition input::-webkit-inner-spin-button,#trimPosition input::-webkit-outer-spin-button{-webkit-appearance:none}
+#trimPosition .tm-more,#trimPosition .tm-less{min-width:32px;color:#91eaff;font-size:17px}
+.tm-track{position:relative;height:19px;touch-action:none;user-select:none;cursor:ew-resize;margin:0 6px 5px;background:linear-gradient(transparent 7px,#58def9 7px 11px,transparent 11px)}
+.tm-track::before,.tm-track::after,.tm-track i{position:absolute;pointer-events:none;content:"";top:9px;transform:translate(-50%,-50%);border-radius:50%;height:12px;width:12px;background:#ffc65e;border:2px solid #152a36}
+.tm-track::before{left:0;background:#0c2639;border-color:#56e8ff}
+.tm-track::after{left:100%;width:3px;height:15px;border:0;border-radius:0;background:#56e8ff}
+.tm-track.fixed{cursor:default;opacity:.65}
+.tm-status{color:#cee5ee;font-size:12px;line-height:1.4;min-height:16px}
+@container (max-width:410px){
+ #trimPosition{padding:6px}
+ #trimPosition button,#trimPosition select{font-size:12px;padding:4px 5px}
+ #trimPosition input{width:57px;font-size:16px}
+ #trimPosition .tm-adjust,#trimPosition label{gap:3px;font-size:12px}
+ .tm-top{grid-template-columns:minmax(0,1fr) 111px auto}
+ .tm-status{font-size:11px}
+}
+@media(pointer:coarse){
+ #trimPosition button,#trimPosition select,#trimPosition input{height:37px}
+ .tm-track{height:28px;background:linear-gradient(transparent 12px,#58def9 12px 16px,transparent 16px)}
+ .tm-track::before,.tm-track::after,.tm-track i{top:14px}
+}

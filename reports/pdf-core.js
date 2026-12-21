@@ -314,7 +314,7 @@ async function buildProjectFile(input,mode,includePlans,progress){
    y=row(y,['Trim','Runs','Linear feet','Stock pieces'],w,{head:true,right});
    for(const [i,t] of details.entries()){space(24);y=row(y,[t.kind,t.runs,num(t.length,2),t.pieces],w,{shade:i%2===0,right});}
    y+=12;
-   paragraph('Stock rounds up per run. Allow separately for laps and field cuts.');
+   paragraph('One blank per piece, without offcut reuse. Overlap '+inch(trim.settings.lapInches||0)+' in. Verify lap direction and field cuts.');
   }else paragraph('Trim is not included in these panel quantities. Verify trim locations, hems, laps and allowances separately.');
   for(const w of warnings)paragraph(w,C.alert);
   for(const r of layout.rows)if(r.cutReview)paragraph('Review '+r.name+' before ordering. Check the wall profile and openings.',C.alert);
@@ -324,6 +324,26 @@ async function buildProjectFile(input,mode,includePlans,progress){
   section('BEFORE ORDERING');
   paragraph('Confirm measurements against the site and current drawings. Have the fabricator verify panel lengths, material availability and installation details. This report is a planning estimate.');
   if(!quote.rows.length)paragraph('No pricing has been entered. Quantities exclude costs for materials, labor and taxes.',C.muted);
+ }
+ function drawTrimCuts(){
+  const widths=[172,63,65,56,49,58,69],right=[1,2,3,4,5,6];
+  const lap=trim.settings.lapInches||0,stock=trim.settings.stockLength*12;
+  function begin(){
+   page('Trim cuts','Joint positions and cut lengths');
+   txt('INCHES     /     '+inch(stock)+' stock     /     '+inch(lap)+' overlap     /     '+inch(stock-lap)+' seam spacing',40,98,10,{bold:true,maxWidth:532});
+   wrap('Measure from the hollow start marker in Move trim. The first cut includes the lap under the next piece. Full is the number of full stock pieces between the first and last cuts. Verify laps and field cuts.',40,118,530,9.5,{color:C.muted});
+   return row(155,['Run','Length','Pieces','First cut','Full','Last cut','First seam'],widths,{head:true,right,h:22});
+  }
+  let y=begin();
+  for(const [i,m] of trim.segments.entries()){
+   if(y>681)y=begin();
+   const s=m.stock;
+   y=row(y,[m.label,inch(m.length*12),m.pieces,inch(s.first),s.full,s.last?inch(s.last):'-',s.firstSeam?inch(s.firstSeam):'-'],widths,{right,shade:i%2===0,h:20});
+   txt(m.detail,47,y+2,8.4,{color:C.muted,maxWidth:517});
+   y+=16;
+  }
+  if(y>682)y=begin();
+  txt('Total stock pieces   /   '+trim.totals.reduce((total,r)=>total+r.pieces,0)+'     ·     No offcut reuse',40,y+12,10.5,{bold:true,maxWidth:532});
  }
  function drawStripDetails(){
   // Fitted end heights and the opening intersections use the same inch coordinates as the wall sheets.
@@ -422,6 +442,7 @@ async function buildProjectFile(input,mode,includePlans,progress){
   drawOrders();
   if(wall.qty||layout.masonryArea)drawWallPages(ctx,schedule);
   if(wall.qty)drawStripDetails();
+  if(trim.segments.length)drawTrimCuts();
  }else if(mode!=='quote'){
   section('Overview',()=>{coverPage();if(images.length)viewPage();});
   if(opt.measurements)section('Roof plan',roofPlan);
@@ -429,6 +450,7 @@ async function buildProjectFile(input,mode,includePlans,progress){
    section('Order quantities',()=>{drawOrders();drawNotes();});
    if(wall.qty||layout.masonryArea)section('Wall elevations',()=>drawWallPages(ctx,schedule));
    if(wall.qty&&opt.panels)section('Strip details',drawStripDetails);
+   if(trim.segments.length)section('Trim cuts',drawTrimCuts);
   }
  }
  if(mode==='quote'||(mode==='full'&&(quote.rows.length||state.quote.notes||state.quote.number||Object.values(state.customer).some(Boolean))))section('Estimate',drawQuote);

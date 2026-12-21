@@ -99,8 +99,11 @@ function trimMaterials(state){
  const rows=layout.totals.map(row=>'<tr><td>'+escape(row.kind)+'</td><td>'+row.runs+'</td><td>'+number(row.length,2)+'</td><td>'+row.pieces+'</td></tr>').join('');
  const warnings=layout.warnings.map(message=>'<li>'+escape(message)+'</li>').join('');
  return '<section><h2>Building trim quantities</h2><p>'+number(layout.settings.stockLength,2)+' ft stock · trim color '+escape(layout.settings.color)+
-  '. Stock rounds up per run. Allow separately for laps and field cuts. Pricing follows the rates entered on the quote.</p>'+
+  '. Overlap '+number(layout.settings.lapInches||0,3)+'″. One stock length per piece, without offcut reuse. Verify laps and field cuts. Pricing follows the rates entered on the quote.</p>'+
   '<table><thead><tr><th>Trim</th><th>Runs</th><th>Linear ft</th><th>Stock pieces</th></tr></thead><tbody>'+rows+'</tbody></table>'+
+  (layout.segments.length?'<h3>Trim cuts in inches</h3><p>Start at the hollow marker. Each full middle piece advances '+number(layout.settings.stockLength*12-(layout.settings.lapInches||0),3)+'″ to the next visible seam.</p>'+
+   '<table><thead><tr><th>Run</th><th>First cut</th><th>Full middle pieces</th><th>Last cut</th><th>First seam</th></tr></thead><tbody>'+
+   layout.segments.map(m=>'<tr><td>'+escape(m.label)+' · '+escape(m.detail)+'</td><td>'+number(m.stock.first,3)+'</td><td>'+m.stock.full+'</td><td>'+(m.stock.last?number(m.stock.last,3):'–')+'</td><td>'+(m.stock.firstSeam?number(m.stock.firstSeam,3):'–')+'</td></tr>').join('')+'</tbody></table>':'')+
   (warnings?'<h3>Trim locations to review</h3><ul>'+warnings+'</ul>':'')+'</section>';
 }
 

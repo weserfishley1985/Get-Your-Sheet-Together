@@ -8,6 +8,7 @@ import {openingFills} from './opening-fills.mjs';
 import {masonryTile} from './masonry-pattern.mjs';
 import {porchPostSides} from './porch-posts.mjs';
 import {chimneyGroups} from './chimney-geometry.mjs';
+import {trimCrossings,trimInk} from './trim-joints.mjs';
 import {roofTrimLayout} from './roof-trim.mjs';
 
 let viewerCount=0;
@@ -17,6 +18,11 @@ let viewerCount=0;
 export function createViewer(host){
  const tileId='masonry-'+(++viewerCount);
  const homeAngle=Math.PI+.58,homeTilt=.46;
+ let projection,paintJoints;
+ function pickTrim(event){
+  const el=event.target.closest('[data-trim-id]');
+  if(el)return Number(el.getAttribute('data-trim-id'));
+ }
  let state,summary,showPanels,beginShift,drag,down,moved=false,focusMode=false,anchor=null,view={target:{x:0,y:0,z:0},radius:40,theta:homeAngle,phi:.9,zoom:1,tilt:homeTilt};
  const projected=(x,y,z)=>{const c=Math.cos(view.theta),s=Math.sin(view.theta),rx=z*s-x*c,depth=x*s+z*c;return {x:rx,y:-depth*view.tilt-y,depth}};
  const point=(x,y,z)=>{const p=projected(x,y,z);return [p.x,p.y]};
@@ -46,7 +52,7 @@ export function createViewer(host){
   for(const member of trims.segments)for(const surface of member.surfaces){
    const id=surface.wallId||surface.faceId,owners=surface.wallId?wallTrim:roofTrim;
    if(!owners.has(id))owners.set(id,[]);
-   owners.get(id).push({kind:member.kind,points:surface.points});
+   owners.get(id).push({member,surface});
   }
   const fills=new Map();
   if(state.showOpeningFills===true)for(const row of walls.rows){
@@ -129,12 +135,28 @@ export function createViewer(host){
    flush();return true;
   }
   svg.append(make('rect',{width,height,fill:'#0a2032'}));svg.append(make('text',{x:24,y:34,fill:'#c5e3e9','font-size':16,'font-family':'system-ui'},'3D compatibility view'));
+  const jointPaths=[];
+  projection=p=>{
+   const [x,y]=point(p.x,p.z,-p.y);
+   return {x:x*scale+tx,y:y*scale+ty,w:1};
+  };
+  const toScreen=v=>screen(point(v.x,v.z,-v.y));
   function drawTrim(surfaces){
-   for(const {kind,points} of surfaces||[]){
-    svg.append(make('polygon',{'data-building-trim':kind,'pointer-events':'none',
-     points:points.map(v=>screen(point(v.x,v.z,-v.y))).join(' '),fill:model.trims.settings.color}));
+   for(const {member,surface} of surfaces||[]){
+    svg.append(make('polygon',{'data-building-trim':member.kind,'data-trim-id':member.id,'pointer-events':'none',
+     points:surface.points.map(toScreen).join(' '),fill:model.trims.settings.color}));
+    const path=make('path',{'data-trim-seams':member.id,'pointer-events':'none',fill:'none',
+     stroke:trimInk(model.trims.settings.color),'stroke-width':1.5,'stroke-linecap':'round'});
+    svg.append(path);
+    jointPaths.push({path,id:member.id,surface});
    }
   }
+  paintJoints=layout=>{
+   for(const {path,id,surface} of jointPaths){
+    const run=layout.segments[id];
+    if(run)path.setAttribute('d',trimCrossings(run,surface).map(pair=>'M'+pair.map(toScreen).join('L')).join(' '));
+   }
+  };
   const wallLayout=model.walls;
   beginShift=event=>{
    const el=event.target.closest('[data-wall-id],[data-roof-id]');
@@ -296,7 +318,9 @@ export function createViewer(host){
    }
    if(row)document.dispatchEvent(new CustomEvent('wall-picked',{detail:{wallId:id,offset:station,stripCenter:cell.hasAttribute('data-strip-center')?Number(cell.getAttribute('data-strip-center')):null}}));
   });
+  paintJoints(model.trims);
   host.replaceChildren(svg);
+  if(host.classList?.contains('moving-trim'))host.dispatchEvent(new Event('trim-view'));
  }
  if(typeof ResizeObserver==='function'){
   new ResizeObserver(()=>{if(state&&!host.hidden)redraw();}).observe(host);
@@ -313,5 +337,5 @@ export function createViewer(host){
   if(state)redraw();
  }
  function captureViews(){return []}
- return {update,panelDrag:event=>beginShift?.(event),getViewState,setViewState,captureViews,setFocus,resetCamera,zoomBy};
+ return {update,projectTrim:p=>projection?.(p),pickTrim,setTrimSeams:layout=>paintJoints?.(layout),panelDrag:event=>beginShift?.(event),getViewState,setViewState,captureViews,setFocus,resetCamera,zoomBy};
 }

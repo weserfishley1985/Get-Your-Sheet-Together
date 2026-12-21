@@ -1,5 +1,5 @@
 import {trimTypes,trimDimensions,readTrimSettings,roofTrimLayout} from './roof-trim.mjs';
-export function setupRoofTrimControls({getState,currentEdge,applyOverhang,checkpoint,render,showDialog,viewTrim}){
+export function setupRoofTrimControls({getState,currentEdge,applyOverhang,checkpoint,render,showDialog,viewTrim,moveTrim}){
  const $=id=>document.getElementById(id),button=document.createElement('button');button.id='addRoofOverhang';button.className='full';button.textContent='Add eave / rake overhang';$('edgeEditor').append(button);
  button.onclick=()=>{const edge=currentEdge();if(!edge)return;showDialog('Add roof overhang','<p class="source">Adds horizontal distance to the selected exterior Eave or Rake, preserving the pitched roof surface and wall positions. Connected collinear rake edges extend together.</p><label>Additional overhang (inches)<input id="overhangInches" type="number" min="0.125" max="48" step="0.125" value="12"></label><button id="applyRoofOverhang" class="primary full">Extend selected roof edge</button><p id="overhangFeedback" role="status"></p>');$('applyRoofOverhang').onclick=()=>{try{applyOverhang(edge,+$('overhangInches').value);$('dialog').close()}catch(error){$('overhangFeedback').textContent=error.message}}};
  const section=document.createElement('section');
@@ -16,16 +16,18 @@ export function setupRoofTrimControls({getState,currentEdge,applyOverhang,checkp
   const choices=trimTypes.map(([key])=>'<label class="check"><input type="checkbox" id="'+ids[key]+'"> '+types[key]+'</label>').join('');
   const sizes=trimDimensions.map(([key,label,min,max])=>'<label>'+label+'<input type="number" id="trim-'+key+'" min="'+min+'" max="'+max+'" step="any" inputmode="decimal"></label>').join('');
   showDialog('Building trim','<div id="trimForm"><fieldset class="trim-options"><legend>Apply to this building</legend>'+choices+'<button type="button" id="selectAllTrim">Select all trim</button></fieldset>'+
-    '<div class="form-grid">'+sizes+'<label>Trim color<input id="trimColor" type="color"></label></div>'+
+    '<div class="form-grid">'+sizes+'<label>Overlap at joints (in)<input type="number" id="trimLap" min="0" max="24" step="any" inputmode="decimal"></label><label>Trim color<input id="trimColor" type="color"></label></div>'+
     '<h3>Material quantities</h3><div id="trimTotals" aria-live="polite"></div>'+
-    '<p class="source">Casing uses two jambs and a head, plus a sill on windows. Heads and sills span both jambs. Stock rounds up for each run. Allow separately for laps and field cuts.</p>'+
+    '<p class="source">Casing uses two jambs and a head, plus a sill on windows. Heads and sills span both jambs. The next piece covers the overlap. Stock is counted per piece with no offcut reuse. Verify field cuts and lap direction.</p>'+
+    (moveTrim?'<button type="button" id="applyMoveTrim" class="full">Apply &amp; move seams</button>':'')+
     '<button id="applyRoofTrim" class="primary full">Apply trim &amp; view in 3D</button></div>');
   for(const [key] of trimTypes)$(ids[key]).checked=current[key];
   for(const [key] of trimDimensions)$('trim-'+key).value=current[key];
   $('trimColor').value=current.color;
+  $('trimLap').value=current.lapInches||0;
   const form=$('trimForm'),totals=$('trimTotals');
   function values(){
-   const raw={...current,color:$('trimColor').value};
+   const raw={...current,color:$('trimColor').value,lapInches:$('trimLap').valueAsNumber};
    for(const [key] of trimTypes)raw[key]=$(ids[key]).checked;
    for(const [key,,,,option] of trimDimensions){
     const input=$('trim-'+key);
@@ -48,6 +50,19 @@ export function setupRoofTrimControls({getState,currentEdge,applyOverhang,checkp
       for(const value of [row.kind,row.length.toFixed(2),String(row.pieces)])tr.insertCell().textContent=value;
      }
      totals.append(table);
+     if(layout.segments.length){
+      const notes=document.createElement('details'),title=document.createElement('summary');
+      title.textContent='Run lengths, cuts and seams ('+layout.segments.length+')';notes.append(title);
+      const inch=v=>Number(v.toFixed(3))+'″';
+      for(const m of layout.segments){
+       const p=document.createElement('p'),s=m.stock;
+       const cuts=[inch(s.first),s.full?s.full+' × '+inch(draft.stockLength*12):'',s.last?inch(s.last):''].filter(Boolean).join(' + ');
+       const seams=m.limited?'See display limit warning':m.seams.length>24?inch(s.firstSeam)+' then every '+inch(s.step):m.seams.map(inch).join(', ');
+       p.textContent=m.label+' · '+m.detail+' · '+inch(12*m.length)+' run · Cuts '+cuts+(seams?' · Seams from start '+seams:' · One piece');
+       notes.append(p);
+      }
+      totals.append(notes);
+     }
     }else totals.textContent='Select the trim you want to apply.';
     if(layout.warnings.length){
      const notes=document.createElement('details'),title=document.createElement('summary');
@@ -55,19 +70,25 @@ export function setupRoofTrimControls({getState,currentEdge,applyOverhang,checkp
      for(const message of layout.warnings){const p=document.createElement('p');p.textContent=message;notes.append(p);}
      totals.append(notes);
     }
+    if($('applyMoveTrim'))$('applyMoveTrim').disabled=!layout.segments.length;
     $('applyRoofTrim').disabled=false;
     return draft;
-   }catch(error){totals.textContent=error.message;$('applyRoofTrim').disabled=true;return null;}
+   }catch(error){totals.textContent=error.message;if($('applyMoveTrim'))$('applyMoveTrim').disabled=true;$('applyRoofTrim').disabled=true;return null;}
   }
   $('selectAllTrim').onclick=()=>{
    for(const [key] of trimTypes)$(ids[key]).checked=true;
    update();
   };
   form.addEventListener('input',update);update();
-  $('applyRoofTrim').onclick=()=>{
+  function apply(move){
    const draft=update();if(!draft)return;
-   checkpoint();getState().trim=draft;$('dialog').close();render();viewTrim();
-  };
+   if(JSON.stringify(draft)!==JSON.stringify(getState().trim)){checkpoint();getState().trim=draft;}
+   $('dialog').close();
+   if(move)moveTrim();
+   else{render();viewTrim();}
+  }
+  $('applyRoofTrim').onclick=()=>apply(false);
+  if($('applyMoveTrim'))$('applyMoveTrim').onclick=()=>apply(true);
  }
  $('roofTrimSetup').onclick=open;
  $('trim3d').onclick=open;

@@ -36,7 +36,7 @@ export function roofEdgeBand(data,triangles,a,b,nx,ny,width,lift,faceId){
    const u=s-skew*t,x=a.x+tx*u+nx*t,y=a.y+ty*u+ny*t;
    return {x,y,z:data.height({x,y})+lift};
   });
-  surfaces.push({faceId,points});
+  surfaces.push({faceId,points,stations:strip.map(p=>p.y/len)});
  }
  return surfaces;
 }
@@ -74,7 +74,7 @@ function addCaps(state,settings,parts,warnings){
   if(wings.some(w=>!w?.surfaces.length)||wings[0].nx*wings[1].nx+wings[0].ny*wings[1].ny>-.999){
    warnings.push(detail+' needs two opposing roof planes sloping away from the ridge.');continue;
   }
-  parts.push({kind:'Ridge cap',detail,a,b,faceIds:owners.map(o=>o.face.id),
+  parts.push({kind:'Ridge cap',detail,a,b,axis:[a,b].map(p=>({...p,z:u.data.height(p)+lift})),faceIds:owners.map(o=>o.face.id),
    length:Math.hypot(distance(a,b),u.data.height(a)-u.data.height(b))/FT,surfaces:wings.flatMap(w=>w.surfaces)});
  }
 }
@@ -101,7 +101,10 @@ function addCasing(state,settings,parts,warnings){
    const left=o.offset,right=left+o.width,bottom=o.sill,top=bottom+o.height;
    function add(label,x0,x1,z0,z1,length){
     const points=[point(x0,z0),point(x1,z0),point(x1,z1),point(x0,z1)];
-    parts.push({kind:'Opening casing',detail:name+' · '+label,wallId:wall.id,openingId:o.id,length,surfaces:[{wallId:wall.id,points}]});
+    const jamb=label.endsWith('jamb'),mid=(z0+z1)/2;
+    const axis=jamb?[point((x0+x1)/2,z0),point((x0+x1)/2,z1)]:[point(x0,mid),point(x1,mid)];
+    parts.push({kind:'Opening casing',detail:name+' · '+label,wallId:wall.id,openingId:o.id,length,axis,
+     surfaces:[{wallId:wall.id,points,stations:jamb?[0,0,1,1]:[0,1,1,0]}]});
    }
    add('Left jamb',left-casing,left,bottom,top,o.height);
    add('Right jamb',right,right+casing,bottom,top,o.height);

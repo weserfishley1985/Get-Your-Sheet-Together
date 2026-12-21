@@ -18,6 +18,7 @@ import {setupWallEditor} from './wall-editor.mjs';
 import {setupWallClickTools} from './wall-click-tools.mjs';
 import {getWalls} from './walls.mjs';
 import {chimneyGroups} from './chimney-geometry.mjs';
+import {setupTrimPosition} from './trim-position.mjs';
 import {setupRoofTrimControls} from './roof-trim-controls.mjs';
 import {addRoofOverhang} from './roof-trim.mjs';
 import {cameraForViewer} from './facade-geometry.mjs';
@@ -29,7 +30,7 @@ import {buildPlanProject} from './plan-building.mjs';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const colors={Unlabeled:'#dfeeff',Ridge:'#ffc44d',Hip:'#39cbff',Valley:'#ff7e91',Rake:'#be96ff',Eave:'#74e5c0',Flashing:'#f59d54'};
 const num=(n,d=0)=>n.toLocaleString('en-US',{maximumFractionDigits:d}),feet=n=>{let inches=Math.round(n*12);return `${Math.floor(inches/12)}′ ${inches%12}″`};
-let wallPanelControls,roofCatalog,panelPosition;
+let wallPanelControls,roofCatalog,panelPosition,trimPosition;
 let state=createProjectState(),selected=null,selectedOutline=null,selectedEdge=null,step=1,tool='pan',draft=[],draftTargets=[],history=[],edgeType='Eave',view='map',locked=false,viewer=null,summary=null,pendingCamera=null;
 const map=L.map('map',{center:[44.9385,-123.0303],zoom:18,maxZoom:23,minZoom:3,zoomAnimation:false,doubleClickZoom:false,zoomControl:true});
 async function generateHouse(){try{const width=+$('#houseWidth').value,depth=+$('#houseDepth').value,pitch=+$('#housePitch').value,wallHeight=+$('#wallHeight').value;if(state.faces.length&&!(await confirmReplacement('Replace the existing roof planes with this house? You can restore them with Undo.','Replace roof planes')))return;const center=map.getCenter(),origin={lat:center.lat,lng:center.lng},template=gableHouseTemplate({widthFeet:width,depthFeet:depth,pitch,eaveHeight:wallHeight}),toGeo=point=>unproject(point,origin),part={id:crypto.randomUUID(),name:'Main house',wallHeight:template.wallHeight,footprint:template.footprint.map(toGeo)};checkpoint();state.origin=origin;state.outlines=[];state.faces=template.faces.map(face=>({...face,id:crypto.randomUUID(),points:face.points.map(toGeo)}));state.wallFinishes=(state.wallFinishes||[]).filter(f=>(state.walls||[]).some(w=>w.id===f.wallId));state.wallOpenings=(state.wallOpenings||[]).filter(o=>(state.walls||[]).some(w=>w.id===o.wallId));state.building={kind:'multi-gable',parts:[part]};selected=state.faces[0].id;selectedOutline=null;selectedEdge=null;draft=[];draftTargets=[];$('#dialog').close();fit();render();updateEditor();toast('Editable gable house generated from typed dimensions. Drag corners or edit lines and pitches anytime.')}catch(err){toast(err.message)}}
@@ -417,6 +418,7 @@ function render(){
  if($('#photoFills'))$('#photoFills').hidden=!state.wallOpenings?.length;
  wallPanelControls?.refresh();
  panelPosition?.refresh();
+ trimPosition?.refresh();
  if($('#focus3d').getAttribute('aria-pressed')!=='true'){
   $('#threeHint').textContent=step===5&&state.wallPanels?.show?'Drag to orbit · click a wall panel for its cut sheet':'Drag to orbit · scroll to zoom';
  }
@@ -464,7 +466,7 @@ function updateMetrics(){for(const [id,val]of Object.entries({flatArea:num(summa
 function updateEditor(){const f=face();$('#faceEditor').hidden=!f;if(!f)return;$('#faceName').value=f.name;$('#faceType').value=f.type;$('#pitch').value=f.pitch;$('#bearing').value=f.bearing;$('#eaveHeight').value=f.eave;$('#bearingValue').textContent=`${num(f.bearing,2)}° ${['N','NE','E','SE','S','SW','W','NW'][Math.round(f.bearing/45)%8]}`}
  for(const [id,key,min,max]of [['pitch','pitch',0,24],['bearing','bearing',0,359],['eaveHeight','eave',0,200]])$('#'+id).onchange=e=>{const f=face(),n=Number(e.target.value);if(!f)return;if(e.target.value===''||!Number.isFinite(n)||n<min||n>max){updateEditor();return toast(`Enter a value from ${min} to ${max}.`)}checkpoint();f[key]=n;solveConnected();render();updateEditor()};$('#bearing').oninput=e=>$('#bearingValue').textContent=e.target.value+'°';$$('[data-bearing]').forEach(b=>b.onclick=()=>{if(!face())return;checkpoint();face().bearing=+b.dataset.bearing;solveConnected();render();updateEditor()});$('#faceName').onchange=e=>{if(!face())return;checkpoint();face().name=e.target.value.trim()||'Roof plane';render();updateEditor()};$('#faceType').onchange=e=>{if(!face())return;checkpoint();face().type=e.target.value;render()};$('#deletePlane').onclick=()=>{if(!face())return;checkpoint();state.faces=state.faces.filter(f=>f.id!==selected);selected=state.faces.at(-1)?.id||null;render();updateEditor();toast('Plane deleted. Use Undo to restore it.')};
 const titles=['Find your roof','Label and measure roof lines','Set each plane’s pitch','Review your measurements','Lay out metal panels'],instructions=['Click a roof with Auto-outline to preview a 3D draft or draw the planes yourself.','Click a roof line to highlight it, then assign its type or enter a field-measured length.','Select a plane, enter its pitch, and point the downslope arrow toward its eave.','Check plane dimensions and pitched-plane junction status before relying on the model.','Choose effective coverage and cut-length limits. The layout runs along each plane’s slope.'];
-function goStep(n){if(n!==5)panelPosition?.close(false);step=n;state.ui.step=n;$$('#steps button').forEach(b=>b.classList.toggle('active',+b.dataset.step===n));$('#stepLabel').textContent='STEP 0'+n;$('#heading').textContent=titles[n-1];$('#instruction').textContent=instructions[n-1];$('#next').textContent=n===5?'Save project':`Next: ${['','label edges','set pitch','review','panels & 3D'][n]} →`;$('#stepContent').innerHTML=n===2?'<div class="edge-options">'+Object.entries(colors).map(([name,color])=>`<button data-edge="${name}" style="--edge:${color}" class="${name===edgeType?'active':''}">${name}</button>`).join('')+'</div><p class="source">First click selects and highlights a line. Then choose its type. Draw adjoining planes for ridges, hips, and valleys.</p>':n===4?'<div class="review"><b>Geometry check</b><br>Only roof planes count toward 3D and takeoff. Shared pitched edges must report aligned before relying on the model.</div>':'';$$('[data-edge]').forEach(b=>b.onclick=()=>{edgeType=b.dataset.edge;$$('[data-edge]').forEach(x=>x.classList.toggle('active',x===b));const edge=currentEdge();if(edge)applyEdge(edge.key,edgeType)});if(tool!=='draw')setTool('pan');render()}
+function goStep(n){if(n!==5){panelPosition?.close(false);trimPosition?.close(false);}step=n;state.ui.step=n;$$('#steps button').forEach(b=>b.classList.toggle('active',+b.dataset.step===n));$('#stepLabel').textContent='STEP 0'+n;$('#heading').textContent=titles[n-1];$('#instruction').textContent=instructions[n-1];$('#next').textContent=n===5?'Save project':`Next: ${['','label edges','set pitch','review','panels & 3D'][n]} →`;$('#stepContent').innerHTML=n===2?'<div class="edge-options">'+Object.entries(colors).map(([name,color])=>`<button data-edge="${name}" style="--edge:${color}" class="${name===edgeType?'active':''}">${name}</button>`).join('')+'</div><p class="source">First click selects and highlights a line. Then choose its type. Draw adjoining planes for ridges, hips, and valleys.</p>':n===4?'<div class="review"><b>Geometry check</b><br>Only roof planes count toward 3D and takeoff. Shared pitched edges must report aligned before relying on the model.</div>':'';$$('[data-edge]').forEach(b=>b.onclick=()=>{edgeType=b.dataset.edge;$$('[data-edge]').forEach(x=>x.classList.toggle('active',x===b));const edge=currentEdge();if(edge)applyEdge(edge.key,edgeType)});if(tool!=='draw')setTool('pan');render()}
 function navigateStep(n){
  goStep(n);
  if(n===5&&view!=='three')void setView('three');
@@ -500,7 +502,7 @@ $('#groupPanelLengths').onchange = event => {
 };
 $('#showPanels').onchange=e=>{checkpoint();state.ui.showPanels=e.target.checked;render()};
 $('#snapTolerance').oninput=e=>$('#snapToleranceValue').textContent=`${num(+e.target.value,1)} in`;$('#snapTolerance').onchange=e=>{checkpoint();state.settings.snapTolerance=+e.target.value;if(state.settings.autoSnap!==false)solveConnected(true);render()};$('#autoSnap').onchange=e=>{checkpoint();state.settings.autoSnap=e.target.checked;clearSnapPreview();if(e.target.checked)solveConnected(true);render()};$('#gridSnap').onchange=e=>{checkpoint();state.settings.gridSnap=e.target.checked;clearSnapPreview();render();toast(e.target.checked?'Recommended 1 ft grid snapping enabled.':'Grid recommendations off; roof geometry snapping stays available.')};$('#snapJunctions').onclick=()=>{checkpoint();const result=solvePlaneJunctions(state.faces,state.origin,{fixedFaceId:selected,snapTolerance:(state.settings.snapTolerance??6)/12*FT});if(!result.changed)history.pop();render();updateEditor();toast([...result.report,...result.vertexReport].some(j=>j.status!=='aligned')?'Some named plane junctions exceed the safe correction limit and remain highlighted.':result.changed?'Connected roof junctions reconciled from their pitch equations.':'Shared junctions are already aligned.')};
-async function setView(mode){if(mode!=='three')panelPosition?.close(false);if(mode!=='map'&&tool==='auto')setTool('pan');view=mode;state.ui.view=mode;$('.workspace').classList.toggle('three-mode',mode==='three');$('#map').hidden=mode==='three';$('#three').hidden=mode!=='three';$('#threeTip').hidden=mode!=='three';$('#lock').hidden=mode==='three';for(const [id,m]of [['mapView','map'],['planView','plan'],['threeView','three']])$('#'+id).classList.toggle('active',mode===m);if(mode==='three'){if(map.hasLayer(tiles))map.removeLayer(tiles);await render3D(true)}else{setInspectMode(false);map.invalidateSize();if(mode==='plan'){if(map.hasLayer(tiles))map.removeLayer(tiles);$('#map').classList.add('plan-mode')}else{if(!map.hasLayer(tiles))tiles.addTo(map);$('#map').classList.remove('plan-mode')}render()}}
+async function setView(mode){if(mode!=='three'){panelPosition?.close(false);trimPosition?.close(false);}if(mode!=='map'&&tool==='auto')setTool('pan');view=mode;state.ui.view=mode;$('.workspace').classList.toggle('three-mode',mode==='three');$('#map').hidden=mode==='three';$('#three').hidden=mode!=='three';$('#threeTip').hidden=mode!=='three';$('#lock').hidden=mode==='three';for(const [id,m]of [['mapView','map'],['planView','plan'],['threeView','three']])$('#'+id).classList.toggle('active',mode===m);if(mode==='three'){if(map.hasLayer(tiles))map.removeLayer(tiles);await render3D(true)}else{setInspectMode(false);map.invalidateSize();if(mode==='plan'){if(map.hasLayer(tiles))map.removeLayer(tiles);$('#map').classList.add('plan-mode')}else{if(!map.hasLayer(tiles))tiles.addTo(map);$('#map').classList.remove('plan-mode')}render()}}
 $('#mapView').onclick=()=>setView('map');$('#planView').onclick=()=>setView('plan');$('#threeView').onclick=()=>setView('three');
 wallPanelControls = setupWallPanelControls({getState:()=>state,checkpoint,render,showDialog,onInvalid:toast,
  viewPanels:()=>{goStep(5);void setView('three')}
@@ -511,7 +513,7 @@ $('#wallFinishes').onclick=reviewWallFinishes;
 setupWallClickTools({getState:()=>state,checkpoint,render,showDialog,map,setView,
  inspectPanel:(wallId,offset)=>view==='three' && step===5 && state.wallPanels?.show===true && Boolean(wallPanelControls) && wallPanelControls.openPanel(wallId,offset)!==false,
  setTool:()=>{goStep(1);setTool('pan')}});
-setupRoofTrimControls({getState:()=>state,currentEdge,checkpoint,render,showDialog,viewTrim:()=>{if(view!=='three')void setView('three')},applyOverhang:(edge,inches)=>{const faces=addRoofOverhang(state.faces,state.origin,edge.face.id,edge.index,inches);checkpoint();state.faces=faces;const face=faces.find(f=>f.id===edge.face.id);selectedEdge=roofEdgeKey(face.points[edge.index],face.points[(edge.index+1)%face.points.length],face);render();updateEditor()}});
+setupRoofTrimControls({getState:()=>state,currentEdge,checkpoint,render,showDialog,moveTrim:document.body.dataset.startScene==='shared'?null:()=>trimPosition.open(),viewTrim:()=>{if(view!=='three')void setView('three')},applyOverhang:(edge,inches)=>{const faces=addRoofOverhang(state.faces,state.origin,edge.face.id,edge.index,inches);checkpoint();state.faces=faces;const face=faces.find(f=>f.id===edge.face.id);selectedEdge=roofEdgeKey(face.points[edge.index],face.points[(edge.index+1)%face.points.length],face);render();updateEditor()}});
 const setInspectMode=on=>{
  $('#focus3d').setAttribute('aria-pressed',String(on));
  $('#threeHint').textContent=on?'Click a roof or wall to inspect its panels':'Drag to orbit · scroll to zoom';
@@ -556,15 +558,20 @@ function updateViewer(project,layout,reset=false){
  viewer.update(display,layout,moving||$('#showPanels').checked,reset);
 }
 if(document.body.dataset.startScene!=='shared'){
+ function enterPosition(){
+  if(document.body.dataset.wallTool)$('#cancelWallClick')?.click();
+  setInspectMode(false);
+  goStep(5);
+  if(view!=='three')void setView('three');
+  if(window.matchMedia('(max-width: 850px)').matches)$('#three').scrollIntoView({block:'center'});
+ }
+ trimPosition=setupTrimPosition({
+  getState:()=>state,getViewer:()=>viewer,checkpoint,render,toast,
+  enter(){panelPosition?.close(false);enterPosition();}
+ });
  panelPosition=setupPanelPosition({
   getState:()=>state,getViewer:()=>viewer,checkpoint,render,sync:settingsToUI,toast,
-  enter(){
-   if(document.body.dataset.wallTool)$('#cancelWallClick')?.click();
-   setInspectMode(false);
-   goStep(5);
-   if(view!=='three')void setView('three');
-   if(window.matchMedia('(max-width: 850px)').matches)$('#three').scrollIntoView({block:'center'});
-  },
+  enter(){trimPosition?.close(false);enterPosition();},
   preview:project=>{
    if(!viewer)return;
    const layout=project.settings===state.settings?summary:summarize(project.faces,project.origin,project.settings);
