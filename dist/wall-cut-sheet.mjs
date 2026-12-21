@@ -1,3 +1,4 @@
+import {getPanelProfile,selectedPan} from './panel-catalog.mjs';
 import {REPORT_APP,REPORT_HEADER_CSS,reportFrame,reportLogoData,printDocument} from './report.mjs';
 import {wallCellCorners,wallPanelSeams} from './walls.mjs';
 const xml = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -26,7 +27,9 @@ function sourceNotes(state,row) {
 }
 
 function orderBasis(state,settings) {
-  return (state.settings?.groupPanelLengths?'Length grouping enabled. Required blanks within 1″ on this wall can share an order length. ':'Length grouping off. ')+'Maximum order length '+feet(settings.maxLength)+'.';
+  const profile=getPanelProfile(settings.profileId,'wall');
+  const material=[profile?.name||settings.panelType,selectedPan(profile,settings.width,settings.panStyle)?.label,settings.gauge,settings.colorName].filter(Boolean).join(' · ');
+  return (material?material+'. ':'')+(state.settings?.groupPanelLengths?'Length grouping enabled. Required blanks within 1″ on this wall can share an order length. ':'Length grouping off. ')+'Maximum order length '+feet(settings.maxLength)+'.';
 }
 
 function finishNote(row) {

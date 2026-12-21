@@ -86,7 +86,8 @@ function wallMaterials(state){
    (wall.cutReview?'Review wall geometry':wall.panels.some(p=>p.oversize)?'Over maximum length':'Field verify')+'</td></tr>';
  }).join('');
  const profile=getPanelProfile(layout.settings.profileId,'wall');
- const spec=profile?'<p>'+escape(materialName(profile,layout.settings,profile.name))+' · '+escape(layout.settings.colorName||'Custom color')+'</p>':'';
+ const name=profile?.name||layout.settings.panelType||'Wall siding';
+ const spec='<p>'+[materialName(profile,layout.settings,name),layout.settings.gauge,layout.settings.colorName||'Custom color'].filter(Boolean).map(escape).join(' · ')+'</p>';
  return '<section><h2>Wall panel quantities</h2>'+spec+'<p>'+layout.count+' panels · '+escape(layout.settings.width)+'″ effective coverage · '+
   number(layout.area)+' ft² net siding · '+(layout.masonryArea?number(layout.masonryArea)+' ft² masonry excluded · ':'')+number(layout.orderArea)+' ft² ordered blanks. Wall panel pricing is separate.</p>'+
   '<table><thead><tr><th>Wall</th><th>Qty</th><th>Quantity × order length</th><th>Check</th></tr></thead><tbody>'+rows+'</tbody></table></section>';

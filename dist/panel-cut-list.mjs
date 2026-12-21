@@ -36,7 +36,7 @@ function groupSurface(surface,wall,cuts){
 function section(kind,settings,rows,materials,cuts){
  const wall=kind==='wall';
  const profile=getPanelProfile(settings.profileId,kind);
- const name=profile?.name||(wall?'Wall siding':materials.panelType);
+ const name=profile?.name||(wall?settings.panelType||'Wall siding':materials.panelType);
  const pan=selectedPan(profile,settings.width,settings.panStyle)?.label;
  const surfaces=rows.map(r=>{
   const groups=groupSurface(r,wall,cuts);
@@ -44,7 +44,7 @@ function section(kind,settings,rows,materials,cuts){
    ...(r.finish?{masonryArea:r.masonryArea,base:r.finish.height}:{}),...(r.infill?{infill:true}:r.baseHeight?{raised:r.baseHeight}:{})};
  });
  return {kind,label:wall?'Walls':'Roof & canopies',name,pan,finish:wall?settings.colorName:materials.colorName,
-  color:settings.color,gauge:wall?'':materials.gauge,settings,surfaces,qty:sum(surfaces)};
+  color:settings.color,gauge:wall?settings.gauge||'':materials.gauge,settings,surfaces,qty:sum(surfaces)};
 }
 export function panelSchedule(state,summary){
  const layout=wallPanelLayout(state);

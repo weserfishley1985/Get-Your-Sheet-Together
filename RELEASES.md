@@ -1,5 +1,15 @@
 # Release record
 
+## Unified wall panel controls — December 21, 2026
+
+R3 · compatible optional wall material labels in project format 15. The roof and wall sections now share one editor implementation with independent state. The former wall settings dialog has been removed. Live wall totals and warnings come from the existing panel layout. Expand the per-wall breakdown to see grouped order lengths and open a cut sheet. Visibility, selected-strip inspection and masonry editing stay separate from profile edits.
+
+Wall gauge starts unspecified. A selected gauge and custom profile name travel through save/open, portable reports, wall sheets and the cut list. Older projects retain their widths and colors. Reference-only catalog choices do not modify the installed product. Neither panel quantities nor area formulas changed.
+
+**Checks.** Exercised the bundled controls in V8 with a simulated DOM, including catalog coverage and pan options, reference products, finishes, custom entries, validation, undo, saved projects and roof isolation. Ran 25 targeted suites including the new wall material round-trip fixture. Replayed ten private drawing sheets from a blank project. Switching wall widths changed the wall count and restoring coverage restored it. Roof count and excluded masonry remained fixed. Checked wall selection, strip selection, CSV and HTML output and PDF wall page drawing commands. Windows blocked a visual browser check and native PDF export.
+
+**Recovery.** Restore source files and both generated pages together from 6e30df036207abb93cc0cc20c90c02f12cab8690. Older readers can omit the new optional wall labels when re-saving.
+
 ## Unified roof panel controls — December 21, 2026
 
 R3 · project format 15 unchanged. Roof panels now uses one inline editor for profile, pan, gauge, coverage, finish, maximum length and end allowance. Edits update the existing model and takeoff as they are made. Changing finish preserves the length override. Viewing a reference-only product leaves the installed roof unchanged. Custom profiles, existing color names, six classic colors, visibility, undo and wall catalog controls remain available. No change to the calculation formulas or the blank project start.

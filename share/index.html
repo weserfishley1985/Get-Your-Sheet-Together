@@ -1018,21 +1018,31 @@ svg.leaflet-image-layer.leaflet-interactive path {
  .ot-work{grid-template-columns:minmax(0,1fr) minmax(235px,42%);min-height:255px;height:65dvh;grid-template-rows:minmax(0,1fr)}
 }
 
-/* One inline roof editor. Product literature stays out of the live takeoff. */
-#panelSettings .roof-catalog{padding:0;border:0;background:none;margin:0}
-.roof-catalog label:not(.check){display:flex;flex-direction:column;gap:5px;margin:10px 0 0}
-.roof-catalog .two{align-items:flex-end}
-.roof-catalog .two label{line-height:1.3}
-.roof-catalog .roof-finish{display:flex;align-items:center;gap:8px}
-.roof-catalog .roof-finish select{flex:1;min-width:0}
-.roof-catalog .roof-chip{flex:0 0 30px;height:30px;border-radius:6px;border:1px solid #acc4d5;box-shadow:inset 0 0 0 2px #0d2234}
-.roof-catalog .catalog-modeled{margin:12px 0}
-.roof-catalog .catalog-caption,.roof-catalog .catalog-spec{overflow-wrap:anywhere}
-.roof-catalog .check{min-height:40px;margin:5px 0}
-.roof-catalog .roof-product{margin:8px 0}
-.roof-catalog .roof-product summary{padding:8px 0;font-size:.88rem}
-.roof-catalog .roof-product .catalog-spec:empty{display:none}
-.roof-catalog .roof-reference-only .source{color:#ffd08b}
+/* Inline roof and wall editors. Product literature stays out of the live takeoff. */
+.catalog-panel.panel-editor{padding:0;border:0;background:none;margin:0}
+.panel-editor label:not(.check){display:flex;flex-direction:column;gap:5px;margin:10px 0 0}
+.panel-editor .two{align-items:flex-end}
+.panel-editor .two label{line-height:1.3}
+.panel-editor .catalog-color-row{display:flex;align-items:center;gap:8px}
+.panel-editor .catalog-color-row select{flex:1;min-width:0}
+.panel-editor .catalog-chip{flex:0 0 30px;height:30px;border-radius:6px;border:1px solid #acc4d5;box-shadow:inset 0 0 0 2px #0d2234}
+.panel-editor .catalog-modeled{margin:12px 0}
+.panel-editor .catalog-caption,.panel-editor .catalog-spec{overflow-wrap:anywhere}
+.panel-editor .check{min-height:40px;margin:5px 0}
+.panel-editor .catalog-product{margin:8px 0}
+.panel-editor .catalog-product summary{padding:8px 0;font-size:.88rem}
+.panel-editor .catalog-product .catalog-spec:empty{display:none}
+.panel-editor .catalog-reference-only .source{color:#ffd08b}
+
+#wallPanelSettings .totals>div{flex-wrap:wrap;gap:3px 8px}
+#wallPanelSettings .totals b{margin-left:auto;font-variant-numeric:tabular-nums}
+#wallPanelSettings>.full{margin-top:8px}
+#wallBreakdown summary{padding:9px 0;color:#c3f1fb;cursor:pointer;font-size:.9rem;font-weight:700}
+#wallCuts{max-height:45vh;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+#wallCuts>div{margin-bottom:9px;border-top:1px solid #305065;padding-top:8px}
+#wallCuts button{width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere}
+#wallCuts p{font-size:.82rem;line-height:1.5;margin:4px 3px;color:#b8cada}
+#wallCuts p.warning{color:#ffd08b}
 #shareGate{position:fixed;inset:0;display:grid;place-items:center;padding:clamp(12px,4vw,24px);background:#0b2031;z-index:9999}
 #shareGate>div{max-width:31rem}#shareBar .shareProject small{font-size:.75rem;letter-spacing:.12em;color:#5adaff;font-weight:650}
 #shareGate h1{font-size:1.75rem;margin:.7rem 0}#shareGate p{color:#bfd3e1;line-height:1.55}
@@ -1203,23 +1213,23 @@ body:has(#sheetDialog[open]){overflow:hidden}
 <div class="outline-actions"><button id="toggleSections" type="button" aria-controls="outlineArea roofEstimate outlineAdvice map" hidden>Original</button><button id="tuneOutline" type="button">Fine-tune</button><button id="retryOutline" type="button">Try again</button><button id="useOutline" type="button">Use outline</button><button id="buildOutline3D" type="button" class="primary" aria-describedby="roofEstimate outlineAdvice" hidden>Build 3D</button></div></div>
 <div class="map-bottom"><div id="mapTip">Drag to pan · scroll to zoom · click Draw plane to trace</div><button id="rectangleGuide" type="button" hidden>Trace rectangle</button><button id="lock">Lock map</button></div><div id="threeTip" hidden><div id="threeActions" hidden><button id="trim3d" type="button">Building trim</button><button id="focus3d" type="button" aria-pressed="false">Inspect surface</button><button id="zoomIn3d" type="button" aria-label="Zoom in">+</button><button id="zoomOut3d" type="button" aria-label="Zoom out">−</button><button id="reset3d" type="button">Full model</button></div><span id="threeHint">Drag to orbit · scroll to zoom</span></div><div id="mapError" hidden></div></section>
 <aside class="right"><p class="eyebrow">LIVE TAKEOFF</p><h2>Roof measurements</h2><div class="metrics"><div><span>Plan area</span><strong id="flatArea">0</strong><small>sq ft</small></div><div><span>Sloped area</span><strong id="slopeArea">0</strong><small>sq ft</small></div><div><span>Roof squares</span><strong id="squares">0</strong><small>100 sq ft</small></div><div><span>Traced planes</span><strong id="count">0</strong><small>sections</small></div></div><section class="snap-controls"><label class="check"><input id="autoSnap" type="checkbox" checked> Keep connected planes snapped</label><label class="check"><input id="gridSnap" type="checkbox" checked> Recommend 1 ft grid points</label><label for="snapTolerance">Junction snap tolerance <output id="snapToleranceValue">6 in</output></label><input id="snapTolerance" type="range" min="0.5" max="24" step="0.5" value="6"><button id="snapJunctions" class="full">Reconcile pitched junctions</button><p class="source">Priority: shared roof point → roof edge/intersection → outline → grid. Hold Alt while placing or dragging to bypass snapping.</p></section><div id="edgeSummary"></div><section id="panelLengthSettings"><h2>Panel cut lengths</h2><label class="check"><input id="groupPanelLengths" type="checkbox" checked> Match lengths within 1 inch</label><p class="source">On each wall or roof plane, blanks within 1″ of one another can use the same order length, rounded up to a whole inch. Use each panel’s fitted dimensions for trimming.</p></section><section id="panelSettings"><h2>Roof panels</h2>
-<div class="catalog-panel roof-catalog">
+<div class="catalog-panel panel-editor">
  <input type="search" aria-label="Find a roof profile" placeholder="Search profile or series">
  <label>Panel profile<select class="catalog-profile"></select></label>
- <div class="roof-reference-only" hidden>
+ <div class="catalog-reference-only" hidden>
   <p class="source" role="status"></p>
   <button type="button" class="full">Return to current profile</button>
  </div>
- <div class="roof-options">
-  <label class="roof-name" hidden>Custom profile name<input id="panelType" maxlength="80" required></label>
+ <div class="catalog-options">
+  <label class="catalog-name" hidden>Custom profile name<input class="catalog-type" id="panelType" maxlength="80" required></label>
   <div class="two">
-   <label>Gauge<select id="gauge"><option>22 ga</option><option>24 ga</option><option>26 ga</option><option>29 ga</option><option>Custom</option></select></label>
-   <label class="roof-width">Coverage<select id="panelWidth" class="catalog-width" aria-label="Effective coverage width"></select></label>
-   <label id="customWidthRow" hidden>Coverage (in)<input id="customWidth" type="number" min="1" max="120" step="any" list="roofWidths" required></label>
+   <label>Gauge<select class="catalog-gauge" id="gauge"><option>22 ga</option><option>24 ga</option><option>26 ga</option><option>29 ga</option><option>Custom</option></select></label>
+   <label class="catalog-coverage">Coverage<select id="panelWidth" class="catalog-width" aria-label="Effective coverage width"></select></label>
+   <label class="catalog-manual-row" id="customWidthRow" hidden>Coverage (in)<input class="catalog-manual" id="customWidth" type="number" min="1" max="120" step="any" list="roofWidths" required></label>
   </div>
   <datalist id="roofWidths"><option value="12"><option value="16"><option value="18"><option value="20"><option value="32"><option value="34"><option value="36"></datalist>
   <label class="catalog-pan-row" hidden>Pan style<select class="catalog-pan"></select></label>
-  <label>Panel finish<span class="roof-finish"><span class="roof-chip" aria-hidden="true"></span><select class="catalog-finish" id="panelColor">
+  <label>Panel finish<span class="catalog-color-row"><span class="catalog-chip" aria-hidden="true"></span><select class="catalog-finish" id="panelColor">
    <option value="custom">Custom color</option>
    <optgroup label="Classic colors">
     <option data-color="#477785">Slate blue</option><option data-color="#3d454b">Charcoal</option>
@@ -1230,13 +1240,13 @@ body:has(#sheetDialog[open]){overflow:hidden}
   <label class="catalog-custom" hidden>Custom color<input type="color"></label>
   <figure class="catalog-modeled" hidden><canvas width="640" height="275" class="catalog-sample" role="img" aria-label="Installed roof panel in the selected finish"></canvas><figcaption class="catalog-caption" aria-live="polite"></figcaption></figure>
   <div class="two">
-   <label>Max length (ft)<input id="maxLength" type="number" min="1" max="200" step="any" required></label>
-   <label>End allowance (in)<input id="allowance" type="number" min="0" max="48" step="any" required></label>
+   <label>Max length (ft)<input class="catalog-length" id="maxLength" type="number" min="1" max="200" step="any" required></label>
+   <label>End allowance (in)<input class="catalog-allowance" id="allowance" type="number" min="0" max="48" step="any" required></label>
   </div>
   <label class="check"><input id="showPanels" type="checkbox"> Show roof panels</label>
   <button class="primary full catalog-apply" type="button">View in 3D</button>
  </div>
- <details class="roof-product">
+ <details class="catalog-product">
   <summary>Product details &amp; drawings</summary>
   <figure class="catalog-reference" hidden><a class="catalog-reference-link" target="_blank" rel="noopener noreferrer" aria-label="Open the manufacturer’s product page"><span class="catalog-image-wrap"></span></a><figcaption>Catalog photo · factory example</figcaption></figure>
   <p class="catalog-spec"></p>
@@ -1245,7 +1255,66 @@ body:has(#sheetDialog[open]){overflow:hidden}
   <a href="https://taylormetal.com/colors-and-finishes/" target="_blank" rel="noopener noreferrer">Manufacturer color charts</a>
  </details>
 </div>
-<div class="totals"><div><span>Panels</span><b id="panelCount">0</b></div><div><span>Longest cut</span><b id="longest">0′</b></div><div><span>Blank material</span><b id="orderArea">0 sq ft</b></div><div><span>Cutting waste</span><b id="cutWaste">0%</b></div></div><p id="lengthWarning" class="warning" hidden></p><p class="source">Lengths round up to the next inch. Each strip uses its longest slope run. Offcut reuse and end laps are not optimized.</p><button id="cutList" class="full">View cut list</button></section><section class="report-controls"><h2>Customer report</h2><label for="reportType">PDF contents</label><select id="reportType"><option value="quote">Customer quote only</option><option value="material">Quote + material list</option><option value="views">Quote + 3D renderings</option><option value="panels">Quote + panel layout</option><option value="full" selected>Full project report</option></select><button id="downloadReport" class="primary full" type="button" hidden>Download PDF</button><button id="createReport" class="full">Print report</button><p id="pdfHelp" class="source">Opens a print-ready report. Choose “Save as PDF” in the print window.</p></section><p class="estimate-note">Aerial takeoff estimate. Confirm critical dimensions and panel details on site before ordering.</p><div class="two"><button id="exportPlan">Export plan</button><button id="exportCSV">Export cuts</button></div></aside></main>
+<div class="totals"><div><span>Panels</span><b id="panelCount">0</b></div><div><span>Longest cut</span><b id="longest">0′</b></div><div><span>Blank material</span><b id="orderArea">0 sq ft</b></div><div><span>Cutting waste</span><b id="cutWaste">0%</b></div></div><p id="lengthWarning" class="warning" hidden></p><p class="source">Lengths round up to the next inch. Each strip uses its longest slope run. Offcut reuse and end laps are not optimized.</p><button id="cutList" class="full">View cut list</button></section><section class="report-controls" id="wallPanelSettings"><h2>Wall panels</h2>
+<div class="catalog-panel panel-editor">
+ <input type="search" aria-label="Find a wall profile" placeholder="Search profile or series">
+ <label>Panel profile<select class="catalog-profile"></select></label>
+ <div class="catalog-reference-only" hidden>
+  <p class="source" role="status"></p>
+  <button type="button" class="full">Return to current profile</button>
+ </div>
+ <div class="catalog-options">
+  <label class="catalog-name" hidden>Custom profile name<input class="catalog-type" id="wallType" maxlength="80" required></label>
+  <div class="two">
+   <label>Gauge<select class="catalog-gauge" id="wallGauge"><option value="">Unspecified</option><option>22 ga</option><option>24 ga</option><option>26 ga</option><option>29 ga</option></select></label>
+   <label class="catalog-coverage">Coverage<select id="wallPanelWidth" class="catalog-width" aria-label="Wall coverage width"></select></label>
+   <label class="catalog-manual-row" id="wallCustomWidthRow" hidden>Coverage (in)<input class="catalog-manual" id="wallCoverage" type="number" min="1" max="120" step="any" list="wallWidths" required></label>
+  </div>
+  <datalist id="wallWidths"><option value="12"><option value="16"><option value="18"><option value="20"><option value="32"><option value="34"><option value="36"></datalist>
+  <label class="catalog-pan-row" hidden>Pan style<select class="catalog-pan"></select></label>
+  <label>Panel finish<span class="catalog-color-row"><span class="catalog-chip" aria-hidden="true"></span><select class="catalog-finish" id="wallColor">
+   <option value="custom">Custom color</option>
+   <optgroup label="Classic colors">
+    <option data-color="#477785">Slate blue</option><option data-color="#3d454b">Charcoal</option>
+    <option data-color="#abafa9">Galvalume</option><option data-color="#713b34">Rustic red</option>
+    <option data-color="#335448">Forest green</option><option data-color="#ddd9c9">Ivory</option>
+   </optgroup>
+  </select></span></label>
+  <label class="catalog-custom" hidden>Custom color<input id="wallCustomColor" type="color"></label>
+  <figure class="catalog-modeled" hidden><canvas width="640" height="275" class="catalog-sample" role="img" aria-label="Installed wall panel in the selected finish"></canvas><figcaption class="catalog-caption" aria-live="polite"></figcaption></figure>
+  <div class="two">
+   <label>Max length (ft)<input class="catalog-length" id="wallMax" type="number" min="1" max="200" step="any" required></label>
+   <label>End allowance (in)<input class="catalog-allowance" id="wallAllowance" type="number" min="0" max="48" step="any" required></label>
+  </div>
+  <label class="check"><input id="wallPanelsVisible" type="checkbox"> Show wall panels in 3D</label>
+  <button class="primary full catalog-apply" type="button">View in 3D</button>
+ </div>
+ <details class="catalog-product">
+  <summary>Product details &amp; drawings</summary>
+  <figure class="catalog-reference" hidden><a class="catalog-reference-link" target="_blank" rel="noopener noreferrer" aria-label="Open the manufacturer’s product page"><span class="catalog-image-wrap"></span></a><figcaption>Catalog photo · factory example</figcaption></figure>
+  <p class="catalog-spec"></p>
+  <a class="catalog-drawing" target="_blank" rel="noopener noreferrer">Product details &amp; drawings</a>
+  <p class="source">Screen colors are approximate. Verify the finish and availability with the manufacturer.</p>
+  <a href="https://taylormetal.com/colors-and-finishes/" target="_blank" rel="noopener noreferrer">Manufacturer color charts</a>
+ </details>
+</div>
+<div class="totals" id="wallPanelTotals">
+ <div><span>Panels</span><b id="wallCount">0</b></div>
+ <div><span>Longest cut</span><b id="wallLongest">0′</b></div>
+ <div><span>Net siding</span><b id="wallNetArea">0 sq ft</b></div>
+ <div id="wallMasonryRow" hidden><span>Masonry excluded</span><b id="wallMasonryArea">0 sq ft</b></div>
+ <div><span>Blank material</span><b id="wallOrderArea">0 sq ft</b></div>
+</div>
+<p class="warning" id="wallPanelWarning" role="status" hidden></p>
+<details id="wallBreakdown">
+ <summary>Quantities by wall</summary>
+ <p class="source">Net siding excludes masonry and openings. Order lengths include the end allowance. Check openings and trim on each cut sheet.</p>
+ <div id="wallCuts"></div>
+</details>
+<button id="wallFinishes" class="full" type="button">Wall finishes &amp; masonry</button>
+<button id="wallPanelSheets" class="full" type="button">Wall panel cut sheets</button>
+</section>
+<section class="report-controls"><h2>Customer report</h2><label for="reportType">PDF contents</label><select id="reportType"><option value="quote">Customer quote only</option><option value="material">Quote + material list</option><option value="views">Quote + 3D renderings</option><option value="panels">Quote + panel layout</option><option value="full" selected>Full project report</option></select><button id="downloadReport" class="primary full" type="button" hidden>Download PDF</button><button id="createReport" class="full">Print report</button><p id="pdfHelp" class="source">Opens a print-ready report. Choose “Save as PDF” in the print window.</p></section><p class="estimate-note">Aerial takeoff estimate. Confirm critical dimensions and panel details on site before ordering.</p><div class="two"><button id="exportPlan">Export plan</button><button id="exportCSV">Export cuts</button></div></aside></main>
 <div id="toast" role="status" aria-live="polite"></div><input type="file" id="fileInput" accept=".pdf,application/pdf,.png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp,.json,application/json" hidden><dialog id="dialog"><div class="dialog-head"><h2 id="dialogTitle"></h2><button id="closeDialog" aria-label="Close dialog">×</button></div><div id="dialogContent"></div></dialog><dialog id="quoteDialog"><div class="dialog-head"><h2>Project and quote details</h2><button id="closeQuote" aria-label="Close quote details">×</button></div><div class="form-grid"><label>Customer name<input id="customerName" maxlength="100"></label><label>Company<input id="customerCompany" maxlength="100"></label><label>Phone<input id="customerPhone" maxlength="50"></label><label>Email<input id="customerEmail" type="email" maxlength="120"></label><label>Project name<input id="projectName" maxlength="120"></label><label>Quote number<input id="quoteNumber" maxlength="50"></label><label>Quote date<input id="quoteDate" type="date"></label><label>Valid through<input id="validUntil" type="date"></label><label>Panel material price / sq ft<input id="panelPrice" type="number" min="0" max="10000" step="0.01"></label><label>Tax rate (%)<input id="taxRate" type="number" min="0" max="100" step="0.01"></label></div><h3>Trim / flashing pricing per linear foot</h3><div class="trim-grid"><label>Ridge<input id="priceRidge" type="number" min="0" step="0.01"></label><label>Hip<input id="priceHip" type="number" min="0" step="0.01"></label><label>Valley<input id="priceValley" type="number" min="0" step="0.01"></label><label>Rake<input id="priceRake" type="number" min="0" step="0.01"></label><label>Eave<input id="priceEave" type="number" min="0" step="0.01"></label></div><label>Additional items <span class="source">one per line: Description | Quantity | Unit price</span><textarea id="accessories" rows="5" placeholder="Underlayment | 10 | 85.00&#10;Delivery | 1 | 250.00"></textarea></label><label>Quote notes<textarea id="quoteNotes" rows="5"></textarea></label><button id="saveQuote" class="primary full">Save quote details</button></dialog><script>
 // Render a square tab icon from the same image. Leave its wide proportions
 // intact, and include the complete roofline at small browser tab sizes.
@@ -2074,7 +2143,7 @@ const {buildPlanProject}=use("plan-building");
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const colors={Unlabeled:'#dfeeff',Ridge:'#ffc44d',Hip:'#39cbff',Valley:'#ff7e91',Rake:'#be96ff',Eave:'#74e5c0',Flashing:'#f59d54'};
 const num=(n,d=0)=>n.toLocaleString('en-US',{maximumFractionDigits:d}),feet=n=>{let inches=Math.round(n*12);return `${Math.floor(inches/12)}′ ${inches%12}″`};
-let wallPanelControls,roofCatalog,wallCatalog;
+let wallPanelControls,roofCatalog;
 let state=createProjectState(),selected=null,selectedOutline=null,selectedEdge=null,step=1,tool='pan',draft=[],draftTargets=[],history=[],edgeType='Eave',view='map',locked=false,viewer=null,summary=null,pendingCamera=null;
 const map=L.map('map',{center:[44.9385,-123.0303],zoom:18,maxZoom:23,minZoom:3,zoomAnimation:false,doubleClickZoom:false,zoomControl:true});
 async function generateHouse(){try{const width=+$('#houseWidth').value,depth=+$('#houseDepth').value,pitch=+$('#housePitch').value,wallHeight=+$('#wallHeight').value;if(state.faces.length&&!(await confirmReplacement('Replace the existing roof planes with this house? You can restore them with Undo.','Replace roof planes')))return;const center=map.getCenter(),origin={lat:center.lat,lng:center.lng},template=gableHouseTemplate({widthFeet:width,depthFeet:depth,pitch,eaveHeight:wallHeight}),toGeo=point=>unproject(point,origin),part={id:crypto.randomUUID(),name:'Main house',wallHeight:template.wallHeight,footprint:template.footprint.map(toGeo)};checkpoint();state.origin=origin;state.outlines=[];state.faces=template.faces.map(face=>({...face,id:crypto.randomUUID(),points:face.points.map(toGeo)}));state.wallFinishes=(state.wallFinishes||[]).filter(f=>(state.walls||[]).some(w=>w.id===f.wallId));state.wallOpenings=(state.wallOpenings||[]).filter(o=>(state.walls||[]).some(w=>w.id===o.wallId));state.building={kind:'multi-gable',parts:[part]};selected=state.faces[0].id;selectedOutline=null;selectedEdge=null;draft=[];draftTargets=[];$('#dialog').close();fit();render();updateEditor();toast('Editable gable house generated from typed dimensions. Drag corners or edit lines and pitches anytime.')}catch(err){toast(err.message)}}
@@ -2463,7 +2532,7 @@ $('#applyEdgeMeasurement').onclick=()=>{const edge=currentEdge(),feetValue=Numbe
 const commitSelectedEdgeLabel=e=>{const edge=currentEdge();if(edge)applyEdge(edge.key,e.target.value)};$('#edgeLabel').oninput=commitSelectedEdgeLabel;$('#edgeLabel').onchange=commitSelectedEdgeLabel;
 function render(){
  if($('#photoFills'))$('#photoFills').hidden=!state.wallOpenings?.length;
- wallPanelControls?.sync();
+ wallPanelControls?.refresh();
  if($('#focus3d').getAttribute('aria-pressed')!=='true'){
   $('#threeHint').textContent=step===5&&state.wallPanels?.show?'Drag to orbit · click a wall panel for its cut sheet':'Drag to orbit · scroll to zoom';
  }
@@ -2550,7 +2619,6 @@ function settingsToUI(){
  $('#snapToleranceValue').textContent=num(s.snapTolerance??6,1)+' in';
  $('#showPanels').checked=Boolean(state.ui.showPanels);
  roofCatalog?.sync();
- wallCatalog?.sync();
  wallPanelControls?.sync();
 }
 $('#groupPanelLengths').onchange = event => {
@@ -2562,7 +2630,7 @@ $('#showPanels').onchange=e=>{checkpoint();state.ui.showPanels=e.target.checked;
 $('#snapTolerance').oninput=e=>$('#snapToleranceValue').textContent=`${num(+e.target.value,1)} in`;$('#snapTolerance').onchange=e=>{checkpoint();state.settings.snapTolerance=+e.target.value;if(state.settings.autoSnap!==false)solveConnected(true);render()};$('#autoSnap').onchange=e=>{checkpoint();state.settings.autoSnap=e.target.checked;clearSnapPreview();if(e.target.checked)solveConnected(true);render()};$('#gridSnap').onchange=e=>{checkpoint();state.settings.gridSnap=e.target.checked;clearSnapPreview();render();toast(e.target.checked?'Recommended 1 ft grid snapping enabled.':'Grid recommendations off; roof geometry snapping stays available.')};$('#snapJunctions').onclick=()=>{checkpoint();const result=solvePlaneJunctions(state.faces,state.origin,{fixedFaceId:selected,snapTolerance:(state.settings.snapTolerance??6)/12*FT});if(!result.changed)history.pop();render();updateEditor();toast([...result.report,...result.vertexReport].some(j=>j.status!=='aligned')?'Some named plane junctions exceed the safe correction limit and remain highlighted.':result.changed?'Connected roof junctions reconciled from their pitch equations.':'Shared junctions are already aligned.')};
 async function setView(mode){if(mode!=='map'&&tool==='auto')setTool('pan');view=mode;state.ui.view=mode;$('.workspace').classList.toggle('three-mode',mode==='three');$('#map').hidden=mode==='three';$('#three').hidden=mode!=='three';$('#threeTip').hidden=mode!=='three';$('#lock').hidden=mode==='three';for(const [id,m]of [['mapView','map'],['planView','plan'],['threeView','three']])$('#'+id).classList.toggle('active',mode===m);if(mode==='three'){if(map.hasLayer(tiles))map.removeLayer(tiles);await render3D(true)}else{setInspectMode(false);map.invalidateSize();if(mode==='plan'){if(map.hasLayer(tiles))map.removeLayer(tiles);$('#map').classList.add('plan-mode')}else{if(!map.hasLayer(tiles))tiles.addTo(map);$('#map').classList.remove('plan-mode')}render()}}
 $('#mapView').onclick=()=>setView('map');$('#planView').onclick=()=>setView('plan');$('#threeView').onclick=()=>setView('three');
-wallPanelControls = setupWallPanelControls({getState:()=>state,checkpoint,render,showDialog,
+wallPanelControls = setupWallPanelControls({getState:()=>state,checkpoint,render,showDialog,onInvalid:toast,
  viewPanels:()=>{goStep(5);void setView('three')}
 });
 setupWallEditor({getState:()=>state,checkpoint,render,showDialog});
@@ -2603,15 +2671,6 @@ roofCatalog=setupPanelCatalog({
   }
   goStep(5);
   if(view!=='three')void setView('three');
- }
-});
-wallCatalog=setupPanelCatalog({host:$('#wallPanelSetup').closest('section'),surface:'wall',getCurrent:()=>({width:36,...state.wallPanels}),
- onApply({profile,width,color,colorName,panStyle}){
-  checkpoint();
-  const next={width:36,maxLength:20,allowance:0,...state.wallPanels,profileId:profile?.id||'',panStyle,width,color,colorName,show:true};
-  if(profile?.maxLength)next.maxLength=profile.maxLength;
-  state.wallPanels=next;
-  settingsToUI();goStep(5);if(view!=='three')void setView('three');
  }
 });
 
@@ -7124,21 +7183,13 @@ function drawSample(canvas, profile, width, color, panStyle) {
 }
 
 function setupPanelCatalog({host,surface,onApply,getCurrent,onView,onInvalid}) {
- // The roof editor is part of the takeoff. Walls still use an optional preview.
- const roof=surface==='roof';
- const panel=roof?host.querySelector('.roof-catalog'):document.createElement('details');
- if(!roof){
-  panel.className='catalog-panel';
-  panel.innerHTML="<summary>Panel profiles &amp; finishes</summary><label>Find a profile<input type=\"search\" placeholder=\"Search profile or series\"></label><label>Panel profile<select class=\"catalog-profile\"></select></label><label>Coverage width<select class=\"catalog-width\"></select></label><label class=\"catalog-pan-row\" hidden>Pan style<select class=\"catalog-pan\"></select></label><label>Preview finish<select class=\"catalog-finish\"></select></label><label class=\"catalog-custom\">Custom preview color<input type=\"color\"></label><figure class=\"catalog-modeled\" hidden><canvas width=\"640\" height=\"275\" class=\"catalog-sample\" role=\"img\" aria-label=\"Installed panel in the selected finish\"></canvas><figcaption class=\"catalog-caption\" aria-live=\"polite\"></figcaption></figure><button class=\"primary full catalog-apply\" type=\"button\">Apply &amp; view in 3D</button><figure class=\"catalog-reference\" hidden><a class=\"catalog-reference-link\" target=\"_blank\" rel=\"noopener noreferrer\" aria-label=\"Open the manufacturer’s product page\"><span class=\"catalog-image-wrap\"></span></a><figcaption>Catalog photo · factory example</figcaption></figure><p class=\"catalog-spec\"></p><a class=\"catalog-drawing\" target=\"_blank\" rel=\"noopener noreferrer\">Product details &amp; drawings</a><p class=\"source\">Screen colors are approximate. Verify the finish and availability with the manufacturer.</p><a href=\"https://taylormetal.com/colors-and-finishes/\" target=\"_blank\" rel=\"noopener noreferrer\">Manufacturer color charts</a>";
-  const heading=host.querySelector('h2');
-  if(heading)heading.after(panel);else host.prepend(panel);
- }
+ // Both surfaces share an editor, scoped to their own settings and takeoff.
+ const panel=host.querySelector('.panel-editor');
  const find=s=>panel.querySelector(s),search=find('input[type=search]'),profiles=find('.catalog-profile'),widths=find('.catalog-width'),finishes=find('.catalog-finish'),custom=find('input[type=color]');
  const sample=find('canvas'),spec=find('.catalog-spec'),source=find('.catalog-drawing'),apply=find('.catalog-apply');
- const gauge=find('#gauge'),name=find('#panelType'),manual=find('#customWidth');
- const length=find('#maxLength'),allowance=find('#allowance');
- const product=find('.roof-product'),referenceOnly=find('.roof-reference-only');
- if(!roof)finishes.append(option('custom','Custom preview color'));
+ const gauge=find('.catalog-gauge'),name=find('.catalog-type'),manual=find('.catalog-manual');
+ const length=find('.catalog-length'),allowance=find('.catalog-allowance');
+ const product=find('.catalog-product'),referenceOnly=find('.catalog-reference-only');
  const pans=find('.catalog-pan'),reference=find('.catalog-reference'),imageWrap=find('.catalog-image-wrap');
  let shownImage='';
  function showReference(profile){
@@ -7151,7 +7202,7 @@ function setupPanelCatalog({host,surface,onApply,getCurrent,onView,onInvalid}) {
   find('.catalog-reference-link').href=profile.url;
   img.onload=()=>{if(shownImage===path)reference.hidden=false;};
   img.onerror=()=>{if(shownImage===path)reference.hidden=true;};
-  // Keep the reference box in layout so lazy images can load when the catalog opens.
+  // Load the sample when the product details are expanded.
   reference.hidden=false;imageWrap.append(img);
   img.src='https://taylormetal.com/wp-content/'+path;
  }
@@ -7171,7 +7222,7 @@ function setupPanelCatalog({host,surface,onApply,getCurrent,onView,onInvalid}) {
  }
  const available=PANEL_CATALOG.filter(p=>p.uses.includes(surface));
  function list(selected=''){
-  profiles.replaceChildren(option('',roof?'Custom profile & width':'Custom / existing settings'));
+  profiles.replaceChildren(option('','Custom profile & width'));
   const filter=search.value.toLowerCase().trim();
   const groups=new Map();
   for(const p of available){
@@ -7184,7 +7235,7 @@ function setupPanelCatalog({host,surface,onApply,getCurrent,onView,onInvalid}) {
   profiles.value=selected;
  }
  function coverage(){
-  return Number(roof&&!profiles.value?manual.value:widths.value);
+  return Number(!profiles.value?manual.value:widths.value);
  }
  function currentColor(){return finishes.value==='custom'?custom.value:finishes.selectedOptions[0].dataset.color;}
  function showOptions(changed=false) {
@@ -7192,24 +7243,22 @@ function setupPanelCatalog({host,surface,onApply,getCurrent,onView,onInvalid}) {
   widths.replaceChildren();
   const options=profile?.widths?.length?profile.widths:[width];
   for(const n of options)widths.append(option(String(n),inches(n)));
-  if((roof||profileId===profile?.id)&&options.includes(width))widths.value=String(width);
-  if(roof){
-   const ref=Boolean(profile&&!profile.shape);
-   find('.roof-options').hidden=ref;
-   referenceOnly.hidden=!ref;
-   find('.roof-name').hidden=Boolean(profile);
-   find('.roof-width').hidden=!profile;
-   find('#customWidthRow').hidden=Boolean(profile);
-   find('.roof-product summary').textContent=profile?'Product details & drawings':'Color charts';
-   if(ref){
-    find('.roof-reference-only p').textContent='Reference only. Your roof still uses '+getCurrent().panelType+'.';
-    product.open=true;
-   }else if(changed&&profile?.id!==profileId){
-    if(profile?.maxLength)length.value=String(profile.maxLength);
-    if(!profile){
-     manual.value=String(width);
-     if(profileId)name.value='Custom panel';
-    }
+  if(options.includes(width))widths.value=String(width);
+  const ref=Boolean(profile&&!profile.shape);
+  find('.catalog-options').hidden=ref;
+  referenceOnly.hidden=!ref;
+  find('.catalog-name').hidden=Boolean(profile);
+  find('.catalog-coverage').hidden=!profile;
+  find('.catalog-manual-row').hidden=Boolean(profile);
+  find('.catalog-product summary').textContent=profile?'Product details & drawings':'Color charts';
+  if(ref){
+   find('.catalog-reference-only p').textContent='Reference only. Current '+surface+' profile · '+getCurrent().panelType+'.';
+   product.open=true;
+  }else if(changed&&profile?.id!==profileId){
+   if(profile?.maxLength)length.value=String(profile.maxLength);
+   if(!profile){
+    manual.value=String(width);
+    if(profileId)name.value='Custom panel';
    }
   }
   widths.disabled=!profile?.widths?.length;
@@ -7234,8 +7283,8 @@ function setupPanelCatalog({host,surface,onApply,getCurrent,onView,onInvalid}) {
  function repaint(){
   find('.catalog-custom').hidden=finishes.value!=='custom';
   const profile=getPanelProfile(profiles.value,surface),width=coverage();
-  if(roof)find('.roof-chip').style.backgroundColor=safeColor(currentColor());
-  if(!roof||profile?.shape)drawSample(sample,profile,width,safeColor(currentColor()),pans.value);
+  find('.catalog-chip').style.backgroundColor=safeColor(currentColor());
+  if(profile?.shape)drawSample(sample,profile,width,safeColor(currentColor()),pans.value);
   find('.catalog-modeled').hidden=!profile?.shape;
   const style=pans.selectedOptions[0]?.textContent;
   const finish=finishes.value==='custom'?'Custom color':finishes.selectedOptions[0].textContent;
@@ -7245,21 +7294,19 @@ function setupPanelCatalog({host,surface,onApply,getCurrent,onView,onInvalid}) {
  function sync() {
   const state=getCurrent();search.value='';list(state.profileId||'');
   custom.value=safeColor(state.color);
-  if(roof){
-   if(!referenceOnly.hidden)product.open=false;
-   name.value=state.panelType;
-   manual.value=String(state.width);
-   length.value=String(state.maxLength);
-   allowance.value=String(state.allowance);
-   for(const select of [gauge,finishes])select.querySelector('[data-saved]')?.remove();
-   if(![...gauge.options].some(item=>item.value===state.gauge)){
-    const saved=option(state.gauge,state.gauge);
-    saved.dataset.saved='';gauge.append(saved);
-   }
-   gauge.value=state.gauge;
+  if(!referenceOnly.hidden)product.open=false;
+  name.value=state.panelType;
+  manual.value=String(state.width);
+  length.value=String(state.maxLength);
+  allowance.value=String(state.allowance);
+  for(const select of [gauge,finishes])select.querySelector('[data-saved]')?.remove();
+  if(![...gauge.options].some(item=>item.value===state.gauge)){
+   const saved=option(state.gauge,state.gauge);
+   saved.dataset.saved='';gauge.append(saved);
   }
+  gauge.value=state.gauge;
   const known=[...finishes.options].find(item=>item.value===state.colorName&&item.dataset.color?.toLowerCase()===custom.value.toLowerCase());
-  if(roof&&!known&&state.colorName&&state.colorName!=='Custom color'){
+  if(!known&&state.colorName&&state.colorName!=='Custom color'){
    // Older projects can have a named color outside either palette.
    const saved=option('saved-finish',state.colorName);
    saved.dataset.color=custom.value;saved.dataset.saved='';
@@ -7268,55 +7315,40 @@ function setupPanelCatalog({host,surface,onApply,getCurrent,onView,onInvalid}) {
   showOptions();
  }
  search.oninput=()=>list(profiles.value);
- if(roof){
-  // Commit one valid change at a time. The sample, takeoff, model and
-  // saved settings use the same profile without a second Apply step.
-  function update(){
-   const profile=getPanelProfile(profiles.value,'roof');
-   if(profile&&!profile.shape)return;
-   const width=coverage(),maxLength=Number(length.value),extra=Number(allowance.value);
-   const panelType=profile?.name||name.value.trim();
-   if(!panelType||!length.value||!allowance.value||!(width>=1&&width<=120&&maxLength>=1&&maxLength<=200&&extra>=0&&extra<=48)){
-    sync();
-    onInvalid?.(!panelType?'Enter a panel profile name.':'Use 1–120 in coverage, 1–200 ft length and 0–48 in allowance.');
-    return;
-   }
-   name.value=panelType;
-   const selected=finishes.selectedOptions[0];
-   const colorName=finishes.value==='custom'?'Custom color':
-    selected.dataset.saved!==undefined?selected.textContent:finishes.value;
-   onApply({profile,panelType,width,panStyle:pans.value||undefined,color:currentColor(),colorName,
-    gauge:gauge.value,maxLength,allowance:extra});
-  }
-  profiles.onchange=()=>{
-   search.value='';list(profiles.value);
-   product.open=false;showOptions(true);update();
-  };
-  widths.onchange=()=>{showPans(pans.value);repaint();update();};
-  pans.onchange=()=>{repaint();update();};
-  finishes.onchange=()=>{
-   if(finishes.value!=='custom')custom.value=currentColor();
-   repaint();update();
-  };
-  custom.oninput=repaint;
-  custom.onchange=()=>{repaint();update();};
-  for(const field of [gauge,name,length,allowance,manual])field.onchange=update;
-  find('.roof-reference-only button').onclick=()=>{product.open=false;sync();profiles.focus();};
-  apply.onclick=onView;
-  sync();
-  return {sync};
- }
- profiles.onchange=()=>showOptions();
- widths.onchange=()=>{showPans(pans.value);repaint();};
- pans.onchange=repaint;
- finishes.onchange=repaint;
- custom.oninput=repaint;
- apply.onclick=()=>{
+ // Commit one valid change at a time. The sample, takeoff, model and
+ // saved settings use the same profile without a second Apply step.
+ function update(){
   const profile=getPanelProfile(profiles.value,surface);
   if(profile&&!profile.shape)return;
-  const color=currentColor(),colorName=finishes.value==='custom'?'Custom color':finishes.value;
-  onApply({profile,width:Number(widths.value),color,colorName,panStyle:pans.value||undefined});
+  const width=coverage(),maxLength=Number(length.value),extra=Number(allowance.value);
+  const panelType=profile?.name||name.value.trim();
+  if(!panelType||!length.value||!allowance.value||!(width>=1&&width<=120&&maxLength>=1&&maxLength<=200&&extra>=0&&extra<=48)){
+   sync();
+   onInvalid?.(!panelType?'Enter a panel profile name.':'Use 1–120 in coverage, 1–200 ft length and 0–48 in allowance.');
+   return;
+  }
+  name.value=panelType;
+  const selected=finishes.selectedOptions[0];
+  const colorName=finishes.value==='custom'?'Custom color':
+   selected.dataset.saved!==undefined?selected.textContent:finishes.value;
+  onApply({profile,panelType,width,panStyle:pans.value||undefined,color:currentColor(),colorName,
+   gauge:gauge.value,maxLength,allowance:extra});
+ }
+ profiles.onchange=()=>{
+  search.value='';list(profiles.value);
+  product.open=false;showOptions(true);update();
  };
+ widths.onchange=()=>{showPans(pans.value);repaint();update();};
+ pans.onchange=()=>{repaint();update();};
+ finishes.onchange=()=>{
+  if(finishes.value!=='custom')custom.value=currentColor();
+  repaint();update();
+ };
+ custom.oninput=repaint;
+ custom.onchange=()=>{repaint();update();};
+ for(const field of [gauge,name,length,allowance,manual])field.onchange=update;
+ find('.catalog-reference-only button').onclick=()=>{product.open=false;sync();profiles.focus();};
+ apply.onclick=onView;
  sync();
  return {sync};
 }
@@ -7616,7 +7648,7 @@ function groupSurface(surface,wall,cuts){
 function section(kind,settings,rows,materials,cuts){
  const wall=kind==='wall';
  const profile=getPanelProfile(settings.profileId,kind);
- const name=profile?.name||(wall?'Wall siding':materials.panelType);
+ const name=profile?.name||(wall?settings.panelType||'Wall siding':materials.panelType);
  const pan=selectedPan(profile,settings.width,settings.panStyle)?.label;
  const surfaces=rows.map(r=>{
   const groups=groupSurface(r,wall,cuts);
@@ -7624,7 +7656,7 @@ function section(kind,settings,rows,materials,cuts){
    ...(r.finish?{masonryArea:r.masonryArea,base:r.finish.height}:{}),...(r.infill?{infill:true}:r.baseHeight?{raised:r.baseHeight}:{})};
  });
  return {kind,label:wall?'Walls':'Roof & canopies',name,pan,finish:wall?settings.colorName:materials.colorName,
-  color:settings.color,gauge:wall?'':materials.gauge,settings,surfaces,qty:sum(surfaces)};
+  color:settings.color,gauge:wall?settings.gauge||'':materials.gauge,settings,surfaces,qty:sum(surfaces)};
 }
 function panelSchedule(state,summary){
  const layout=wallPanelLayout(state);
@@ -10128,6 +10160,8 @@ function modelSnapshot(source) {
   materials.panelType = label(materials.panelType,'Standing seam');
   materials.colorName = label(materials.colorName,'Custom color');
   materials.gauge = label(materials.gauge,'Unspecified');
+  if (wallPanels.panelType) wallPanels.panelType = label(wallPanels.panelType,'Wall siding');
+  if (wallPanels.gauge) wallPanels.gauge = label(wallPanels.gauge,'Unspecified');
   if (wallPanels.colorName) wallPanels.colorName = label(wallPanels.colorName,'Custom color');
   // Start from an allowlist. Omit customer records, planSource, panelOverrides,
   // dates, prices, notes, map state, camera and all previous selection keys.
@@ -10400,6 +10434,8 @@ function parseProject(input){
   if(raw.version>=9&&savedPan!=null&&pan?.id!==savedPan)throw Error('Unsupported pan style for '+wallProfile.name);
   if(pan)wallPanels.panStyle=pan.id;
  }
+ if(!wallPanels.profileId&&sourceWall.panelType)wallPanels.panelType=cleanText(sourceWall.panelType,80);
+ if(sourceWall.gauge)wallPanels.gauge=cleanText(sourceWall.gauge,30);
  if(sourceWall.colorName)wallPanels.colorName=cleanText(sourceWall.colorName,60);
  return {trim,walls,wallOpenings,wallFinishes,wallPanels,version:PROJECT_VERSION,address:cleanText(raw.address,300),origin,outlines,faces,building,settings:cleanSettings,materials,customer,quote,panelOverrides:Array.isArray(raw.panelOverrides)?structuredClone(raw.panelOverrides.slice(0,500)):[],ui};
 }
@@ -10550,7 +10586,8 @@ function wallMaterials(state){
    (wall.cutReview?'Review wall geometry':wall.panels.some(p=>p.oversize)?'Over maximum length':'Field verify')+'</td></tr>';
  }).join('');
  const profile=getPanelProfile(layout.settings.profileId,'wall');
- const spec=profile?'<p>'+escape(materialName(profile,layout.settings,profile.name))+' · '+escape(layout.settings.colorName||'Custom color')+'</p>':'';
+ const name=profile?.name||layout.settings.panelType||'Wall siding';
+ const spec='<p>'+[materialName(profile,layout.settings,name),layout.settings.gauge,layout.settings.colorName||'Custom color'].filter(Boolean).map(escape).join(' · ')+'</p>';
  return '<section><h2>Wall panel quantities</h2>'+spec+'<p>'+layout.count+' panels · '+escape(layout.settings.width)+'″ effective coverage · '+
   number(layout.area)+' ft² net siding · '+(layout.masonryArea?number(layout.masonryArea)+' ft² masonry excluded · ':'')+number(layout.orderArea)+' ft² ordered blanks. Wall panel pricing is separate.</p>'+
   '<table><thead><tr><th>Wall</th><th>Qty</th><th>Quantity × order length</th><th>Check</th></tr></thead><tbody>'+rows+'</tbody></table></section>';
@@ -16376,6 +16413,7 @@ function setupWallClickTools({getState,checkpoint,render,showDialog,map,setView,
 return {setupWallClickTools};
 };
 factories["wall-cut-sheet"]=function(){
+const {getPanelProfile,selectedPan}=use("panel-catalog");
 const {REPORT_APP,REPORT_HEADER_CSS,reportFrame,reportLogoData,printDocument}=use("report");
 const {wallCellCorners,wallPanelSeams}=use("walls");
 const xml = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -16404,7 +16442,9 @@ function sourceNotes(state,row) {
 }
 
 function orderBasis(state,settings) {
-  return (state.settings?.groupPanelLengths?'Length grouping enabled. Required blanks within 1″ on this wall can share an order length. ':'Length grouping off. ')+'Maximum order length '+feet(settings.maxLength)+'.';
+  const profile=getPanelProfile(settings.profileId,'wall');
+  const material=[profile?.name||settings.panelType,selectedPan(profile,settings.width,settings.panStyle)?.label,settings.gauge,settings.colorName].filter(Boolean).join(' · ');
+  return (material?material+'. ':'')+(state.settings?.groupPanelLengths?'Length grouping enabled. Required blanks within 1″ on this wall can share an order length. ':'Length grouping off. ')+'Maximum order length '+feet(settings.maxLength)+'.';
 }
 
 function finishNote(row) {
@@ -16787,33 +16827,138 @@ function editWallFinishes({state,checkpoint,render,showDialog}){
 return {editWallFinishes};
 };
 factories["wall-panel-controls"]=function(){
-const {getPanelProfile,selectedPan}=use("panel-catalog");
+const {getPanelProfile}=use("panel-catalog");
+const {setupPanelCatalog}=use("panel-catalog-controls");
 const {wallPanelDefaults,wallPanelLayout}=use("wall-panels");
 const {showWallCutSheets}=use("wall-cut-sheet");
-function setupWallPanelControls({getState,checkpoint,render,showDialog,viewPanels}){
- const section=document.createElement('section');section.className='report-controls';
- section.innerHTML='<h2>Wall panels</h2><p class="source">Vertical panels on building sections and standalone walls.</p><button id="wallFinishes" class="full">Wall finishes</button><button id="wallPanelSetup" class="full">Wall panel settings &amp; quantities</button><label class="check"><input id="wallPanelsVisible" type="checkbox">Show wall panels in 3D</label><button id="wallPanelSheets" class="full">Wall panel cut sheets</button>';
- document.querySelector('#panelSettings').after(section);
- const visible=section.querySelector('#wallPanelsVisible');
- const sync=()=>{visible.checked=Boolean(getState().wallPanels?.show)};
+
+const area=n=>n.toLocaleString('en-US',{maximumFractionDigits:1})+' sq ft';
+function feet(length){
+ const inches=Math.round(length*12);
+ return Math.floor(inches/12)+'′ '+inches%12+'″';
+}
+
+function setupWallPanelControls({getState,checkpoint,render,showDialog,viewPanels,onInvalid}){
+ const section=document.querySelector('#wallPanelSettings');
+ const find=selector=>section.querySelector(selector);
+ const visible=find('#wallPanelsVisible'),breakdown=find('#wallBreakdown');
+ const box=find('#wallCuts'),warning=find('#wallPanelWarning');
+ const settings=()=>({...wallPanelDefaults,...getState().wallPanels});
  function openPanel(wallId,offsetFeet){
   const state=getState();
   try{showWallCutSheets({state,layout:wallPanelLayout(state),showDialog,wallId,offsetFeet});}
-  catch(error){showDialog('Wall panel cut sheets','<p id="wallCutError" role="alert"></p>');document.querySelector('#wallCutError').textContent=error.message;}
+  catch(error){
+   showDialog('Wall panel cut sheets','<p id="wallCutError" role="alert"></p>');
+   document.querySelector('#wallCutError').textContent=error.message;
+   return false;
+  }
  }
- section.querySelector('#wallPanelSheets').onclick=()=>openPanel();
- visible.onchange=()=>{checkpoint();getState().wallPanels={...wallPanelDefaults,...getState().wallPanels,show:visible.checked};render();sync()};
- sync();
- document.querySelector('#wallPanelSetup').onclick=()=>{
-  const state=getState(),s={...wallPanelDefaults,...state.wallPanels};
-  showDialog('Wall panels','<div class="form-grid"><label>Effective coverage (in)<input id="wallCoverage" type="number" min="1" max="120" step="0.125" value="'+s.width+'"></label><label>Maximum length (ft)<input id="wallMax" type="number" min="1" max="200" value="'+s.maxLength+'"></label><label>Total end allowance (in)<input id="wallAllowance" type="number" min="0" max="48" value="'+s.allowance+'"></label><label>Wall panel color<input id="wallColor" type="color" value="'+s.color+'"></label></div><button id="applyWallPanels" class="primary full">Apply wall panels &amp; view in 3D</button><p class="source">Net siding area excludes masonry, doors and windows. Each blank reaches the highest roof point in its strip on roof-linked sections. Blanks start at the floor or the top of the masonry. Field cut around openings. Other walls use the entered wall height. Shared interior walls are included.</p><div id="wallCuts"></div>');
-  const cuts=()=>{const layout=wallPanelLayout(getState()),box=document.querySelector('#wallCuts');box.replaceChildren();const note=document.createElement('p');note.textContent=`${layout.count} wall panels · ${layout.area.toFixed(1)} sq ft net siding${layout.masonryArea?' · '+layout.masonryArea.toFixed(1)+' sq ft masonry excluded':''} · ${layout.orderArea.toFixed(1)} sq ft ordered blanks${layout.oversize?' · '+layout.oversize+' OVER MAXIMUM LENGTH':''}`;box.append(note);for(const row of layout.rows.filter(r=>r.cutReview)){const warning=document.createElement('p');warning.textContent=row.name+' needs review. Check its roof profile and opening heights before ordering.';box.append(warning)}const table=document.createElement('table');const head=table.createTHead().insertRow();for(const title of ['Section / wall','Qty','Length (ft)','Check'])head.appendChild(document.createElement('th')).textContent=title;box.append(table);const body=table.createTBody();for(const row of layout.rows){const lengths=new Map();for(const panel of row.panels)lengths.set(panel.length,(lengths.get(panel.length)||0)+1);for(const [length,count] of [...lengths].sort((a,b)=>a[0]-b[0])){const tr=body.insertRow();for(const value of [row.name,count,length.toFixed(3),length>layout.settings.maxLength?'Over maximum':'Within limit'])tr.insertCell().textContent=value}}};
-  document.querySelector('#applyWallPanels').onclick=()=>{const width=+document.querySelector('#wallCoverage').value,maxLength=+document.querySelector('#wallMax').value,allowance=+document.querySelector('#wallAllowance').value;if(![width,maxLength,allowance].every(Number.isFinite)||width<1||width>120||maxLength<1||maxLength>200||allowance<0||allowance>48){document.querySelector('#wallCuts').textContent='Check coverage, maximum length, and allowance limits.';return}checkpoint();const current=getState().wallPanels;
-  const profile=getPanelProfile(current?.profileId,'wall'),color=document.querySelector('#wallColor').value;
-  const profileId=profile?.widths.includes(width)?profile.id:'';
-  getState().wallPanels={...current,profileId,panStyle:profileId?selectedPan(profile,width,current?.panStyle)?.id:undefined,width,maxLength,allowance,color,colorName:color===current?.color?current.colorName:'Custom color',show:true};render();sync();if(viewPanels){document.querySelector('#dialog').close();viewPanels()}else cuts()};cuts();
- };
- return {openPanel,sync};
+ find('#wallPanelSheets').onclick=()=>openPanel();
+
+ function setVisible(show){
+  if(Boolean(getState().wallPanels?.show)===show)return;
+  checkpoint();
+  getState().wallPanels={...settings(),show};
+ }
+ visible.onchange=()=>{setVisible(visible.checked);render();};
+
+ const catalog=setupPanelCatalog({
+  host:section,surface:'wall',onInvalid,
+  getCurrent(){
+   const s=settings(),profile=getPanelProfile(s.profileId,'wall');
+   return {...s,panelType:profile?.name||s.panelType||'Wall siding',gauge:s.gauge||''};
+  },
+  onApply({profile,panelType,gauge,width,maxLength,allowance,color,colorName,panStyle}){
+   const state=getState(),prior=settings();
+   const next={...prior,width,maxLength,allowance,color,colorName};
+   if(profile){
+    next.profileId=profile.id;
+    delete next.panelType;
+   }else{
+    delete next.profileId;
+    next.panelType=panelType;
+   }
+   if(panStyle)next.panStyle=panStyle;else delete next.panStyle;
+   if(gauge)next.gauge=gauge;else delete next.gauge;
+   // Reject unbuildable strip counts before they reach the 3D renderer.
+   if(width<prior.width){
+    try{wallPanelLayout({...state,wallPanels:next});}
+    catch(error){catalog.sync();onInvalid?.(error.message);return;}
+   }
+   checkpoint();
+   state.wallPanels=next;
+   render();
+  },
+  onView(){setVisible(true);viewPanels();}
+ });
+
+ function byWall(rows){
+  box.replaceChildren();
+  if(!rows.length){box.textContent='Add a wall or building to see quantities.';return;}
+  for(const row of rows){
+   const group=document.createElement('div'),link=document.createElement('button');
+   link.type='button';
+   link.textContent=row.name+' · '+row.count+(row.count===1?' panel':' panels');
+   link.onclick=()=>openPanel(row.id);
+   group.append(link);
+   const note=(text,warn=false)=>{
+    const line=document.createElement('p');
+    if(warn)line.className='warning';
+    line.textContent=text;
+    group.append(line);
+   };
+   const lengths=new Map();
+   for(const panel of row.panels){
+    if(!lengths.has(panel.length))lengths.set(panel.length,{count:0,over:panel.oversize});
+    lengths.get(panel.length).count++;
+   }
+   for(const [length,{count,over}] of [...lengths].sort((a,b)=>a[0]-b[0])){
+    note(count+' × '+feet(length)+(over?' · Over maximum':' · Within limit'),over);
+   }
+   if(row.masonryArea)note(area(row.masonryArea)+' masonry excluded');
+   if(row.cutReview)note('Check the roof profile and opening heights before ordering.',true);
+   box.append(group);
+  }
+ }
+
+ // Coalesce geometry redraws and build the detailed list only on demand.
+ // Keep the profile search, focus and scroll position during routine edits.
+ let queued=false;
+ function refresh(){
+  visible.checked=Boolean(getState().wallPanels?.show);
+  if(queued)return;
+  queued=true;
+  requestAnimationFrame(()=>{
+   queued=false;
+   const totals=find('#wallPanelTotals');
+   try{
+    const layout=wallPanelLayout(getState());
+    const longest=layout.rows.reduce((n,row)=>Math.max(n,row.length||0),0);
+    find('#wallCount').textContent=String(layout.count);
+    find('#wallLongest').textContent=feet(longest);
+    find('#wallNetArea').textContent=area(layout.area);
+    find('#wallMasonryArea').textContent=area(layout.masonryArea);
+    find('#wallMasonryRow').hidden=!layout.masonryArea;
+    find('#wallOrderArea').textContent=area(layout.orderArea);
+    totals.hidden=false;
+    const reviews=layout.rows.filter(r=>r.cutReview).length;
+    const messages=[];
+    if(layout.oversize)messages.push(layout.oversize+(layout.oversize===1?' panel exceeds ':' panels exceed ')+layout.settings.maxLength+' ft.');
+    if(reviews)messages.push(reviews+(reviews===1?' wall needs':' walls need')+' review. Check quantities by wall.');
+    warning.hidden=!messages.length;
+    warning.textContent=messages.join(' ');
+    if(breakdown.open)byWall(layout.rows);else box.replaceChildren();
+   }catch(error){
+    totals.hidden=true;
+    box.replaceChildren();
+    warning.hidden=false;
+    warning.textContent=error.message;
+   }
+  });
+ }
+ breakdown.ontoggle=refresh;
+ refresh();
+ return {openPanel,refresh,sync(){catalog.sync();refresh();}};
 }
 
 return {setupWallPanelControls};
@@ -17414,7 +17559,7 @@ function drawWallPages(ctx,schedule) {
  const {wall,layout}=schedule;
  const right={align:'right'},center={align:'center'};
  const label=(s,x,y,opt={})=>txt(s,x,y,8.2,{bold:true,color:C.muted,...opt});
- const material=[wall.name,wall.settings.width+'" coverage',wall.pan,wall.finish].filter(Boolean).join('   /   ');
+ const material=[wall.name,wall.gauge,wall.settings.width+'" coverage',wall.pan,wall.finish].filter(Boolean).join('   /   ');
 
  function elevation(row) {
   const segments=row.profile?.segments?.length?row.profile.segments:
@@ -17588,7 +17733,7 @@ function drawWallPages(ctx,schedule) {
   do{
    const tag='W'+String(index+1).padStart(2,'0');
    page('Wall panels   /   '+tag+(part?'   /   Continued '+(part+1):''),row.name);
-   const finish=row.finish?(row.finish.height?'Masonry base to '+feet(row.finish.height)+'   /   Siding above   /   '+wall.name+'   /   '+wall.settings.width+'" coverage':'Full-height masonry   /   No siding panels') : material;
+   const finish=row.finish?(row.finish.height?'Masonry base to '+feet(row.finish.height)+'   /   Siding above   /   '+[wall.name,wall.gauge].filter(Boolean).join('   /   ')+'   /   '+wall.settings.width+'" coverage':'Full-height masonry   /   No siding panels') : material;
    txt(finish,40,103,10,{color:C.teal,bold:true,maxWidth:532});
    if(!part){elevation(row);quantities(row);}
    const y=part?127:415;

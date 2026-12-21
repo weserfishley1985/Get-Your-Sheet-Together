@@ -28,7 +28,7 @@ import {buildPlanProject} from './plan-building.mjs';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const colors={Unlabeled:'#dfeeff',Ridge:'#ffc44d',Hip:'#39cbff',Valley:'#ff7e91',Rake:'#be96ff',Eave:'#74e5c0',Flashing:'#f59d54'};
 const num=(n,d=0)=>n.toLocaleString('en-US',{maximumFractionDigits:d}),feet=n=>{let inches=Math.round(n*12);return `${Math.floor(inches/12)}′ ${inches%12}″`};
-let wallPanelControls,roofCatalog,wallCatalog;
+let wallPanelControls,roofCatalog;
 let state=createProjectState(),selected=null,selectedOutline=null,selectedEdge=null,step=1,tool='pan',draft=[],draftTargets=[],history=[],edgeType='Eave',view='map',locked=false,viewer=null,summary=null,pendingCamera=null;
 const map=L.map('map',{center:[44.9385,-123.0303],zoom:18,maxZoom:23,minZoom:3,zoomAnimation:false,doubleClickZoom:false,zoomControl:true});
 async function generateHouse(){try{const width=+$('#houseWidth').value,depth=+$('#houseDepth').value,pitch=+$('#housePitch').value,wallHeight=+$('#wallHeight').value;if(state.faces.length&&!(await confirmReplacement('Replace the existing roof planes with this house? You can restore them with Undo.','Replace roof planes')))return;const center=map.getCenter(),origin={lat:center.lat,lng:center.lng},template=gableHouseTemplate({widthFeet:width,depthFeet:depth,pitch,eaveHeight:wallHeight}),toGeo=point=>unproject(point,origin),part={id:crypto.randomUUID(),name:'Main house',wallHeight:template.wallHeight,footprint:template.footprint.map(toGeo)};checkpoint();state.origin=origin;state.outlines=[];state.faces=template.faces.map(face=>({...face,id:crypto.randomUUID(),points:face.points.map(toGeo)}));state.wallFinishes=(state.wallFinishes||[]).filter(f=>(state.walls||[]).some(w=>w.id===f.wallId));state.wallOpenings=(state.wallOpenings||[]).filter(o=>(state.walls||[]).some(w=>w.id===o.wallId));state.building={kind:'multi-gable',parts:[part]};selected=state.faces[0].id;selectedOutline=null;selectedEdge=null;draft=[];draftTargets=[];$('#dialog').close();fit();render();updateEditor();toast('Editable gable house generated from typed dimensions. Drag corners or edit lines and pitches anytime.')}catch(err){toast(err.message)}}
@@ -413,7 +413,7 @@ $('#applyEdgeMeasurement').onclick=()=>{const edge=currentEdge(),feetValue=Numbe
 const commitSelectedEdgeLabel=e=>{const edge=currentEdge();if(edge)applyEdge(edge.key,e.target.value)};$('#edgeLabel').oninput=commitSelectedEdgeLabel;$('#edgeLabel').onchange=commitSelectedEdgeLabel;
 function render(){
  if($('#photoFills'))$('#photoFills').hidden=!state.wallOpenings?.length;
- wallPanelControls?.sync();
+ wallPanelControls?.refresh();
  if($('#focus3d').getAttribute('aria-pressed')!=='true'){
   $('#threeHint').textContent=step===5&&state.wallPanels?.show?'Drag to orbit · click a wall panel for its cut sheet':'Drag to orbit · scroll to zoom';
  }
@@ -488,7 +488,6 @@ function settingsToUI(){
  $('#snapToleranceValue').textContent=num(s.snapTolerance??6,1)+' in';
  $('#showPanels').checked=Boolean(state.ui.showPanels);
  roofCatalog?.sync();
- wallCatalog?.sync();
  wallPanelControls?.sync();
 }
 $('#groupPanelLengths').onchange = event => {
@@ -500,7 +499,7 @@ $('#showPanels').onchange=e=>{checkpoint();state.ui.showPanels=e.target.checked;
 $('#snapTolerance').oninput=e=>$('#snapToleranceValue').textContent=`${num(+e.target.value,1)} in`;$('#snapTolerance').onchange=e=>{checkpoint();state.settings.snapTolerance=+e.target.value;if(state.settings.autoSnap!==false)solveConnected(true);render()};$('#autoSnap').onchange=e=>{checkpoint();state.settings.autoSnap=e.target.checked;clearSnapPreview();if(e.target.checked)solveConnected(true);render()};$('#gridSnap').onchange=e=>{checkpoint();state.settings.gridSnap=e.target.checked;clearSnapPreview();render();toast(e.target.checked?'Recommended 1 ft grid snapping enabled.':'Grid recommendations off; roof geometry snapping stays available.')};$('#snapJunctions').onclick=()=>{checkpoint();const result=solvePlaneJunctions(state.faces,state.origin,{fixedFaceId:selected,snapTolerance:(state.settings.snapTolerance??6)/12*FT});if(!result.changed)history.pop();render();updateEditor();toast([...result.report,...result.vertexReport].some(j=>j.status!=='aligned')?'Some named plane junctions exceed the safe correction limit and remain highlighted.':result.changed?'Connected roof junctions reconciled from their pitch equations.':'Shared junctions are already aligned.')};
 async function setView(mode){if(mode!=='map'&&tool==='auto')setTool('pan');view=mode;state.ui.view=mode;$('.workspace').classList.toggle('three-mode',mode==='three');$('#map').hidden=mode==='three';$('#three').hidden=mode!=='three';$('#threeTip').hidden=mode!=='three';$('#lock').hidden=mode==='three';for(const [id,m]of [['mapView','map'],['planView','plan'],['threeView','three']])$('#'+id).classList.toggle('active',mode===m);if(mode==='three'){if(map.hasLayer(tiles))map.removeLayer(tiles);await render3D(true)}else{setInspectMode(false);map.invalidateSize();if(mode==='plan'){if(map.hasLayer(tiles))map.removeLayer(tiles);$('#map').classList.add('plan-mode')}else{if(!map.hasLayer(tiles))tiles.addTo(map);$('#map').classList.remove('plan-mode')}render()}}
 $('#mapView').onclick=()=>setView('map');$('#planView').onclick=()=>setView('plan');$('#threeView').onclick=()=>setView('three');
-wallPanelControls = setupWallPanelControls({getState:()=>state,checkpoint,render,showDialog,
+wallPanelControls = setupWallPanelControls({getState:()=>state,checkpoint,render,showDialog,onInvalid:toast,
  viewPanels:()=>{goStep(5);void setView('three')}
 });
 setupWallEditor({getState:()=>state,checkpoint,render,showDialog});
@@ -541,15 +540,6 @@ roofCatalog=setupPanelCatalog({
   }
   goStep(5);
   if(view!=='three')void setView('three');
- }
-});
-wallCatalog=setupPanelCatalog({host:$('#wallPanelSetup').closest('section'),surface:'wall',getCurrent:()=>({width:36,...state.wallPanels}),
- onApply({profile,width,color,colorName,panStyle}){
-  checkpoint();
-  const next={width:36,maxLength:20,allowance:0,...state.wallPanels,profileId:profile?.id||'',panStyle,width,color,colorName,show:true};
-  if(profile?.maxLength)next.maxLength=profile.maxLength;
-  state.wallPanels=next;
-  settingsToUI();goStep(5);if(view!=='three')void setView('three');
  }
 });
 

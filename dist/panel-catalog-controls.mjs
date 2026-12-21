@@ -59,21 +59,13 @@ function drawSample(canvas, profile, width, color, panStyle) {
 }
 
 export function setupPanelCatalog({host,surface,onApply,getCurrent,onView,onInvalid}) {
- // The roof editor is part of the takeoff. Walls still use an optional preview.
- const roof=surface==='roof';
- const panel=roof?host.querySelector('.roof-catalog'):document.createElement('details');
- if(!roof){
-  panel.className='catalog-panel';
-  panel.innerHTML="<summary>Panel profiles &amp; finishes</summary><label>Find a profile<input type=\"search\" placeholder=\"Search profile or series\"></label><label>Panel profile<select class=\"catalog-profile\"></select></label><label>Coverage width<select class=\"catalog-width\"></select></label><label class=\"catalog-pan-row\" hidden>Pan style<select class=\"catalog-pan\"></select></label><label>Preview finish<select class=\"catalog-finish\"></select></label><label class=\"catalog-custom\">Custom preview color<input type=\"color\"></label><figure class=\"catalog-modeled\" hidden><canvas width=\"640\" height=\"275\" class=\"catalog-sample\" role=\"img\" aria-label=\"Installed panel in the selected finish\"></canvas><figcaption class=\"catalog-caption\" aria-live=\"polite\"></figcaption></figure><button class=\"primary full catalog-apply\" type=\"button\">Apply &amp; view in 3D</button><figure class=\"catalog-reference\" hidden><a class=\"catalog-reference-link\" target=\"_blank\" rel=\"noopener noreferrer\" aria-label=\"Open the manufacturer’s product page\"><span class=\"catalog-image-wrap\"></span></a><figcaption>Catalog photo · factory example</figcaption></figure><p class=\"catalog-spec\"></p><a class=\"catalog-drawing\" target=\"_blank\" rel=\"noopener noreferrer\">Product details &amp; drawings</a><p class=\"source\">Screen colors are approximate. Verify the finish and availability with the manufacturer.</p><a href=\"https://taylormetal.com/colors-and-finishes/\" target=\"_blank\" rel=\"noopener noreferrer\">Manufacturer color charts</a>";
-  const heading=host.querySelector('h2');
-  if(heading)heading.after(panel);else host.prepend(panel);
- }
+ // Both surfaces share an editor, scoped to their own settings and takeoff.
+ const panel=host.querySelector('.panel-editor');
  const find=s=>panel.querySelector(s),search=find('input[type=search]'),profiles=find('.catalog-profile'),widths=find('.catalog-width'),finishes=find('.catalog-finish'),custom=find('input[type=color]');
  const sample=find('canvas'),spec=find('.catalog-spec'),source=find('.catalog-drawing'),apply=find('.catalog-apply');
- const gauge=find('#gauge'),name=find('#panelType'),manual=find('#customWidth');
- const length=find('#maxLength'),allowance=find('#allowance');
- const product=find('.roof-product'),referenceOnly=find('.roof-reference-only');
- if(!roof)finishes.append(option('custom','Custom preview color'));
+ const gauge=find('.catalog-gauge'),name=find('.catalog-type'),manual=find('.catalog-manual');
+ const length=find('.catalog-length'),allowance=find('.catalog-allowance');
+ const product=find('.catalog-product'),referenceOnly=find('.catalog-reference-only');
  const pans=find('.catalog-pan'),reference=find('.catalog-reference'),imageWrap=find('.catalog-image-wrap');
  let shownImage='';
  function showReference(profile){
@@ -86,7 +78,7 @@ export function setupPanelCatalog({host,surface,onApply,getCurrent,onView,onInva
   find('.catalog-reference-link').href=profile.url;
   img.onload=()=>{if(shownImage===path)reference.hidden=false;};
   img.onerror=()=>{if(shownImage===path)reference.hidden=true;};
-  // Keep the reference box in layout so lazy images can load when the catalog opens.
+  // Load the sample when the product details are expanded.
   reference.hidden=false;imageWrap.append(img);
   img.src='https://taylormetal.com/wp-content/'+path;
  }
@@ -106,7 +98,7 @@ export function setupPanelCatalog({host,surface,onApply,getCurrent,onView,onInva
  }
  const available=PANEL_CATALOG.filter(p=>p.uses.includes(surface));
  function list(selected=''){
-  profiles.replaceChildren(option('',roof?'Custom profile & width':'Custom / existing settings'));
+  profiles.replaceChildren(option('','Custom profile & width'));
   const filter=search.value.toLowerCase().trim();
   const groups=new Map();
   for(const p of available){
@@ -119,7 +111,7 @@ export function setupPanelCatalog({host,surface,onApply,getCurrent,onView,onInva
   profiles.value=selected;
  }
  function coverage(){
-  return Number(roof&&!profiles.value?manual.value:widths.value);
+  return Number(!profiles.value?manual.value:widths.value);
  }
  function currentColor(){return finishes.value==='custom'?custom.value:finishes.selectedOptions[0].dataset.color;}
  function showOptions(changed=false) {
@@ -127,24 +119,22 @@ export function setupPanelCatalog({host,surface,onApply,getCurrent,onView,onInva
   widths.replaceChildren();
   const options=profile?.widths?.length?profile.widths:[width];
   for(const n of options)widths.append(option(String(n),inches(n)));
-  if((roof||profileId===profile?.id)&&options.includes(width))widths.value=String(width);
-  if(roof){
-   const ref=Boolean(profile&&!profile.shape);
-   find('.roof-options').hidden=ref;
-   referenceOnly.hidden=!ref;
-   find('.roof-name').hidden=Boolean(profile);
-   find('.roof-width').hidden=!profile;
-   find('#customWidthRow').hidden=Boolean(profile);
-   find('.roof-product summary').textContent=profile?'Product details & drawings':'Color charts';
-   if(ref){
-    find('.roof-reference-only p').textContent='Reference only. Your roof still uses '+getCurrent().panelType+'.';
-    product.open=true;
-   }else if(changed&&profile?.id!==profileId){
-    if(profile?.maxLength)length.value=String(profile.maxLength);
-    if(!profile){
-     manual.value=String(width);
-     if(profileId)name.value='Custom panel';
-    }
+  if(options.includes(width))widths.value=String(width);
+  const ref=Boolean(profile&&!profile.shape);
+  find('.catalog-options').hidden=ref;
+  referenceOnly.hidden=!ref;
+  find('.catalog-name').hidden=Boolean(profile);
+  find('.catalog-coverage').hidden=!profile;
+  find('.catalog-manual-row').hidden=Boolean(profile);
+  find('.catalog-product summary').textContent=profile?'Product details & drawings':'Color charts';
+  if(ref){
+   find('.catalog-reference-only p').textContent='Reference only. Current '+surface+' profile · '+getCurrent().panelType+'.';
+   product.open=true;
+  }else if(changed&&profile?.id!==profileId){
+   if(profile?.maxLength)length.value=String(profile.maxLength);
+   if(!profile){
+    manual.value=String(width);
+    if(profileId)name.value='Custom panel';
    }
   }
   widths.disabled=!profile?.widths?.length;
@@ -169,8 +159,8 @@ export function setupPanelCatalog({host,surface,onApply,getCurrent,onView,onInva
  function repaint(){
   find('.catalog-custom').hidden=finishes.value!=='custom';
   const profile=getPanelProfile(profiles.value,surface),width=coverage();
-  if(roof)find('.roof-chip').style.backgroundColor=safeColor(currentColor());
-  if(!roof||profile?.shape)drawSample(sample,profile,width,safeColor(currentColor()),pans.value);
+  find('.catalog-chip').style.backgroundColor=safeColor(currentColor());
+  if(profile?.shape)drawSample(sample,profile,width,safeColor(currentColor()),pans.value);
   find('.catalog-modeled').hidden=!profile?.shape;
   const style=pans.selectedOptions[0]?.textContent;
   const finish=finishes.value==='custom'?'Custom color':finishes.selectedOptions[0].textContent;
@@ -180,21 +170,19 @@ export function setupPanelCatalog({host,surface,onApply,getCurrent,onView,onInva
  function sync() {
   const state=getCurrent();search.value='';list(state.profileId||'');
   custom.value=safeColor(state.color);
-  if(roof){
-   if(!referenceOnly.hidden)product.open=false;
-   name.value=state.panelType;
-   manual.value=String(state.width);
-   length.value=String(state.maxLength);
-   allowance.value=String(state.allowance);
-   for(const select of [gauge,finishes])select.querySelector('[data-saved]')?.remove();
-   if(![...gauge.options].some(item=>item.value===state.gauge)){
-    const saved=option(state.gauge,state.gauge);
-    saved.dataset.saved='';gauge.append(saved);
-   }
-   gauge.value=state.gauge;
+  if(!referenceOnly.hidden)product.open=false;
+  name.value=state.panelType;
+  manual.value=String(state.width);
+  length.value=String(state.maxLength);
+  allowance.value=String(state.allowance);
+  for(const select of [gauge,finishes])select.querySelector('[data-saved]')?.remove();
+  if(![...gauge.options].some(item=>item.value===state.gauge)){
+   const saved=option(state.gauge,state.gauge);
+   saved.dataset.saved='';gauge.append(saved);
   }
+  gauge.value=state.gauge;
   const known=[...finishes.options].find(item=>item.value===state.colorName&&item.dataset.color?.toLowerCase()===custom.value.toLowerCase());
-  if(roof&&!known&&state.colorName&&state.colorName!=='Custom color'){
+  if(!known&&state.colorName&&state.colorName!=='Custom color'){
    // Older projects can have a named color outside either palette.
    const saved=option('saved-finish',state.colorName);
    saved.dataset.color=custom.value;saved.dataset.saved='';
@@ -203,55 +191,40 @@ export function setupPanelCatalog({host,surface,onApply,getCurrent,onView,onInva
   showOptions();
  }
  search.oninput=()=>list(profiles.value);
- if(roof){
-  // Commit one valid change at a time. The sample, takeoff, model and
-  // saved settings use the same profile without a second Apply step.
-  function update(){
-   const profile=getPanelProfile(profiles.value,'roof');
-   if(profile&&!profile.shape)return;
-   const width=coverage(),maxLength=Number(length.value),extra=Number(allowance.value);
-   const panelType=profile?.name||name.value.trim();
-   if(!panelType||!length.value||!allowance.value||!(width>=1&&width<=120&&maxLength>=1&&maxLength<=200&&extra>=0&&extra<=48)){
-    sync();
-    onInvalid?.(!panelType?'Enter a panel profile name.':'Use 1–120 in coverage, 1–200 ft length and 0–48 in allowance.');
-    return;
-   }
-   name.value=panelType;
-   const selected=finishes.selectedOptions[0];
-   const colorName=finishes.value==='custom'?'Custom color':
-    selected.dataset.saved!==undefined?selected.textContent:finishes.value;
-   onApply({profile,panelType,width,panStyle:pans.value||undefined,color:currentColor(),colorName,
-    gauge:gauge.value,maxLength,allowance:extra});
-  }
-  profiles.onchange=()=>{
-   search.value='';list(profiles.value);
-   product.open=false;showOptions(true);update();
-  };
-  widths.onchange=()=>{showPans(pans.value);repaint();update();};
-  pans.onchange=()=>{repaint();update();};
-  finishes.onchange=()=>{
-   if(finishes.value!=='custom')custom.value=currentColor();
-   repaint();update();
-  };
-  custom.oninput=repaint;
-  custom.onchange=()=>{repaint();update();};
-  for(const field of [gauge,name,length,allowance,manual])field.onchange=update;
-  find('.roof-reference-only button').onclick=()=>{product.open=false;sync();profiles.focus();};
-  apply.onclick=onView;
-  sync();
-  return {sync};
- }
- profiles.onchange=()=>showOptions();
- widths.onchange=()=>{showPans(pans.value);repaint();};
- pans.onchange=repaint;
- finishes.onchange=repaint;
- custom.oninput=repaint;
- apply.onclick=()=>{
+ // Commit one valid change at a time. The sample, takeoff, model and
+ // saved settings use the same profile without a second Apply step.
+ function update(){
   const profile=getPanelProfile(profiles.value,surface);
   if(profile&&!profile.shape)return;
-  const color=currentColor(),colorName=finishes.value==='custom'?'Custom color':finishes.value;
-  onApply({profile,width:Number(widths.value),color,colorName,panStyle:pans.value||undefined});
+  const width=coverage(),maxLength=Number(length.value),extra=Number(allowance.value);
+  const panelType=profile?.name||name.value.trim();
+  if(!panelType||!length.value||!allowance.value||!(width>=1&&width<=120&&maxLength>=1&&maxLength<=200&&extra>=0&&extra<=48)){
+   sync();
+   onInvalid?.(!panelType?'Enter a panel profile name.':'Use 1–120 in coverage, 1–200 ft length and 0–48 in allowance.');
+   return;
+  }
+  name.value=panelType;
+  const selected=finishes.selectedOptions[0];
+  const colorName=finishes.value==='custom'?'Custom color':
+   selected.dataset.saved!==undefined?selected.textContent:finishes.value;
+  onApply({profile,panelType,width,panStyle:pans.value||undefined,color:currentColor(),colorName,
+   gauge:gauge.value,maxLength,allowance:extra});
+ }
+ profiles.onchange=()=>{
+  search.value='';list(profiles.value);
+  product.open=false;showOptions(true);update();
  };
+ widths.onchange=()=>{showPans(pans.value);repaint();update();};
+ pans.onchange=()=>{repaint();update();};
+ finishes.onchange=()=>{
+  if(finishes.value!=='custom')custom.value=currentColor();
+  repaint();update();
+ };
+ custom.oninput=repaint;
+ custom.onchange=()=>{repaint();update();};
+ for(const field of [gauge,name,length,allowance,manual])field.onchange=update;
+ find('.catalog-reference-only button').onclick=()=>{product.open=false;sync();profiles.focus();};
+ apply.onclick=onView;
  sync();
  return {sync};
 }

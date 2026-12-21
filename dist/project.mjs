@@ -210,6 +210,8 @@ export function parseProject(input){
   if(raw.version>=9&&savedPan!=null&&pan?.id!==savedPan)throw Error('Unsupported pan style for '+wallProfile.name);
   if(pan)wallPanels.panStyle=pan.id;
  }
+ if(!wallPanels.profileId&&sourceWall.panelType)wallPanels.panelType=cleanText(sourceWall.panelType,80);
+ if(sourceWall.gauge)wallPanels.gauge=cleanText(sourceWall.gauge,30);
  if(sourceWall.colorName)wallPanels.colorName=cleanText(sourceWall.colorName,60);
  return {trim,walls,wallOpenings,wallFinishes,wallPanels,version:PROJECT_VERSION,address:cleanText(raw.address,300),origin,outlines,faces,building,settings:cleanSettings,materials,customer,quote,panelOverrides:Array.isArray(raw.panelOverrides)?structuredClone(raw.panelOverrides.slice(0,500)):[],ui};
 }

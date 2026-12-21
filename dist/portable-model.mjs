@@ -97,6 +97,8 @@ function modelSnapshot(source) {
   materials.panelType = label(materials.panelType,'Standing seam');
   materials.colorName = label(materials.colorName,'Custom color');
   materials.gauge = label(materials.gauge,'Unspecified');
+  if (wallPanels.panelType) wallPanels.panelType = label(wallPanels.panelType,'Wall siding');
+  if (wallPanels.gauge) wallPanels.gauge = label(wallPanels.gauge,'Unspecified');
   if (wallPanels.colorName) wallPanels.colorName = label(wallPanels.colorName,'Custom color');
   // Start from an allowlist. Omit customer records, planSource, panelOverrides,
   // dates, prices, notes, map state, camera and all previous selection keys.

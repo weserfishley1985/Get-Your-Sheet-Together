@@ -5,7 +5,7 @@ function drawWallPages(ctx,schedule) {
  const {wall,layout}=schedule;
  const right={align:'right'},center={align:'center'};
  const label=(s,x,y,opt={})=>txt(s,x,y,8.2,{bold:true,color:C.muted,...opt});
- const material=[wall.name,wall.settings.width+'" coverage',wall.pan,wall.finish].filter(Boolean).join('   /   ');
+ const material=[wall.name,wall.gauge,wall.settings.width+'" coverage',wall.pan,wall.finish].filter(Boolean).join('   /   ');
 
  function elevation(row) {
   const segments=row.profile?.segments?.length?row.profile.segments:
@@ -179,7 +179,7 @@ function drawWallPages(ctx,schedule) {
   do{
    const tag='W'+String(index+1).padStart(2,'0');
    page('Wall panels   /   '+tag+(part?'   /   Continued '+(part+1):''),row.name);
-   const finish=row.finish?(row.finish.height?'Masonry base to '+feet(row.finish.height)+'   /   Siding above   /   '+wall.name+'   /   '+wall.settings.width+'" coverage':'Full-height masonry   /   No siding panels') : material;
+   const finish=row.finish?(row.finish.height?'Masonry base to '+feet(row.finish.height)+'   /   Siding above   /   '+[wall.name,wall.gauge].filter(Boolean).join('   /   ')+'   /   '+wall.settings.width+'" coverage':'Full-height masonry   /   No siding panels') : material;
    txt(finish,40,103,10,{color:C.teal,bold:true,maxWidth:532});
    if(!part){elevation(row);quantities(row);}
    const y=part?127:415;
