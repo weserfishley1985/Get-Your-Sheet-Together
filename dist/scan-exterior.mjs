@@ -328,7 +328,7 @@ export function buildScannedExterior(base,review,newId){
   project.walls.push({...options,id,a:toGeo(options.a),b:toGeo(options.b)});
   return id;
  }
- let adjusted=0,inferred=0;
+ let adjusted=0,inferred=0,scheduled=0;
  function addOpening(wallId,row,detail){
   const w=walls.find(a=>a.id===wallId)||getWalls(project).find(a=>a.id===wallId);
   if(!w)return false;
@@ -339,7 +339,9 @@ export function buildScannedExterior(base,review,newId){
     validateOpening(w,opening,project.wallOpenings);
     project.wallOpenings.push(opening);
     if(i)adjusted++;
-    const indirect=row.confidence==='low'||!row.source;
+    const fromTable=row.source?.startsWith('Schedule ·');
+    if(fromTable&&!i)scheduled++;
+    const indirect=row.confidence==='low'||!row.source||Boolean(fromTable&&i);
     if(indirect)inferred++;
     const evidence=(row.source?' · '+row.source:'')+(indirect?' · inferred, verify on site':'');
     part.planSource.openings.push({id:opening.id,detail:detail+evidence+(i?' · head adjusted to fit the roof':'')});
@@ -392,13 +394,25 @@ export function buildScannedExterior(base,review,newId){
  const omitted=openings.length+views.reduce((n,v)=>n+v.upper.length,0)-project.wallOpenings.length;
  const pitches=[...new Set(faces.map(f=>f.pitch))].sort((a,b)=>a-b).map(p=>p+'/12');
  const total=kind=>project.wallOpenings.filter(o=>o.kind===kind).length;
+ const refs=(overhangs?.printed||[]).slice().sort((a,b)=>a.sheet-b.sheet);
+ const printed=[];
+ for(const type of ['stud','section']){
+  const group=refs.filter(r=>r.type===type);
+  const sizes=[...new Set(group.map(r=>r.inches))];
+  if(sizes.length)printed.push(sizes.map(n=>n+'″').join(' / ')+(type==='stud'?' typical from stud face':' eave detail'));
+ }
+ const overhang=printed.length?printed.join(' · ')+' · ':
+  overhangs?.typical!=null?'typical overhang about '+overhangs.typical+'″ · ':'';
  const notes=['Automatic draft · '+faces.length+' roof planes · '+total('Window')+' windows · '+total('Door')+' doors · '+total('Garage door')+' garage doors',
   'Scanned dimensions are estimates. Check wall cuts, setbacks and openings before ordering.',
   'Floor sheet '+source.floor+' · '+width.toFixed(1)+' × '+depth.toFixed(1)+' ft. Roof sheet '+source.roof+' · pitches '+pitches.join(', ')+'.',
   'Elevations on sheets '+[...new Set(views.map(v=>v.number))].join(', ')+' · '+upper+ ' upper windows · '+supportCount+' posts. '+adjusted+' heads adjusted. '+omitted+' candidates omitted.',
-  fitted.length+' wall sections fitted · '+(overhangs?.typical!=null?'typical overhang about '+overhangs.typical+'″ · ':'')+
-    stacks+(stacks===1?' chimney':' chimneys')+' · '+inferred+(inferred===1?' opening height inferred.':' opening heights inferred.'),
+  fitted.length+' wall sections fitted · '+overhang+
+    stacks+(stacks===1?' chimney':' chimneys')+' · '+(scheduled?scheduled+(scheduled===1?' height':' heights')+' from schedule · ':'')+inferred+(inferred===1?' opening height inferred.':' opening heights inferred.'),
   ...[...byType].map(([label,ids])=>label+' · wall '+ids.join(', ')+'.'),
+  ...refs.slice(0,8).map(r=>'Overhang · sheet '+r.sheet+' · '+r.inches+'″ '+(r.type==='stud'?
+    'typical from the face of stud unless noted otherwise.':'at the section detail, wall to fascia.')),
+  ...(refs.length?['Check which edges use each detail. Plane offsets are traced estimates. No projection has been added to the drawn roof.']:[]),
   ...chimneyNotes,
   ...inferredNotes,
   stacks?'Roof cuts include full blanks. Verify shaft sizes, finishes, caps, clearances and flashing at the marked penetrations before cutting.':'No chimney confirmed. Check the roof drawing for penetrations.',
@@ -410,7 +424,7 @@ export function buildScannedExterior(base,review,newId){
   const shift=part.porchWalls;
   const updated=note=>!shift?.length?note:note.replace(/\bwall (\d+)/g,(old,id)=>
     Number(id)>shift[0]?'wall '+(Number(id)+shift.length):old);
-  notes.push('Overhangs at import · horizontal offsets from wall faces or post centers. Check unpaired edges against the drawings.',...overhangs.notes.map(updated));
+  notes.push('Overhangs at import · estimated horizontal offsets from wall faces or post centers. Check unpaired edges against the drawings.',...overhangs.notes.map(updated));
  }
  part.planSource.notes=notes.slice(0,60);
  project.quote.notes=quoteNotes;

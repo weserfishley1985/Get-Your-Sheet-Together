@@ -779,7 +779,7 @@ drawingReferences.onclick = () => {
  const wallNames=new Map(getWalls(state).map(w=>[w.id,w.name]));
  const html = parts.map(part => {
   const ref = part.planSource;
-  const inferred=[];
+  const inferred=[],scheduled=[];
   const openingRef = ref.openings.map(row => {
    const opening = state.wallOpenings.find(o => o.id === row.id);
    if (!opening) return '';
@@ -787,14 +787,16 @@ drawingReferences.onclick = () => {
    const line='<li><strong>'+esc(opening.kind)+' · '+esc(wallNames.get(opening.wallId)||'Wall')+'</strong><br>'+
     feet(opening.width)+' wide × '+feet(opening.height)+' high'+sill+' · '+esc(row.detail)+'</li>';
    if(row.detail.includes('inferred, verify on site')){inferred.push(line);return '';}
+   if(row.detail.includes('Schedule · sheet ')){scheduled.push(line);return '';}
    return line;
   }).join('');
   const list=notes=>'<ul>'+notes.map(note=>'<li>'+esc(note)+'</li>').join('')+'</ul>';
   const index=ref.notes.findIndex(note=>note.startsWith('Overhangs at import'));
   return '<h3>'+esc(part.name)+'</h3><p>'+esc(ref.file)+'</p>'+
    (inferred.length?'<details open><summary>Check '+inferred.length+' inferred opening heights</summary><ul>'+inferred.join('')+'</ul></details>':'')+
+   (scheduled.length?'<details open><summary>'+scheduled.length+' opening heights from the schedule at import</summary><ul>'+scheduled.join('')+'</ul></details>':'')+
    list(index<0?ref.notes:ref.notes.slice(0,index))+
-   (index<0?'':'<details><summary>Overhangs by roof plane</summary>'+list(ref.notes.slice(index))+'</details>')+
+   (index<0?'':'<details><summary>Estimated overhangs by roof plane</summary>'+list(ref.notes.slice(index))+'</details>')+
    (openingRef ? '<details><summary>Opening references at import</summary><ul>'+openingRef+'</ul></details>' : '');
  }).join('');
  showDialog('Drawing references','<button id="checkFinishes" class="full">Review wall finishes</button>'+html);

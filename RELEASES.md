@@ -1,5 +1,15 @@
 # Release record
 
+## Opening schedules and printed overhangs — December 21, 2026
+
+R3 · project format 15 unchanged. Local image analysis matches obscured floor openings to a ruled schedule and independent evidence from elevations. It recognizes double doors and transom heights and can correct a window span merged with a nearby corner. The review lists marks and sheet numbers. Conflicts, missing measurements and height adjustments retain review flags. Explicit stud-face notes and section dimensions are recorded separately. The roof perimeter and individual plane estimates remain based on the trace. No client files, saved design, lookup by name, remote recognition or new storage.
+
+**Checks.** Ran 24 targeted JavaScript suites in a V8 harness against the generated modules. Included synthetic dimension and table strokes, missing context, conflicting marks and heights, project round trips, geometry, scans, chimney cuts and panel calculations. Replayed ten rasterized sheets in normal and shuffled order from an empty project. Both runs retained 24 planes, 40 openings, 13 fitted sections and two chimneys, resolving five heights. Omitting the note and schedule restored all five flags and removed the typical note. Ordinary save/open retained drawing references. The portable model retained opening sizes and omitted private references by design.
+
+**Limits.** A Windows launcher failure prevented a fresh browser upload, native PDF decoding and interactive 3D inspection. The V8 runner lacks the filesystem, browser network and URL APIs used by some unrelated fixtures. Resampling or increased contrast can hide scale strokes, marks or dimensions. The reader cannot assign a section to every eave or rake. Verify sills, offsets and cut dimensions against the original drawings and field conditions.
+
+**Recovery.** Restore the modules and both generated HTML files from 686800d711e1c1a9bf1dae52b6e64d6a6c69b097 together.
+
 ## Scanned exterior details — December 21, 2026
 
 R3 · project format 15. The scanner compares the floor plan, elevations and roof plan to fit supported wall steps, measure openings and overhangs, and match shafts and caps to roof penetrations. The drawing references flag inferred heights. The plan, 3D viewers and cut schedules share the chimney geometry. Penetrating panels remain full blanks for field cutting. Both web entry points use the same source modules. The main planner starts blank.

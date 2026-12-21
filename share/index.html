@@ -2790,7 +2790,7 @@ drawingReferences.onclick = () => {
  const wallNames=new Map(getWalls(state).map(w=>[w.id,w.name]));
  const html = parts.map(part => {
   const ref = part.planSource;
-  const inferred=[];
+  const inferred=[],scheduled=[];
   const openingRef = ref.openings.map(row => {
    const opening = state.wallOpenings.find(o => o.id === row.id);
    if (!opening) return '';
@@ -2798,14 +2798,16 @@ drawingReferences.onclick = () => {
    const line='<li><strong>'+esc(opening.kind)+' · '+esc(wallNames.get(opening.wallId)||'Wall')+'</strong><br>'+
     feet(opening.width)+' wide × '+feet(opening.height)+' high'+sill+' · '+esc(row.detail)+'</li>';
    if(row.detail.includes('inferred, verify on site')){inferred.push(line);return '';}
+   if(row.detail.includes('Schedule · sheet ')){scheduled.push(line);return '';}
    return line;
   }).join('');
   const list=notes=>'<ul>'+notes.map(note=>'<li>'+esc(note)+'</li>').join('')+'</ul>';
   const index=ref.notes.findIndex(note=>note.startsWith('Overhangs at import'));
   return '<h3>'+esc(part.name)+'</h3><p>'+esc(ref.file)+'</p>'+
    (inferred.length?'<details open><summary>Check '+inferred.length+' inferred opening heights</summary><ul>'+inferred.join('')+'</ul></details>':'')+
+   (scheduled.length?'<details open><summary>'+scheduled.length+' opening heights from the schedule at import</summary><ul>'+scheduled.join('')+'</ul></details>':'')+
    list(index<0?ref.notes:ref.notes.slice(0,index))+
-   (index<0?'':'<details><summary>Overhangs by roof plane</summary>'+list(ref.notes.slice(index))+'</details>')+
+   (index<0?'':'<details><summary>Estimated overhangs by roof plane</summary>'+list(ref.notes.slice(index))+'</details>')+
    (openingRef ? '<details><summary>Opening references at import</summary><ul>'+openingRef+'</ul></details>' : '');
  }).join('');
  showDialog('Drawing references','<button id="checkFinishes" class="full">Review wall finishes</button>'+html);
@@ -13387,7 +13389,7 @@ function buildScannedExterior(base,review,newId){
   project.walls.push({...options,id,a:toGeo(options.a),b:toGeo(options.b)});
   return id;
  }
- let adjusted=0,inferred=0;
+ let adjusted=0,inferred=0,scheduled=0;
  function addOpening(wallId,row,detail){
   const w=walls.find(a=>a.id===wallId)||getWalls(project).find(a=>a.id===wallId);
   if(!w)return false;
@@ -13398,7 +13400,9 @@ function buildScannedExterior(base,review,newId){
     validateOpening(w,opening,project.wallOpenings);
     project.wallOpenings.push(opening);
     if(i)adjusted++;
-    const indirect=row.confidence==='low'||!row.source;
+    const fromTable=row.source?.startsWith('Schedule ·');
+    if(fromTable&&!i)scheduled++;
+    const indirect=row.confidence==='low'||!row.source||Boolean(fromTable&&i);
     if(indirect)inferred++;
     const evidence=(row.source?' · '+row.source:'')+(indirect?' · inferred, verify on site':'');
     part.planSource.openings.push({id:opening.id,detail:detail+evidence+(i?' · head adjusted to fit the roof':'')});
@@ -13451,13 +13455,25 @@ function buildScannedExterior(base,review,newId){
  const omitted=openings.length+views.reduce((n,v)=>n+v.upper.length,0)-project.wallOpenings.length;
  const pitches=[...new Set(faces.map(f=>f.pitch))].sort((a,b)=>a-b).map(p=>p+'/12');
  const total=kind=>project.wallOpenings.filter(o=>o.kind===kind).length;
+ const refs=(overhangs?.printed||[]).slice().sort((a,b)=>a.sheet-b.sheet);
+ const printed=[];
+ for(const type of ['stud','section']){
+  const group=refs.filter(r=>r.type===type);
+  const sizes=[...new Set(group.map(r=>r.inches))];
+  if(sizes.length)printed.push(sizes.map(n=>n+'″').join(' / ')+(type==='stud'?' typical from stud face':' eave detail'));
+ }
+ const overhang=printed.length?printed.join(' · ')+' · ':
+  overhangs?.typical!=null?'typical overhang about '+overhangs.typical+'″ · ':'';
  const notes=['Automatic draft · '+faces.length+' roof planes · '+total('Window')+' windows · '+total('Door')+' doors · '+total('Garage door')+' garage doors',
   'Scanned dimensions are estimates. Check wall cuts, setbacks and openings before ordering.',
   'Floor sheet '+source.floor+' · '+width.toFixed(1)+' × '+depth.toFixed(1)+' ft. Roof sheet '+source.roof+' · pitches '+pitches.join(', ')+'.',
   'Elevations on sheets '+[...new Set(views.map(v=>v.number))].join(', ')+' · '+upper+ ' upper windows · '+supportCount+' posts. '+adjusted+' heads adjusted. '+omitted+' candidates omitted.',
-  fitted.length+' wall sections fitted · '+(overhangs?.typical!=null?'typical overhang about '+overhangs.typical+'″ · ':'')+
-    stacks+(stacks===1?' chimney':' chimneys')+' · '+inferred+(inferred===1?' opening height inferred.':' opening heights inferred.'),
+  fitted.length+' wall sections fitted · '+overhang+
+    stacks+(stacks===1?' chimney':' chimneys')+' · '+(scheduled?scheduled+(scheduled===1?' height':' heights')+' from schedule · ':'')+inferred+(inferred===1?' opening height inferred.':' opening heights inferred.'),
   ...[...byType].map(([label,ids])=>label+' · wall '+ids.join(', ')+'.'),
+  ...refs.slice(0,8).map(r=>'Overhang · sheet '+r.sheet+' · '+r.inches+'″ '+(r.type==='stud'?
+    'typical from the face of stud unless noted otherwise.':'at the section detail, wall to fascia.')),
+  ...(refs.length?['Check which edges use each detail. Plane offsets are traced estimates. No projection has been added to the drawn roof.']:[]),
   ...chimneyNotes,
   ...inferredNotes,
   stacks?'Roof cuts include full blanks. Verify shaft sizes, finishes, caps, clearances and flashing at the marked penetrations before cutting.':'No chimney confirmed. Check the roof drawing for penetrations.',
@@ -13469,7 +13485,7 @@ function buildScannedExterior(base,review,newId){
   const shift=part.porchWalls;
   const updated=note=>!shift?.length?note:note.replace(/\bwall (\d+)/g,(old,id)=>
     Number(id)>shift[0]?'wall '+(Number(id)+shift.length):old);
-  notes.push('Overhangs at import · horizontal offsets from wall faces or post centers. Check unpaired edges against the drawings.',...overhangs.notes.map(updated));
+  notes.push('Overhangs at import · estimated horizontal offsets from wall faces or post centers. Check unpaired edges against the drawings.',...overhangs.notes.map(updated));
  }
  part.planSource.notes=notes.slice(0,60);
  project.quote.notes=quoteNotes;
@@ -14298,7 +14314,542 @@ function scanPosts({width:w,height:h,data},outline,feetPerPixel){
 
 return {scanPosts};
 };
+factories["scan-print"]=function(){
+// Seven rows of original block glyphs encoded as five-bit rows. q = inch marks.
+const spec={};
+for(const [c,...rows] of '0ehjlphe 11111111 2eh1248v 3u11e11u 4266aiv2 5vgu11he 668guhhe 7v124488 8ehhehhe 9ehhf12c Ruhhukih Oehhhhhe Fvgguggg Vhhaaa44 Evgguggv Hhhhvhhh A44aaehh Nhppljjh Gfggnhhf Tv444444 Yhha4444 Puhhuggg I1111111 Cfgggggf Lggggggv Mhrrllhh Sfgge11u Uhhhhhhe Duhhhhhu Buhhuhhu J11111he Xhha4ahh Khiqoqih Zf1248gv Wlhllllb q3330000 p1110000'.split(' '))spec[c]=rows.map(a=>parseInt(a,32).toString(2).padStart('I1p'.includes(c)?1:c==='q'?2:5,'0')).join(' ');
+const width=c=>({p:.38,I:.26,'1':.27,O:1.05,M:1.1,G:1.06,E:.82,F:.76,L:.76,T:.83,Y:.86,P:.82,q:.55}[c]??(/\d/.test(c)?.73:.96));
+function components(im,cut=182,join=Math.ceil(im.width/1750)){
+ const {width:w,height:h,data:d}=im,sz=w*h,v=new Uint8Array(sz);
+ const stack=new Int32Array(524288),out=[];
+ for(let y=0,i=0;y<h;y++){
+  let last=-w;
+  for(let x=0;x<w;x++,i++)if(d[i]<cut){
+   for(let j=x-1;j>last&&x-last<=join+1;j--)v[i-x+j]=1;
+   v[i]=1;last=x;
+  }
+ }
+ for(let i=w;i<sz-w;i++){
+  if(!v[i])continue;
+  v[i]=0;let n=1,c=0;stack[0]=i;
+  let l=w,r=0,t=h,b=0;
+  function add(k){if(v[k]){stack[n++]=k;v[k]=0}}
+  while(n>0&&n<524250){
+   let j=stack[--n],x=j%w,y=(j/w)|0;
+   if(x<l)l=x;if(x>r)r=x;if(y<t)t=y;if(y>b)b=y;c++;
+   add(j+1);add(j-1);add(j+w);add(j-w);add(j+1-w);add(j-1-w);add(j+1+w);add(j-1+w);
+  }
+  if(n>=524250)return [];
+  const a=r-l+1,g=b-t+1;
+  if(g>=w/500&&g<w/100&&a>=1&&a<=g*22&&c>=g*.4)out.push({x:l,y:t,a,g});
+  if(out.length>25000)return [];
+ }
+ return out;
+}
+function read(im,t,s,u,alternative=false){
+ let w=[...s].reduce((a,c)=>a+width(c),0),unit=t.a/w;
+ if(s.length>1?(unit/t.g<.62||unit/t.g>1.36):(unit/t.g<.48||unit/t.g>1.72))return -1;
+ let sum=0,j=0;
+ for(let c of s){
+  const glyph=spec[alternative?'alt'+c:c];if(!glyph)return -1;
+  const l=glyph.indexOf(' '),m=width(c);let best=-1;
+  for(let dx of [-.095,0,.095])for(let dy of [-.055,0,.055])for(let scale of [1,.88]){
+   let a=0,b=0,z=0,k=0;
+   for(let y=0;y<7;y++)for(let x=0;x<l;x++){
+    const X=t.x+(j+dx+m*(x+.5)/l)*unit-.5,Y=t.y+(dy+.5+((y+.5)/7-.5)*scale)*t.g-.5;
+    const i=(Y|0)*im.width+(X|0),px=X-(X|0),py=Y-(Y|0),d=im.data;
+    const v=(255-((1-py)*(d[i]*(1-px)+d[i+1]*px)+py*(d[i+im.width]*(1-px)+d[i+im.width+1]*px)))/180;
+    a+=v;b+=v*v;
+    if(glyph[y*(l+1)+x]==='1'){z+=v;k++;}
+   }
+   let n=l*7;
+   const score=n===k?z/n:(z-a*k/n)/Math.sqrt(Math.max(.01,(b-a*a/n)*(k-k*k/n)));
+   if(score>best)best=score;
+  }
+  sum+=best;j+=m;
+ }
+ return sum/s.length-(u ? .72*Math.abs(Math.log(unit/u)):0);
+}
+function readCoverOverhang(im,locateOnly=false){
+ if(!im||!Number.isInteger(im.width)||!Number.isInteger(im.height)||im.width<300||im.height<100||im.width*im.height>26000000||im.data?.length!==im.width*im.height)return null;
+ const words=components(im),answers=new Set();
+ const near=(a,b)=>Math.abs(a.y+a.g/2-b.y-b.g/2)<a.g*.35&&b.g>a.g*.68&&b.g<a.g*1.35;
+ const next=(a,b)=>b.x>=a.x+a.a&&b.x<a.x+a.a+a.g*1.3&&near(a,b);
+ const ratio=(a,x,y)=>a.a>=a.g*x&&a.a<=a.g*y;
+ const roofs=words.filter(t=>ratio(t,2.4,5.4)),hangs=words.filter(t=>ratio(t,5.1,10.5));
+ if(roofs.length*hangs.length>6000000)return null;
+ let checks=0,hits=0;
+ for(const h of hangs)for(const r of roofs){
+  if(!next(r,h))continue;
+  if(++checks>1500)return null;
+  const word=read(im,r,'ROOF'),hang=read(im,h,'OVERHANG');
+  if(locateOnly?(word<.22||hang<.22||word+hang<.63):(word<.29||hang<.29||word+hang<.72))continue;
+  const group=words.filter(t=>t.x>=r.x-h.g&&t.x<r.x+44*h.g&&t.y>r.y-h.g*.4&&t.y<r.y+h.g*5.5);
+  if(group.length>160)continue;
+  if(locateOnly)return true;
+  if(++hits>24)return null;
+  for(const a of group){
+   if(!ratio(a,3.8,7.9)||read(im,a,'TYPICAL')<.29)continue;
+   const t=group.find(v=>next(a,v)&&ratio(v,.65,3.3));
+   const b=t&&group.find(v=>next(t,v)&&ratio(v,2.4,5.5));
+   if(!b||read(im,b,'FROM')<.31)continue;
+   const stud=group.some(v=>v!==b&&ratio(v,2.1,5)&&v.y<b.y+2.5*h.g&&
+    (near(b,v)?v.x>b.x+b.a:v.y>b.y+h.g*.65)&&read(im,v,'STUD')>.5);
+   if(!stud)continue;
+   const u=(r.a+h.a+a.a+b.a)/21;
+   const start=t.x+Math.max(1,Math.round(.27*u)),end=t.x+Math.round(t.a-.55*u);
+   // A bare number, a lost quote or a clipped unit must not be
+   // promoted to a printed inch value.
+   let topInk=0,baseInk=0;
+   for(let y=0;y<t.g;y++)for(let x=0;x<Math.round(.32*u);x++){
+    if(im.data[(t.y+y)*im.width+t.x+t.a-1-x]<190){
+     if(y<t.g*.55)topInk++;else baseInk++;
+    }
+   }
+   if(topInk<u*.55||baseInk>topInk*.2)continue;
+   let stem=0,foot=0;
+   for(let y=t.y;y<t.y+t.g;y++){
+    let dark=0;
+    for(let x=t.x;x<start;x++)dark=Math.max(dark,255-im.data[y*im.width+x]);stem+=dark;
+    if(y>=t.y+t.g*.7){
+     let row=0;for(let x=start;x<end;x++)row+=255-im.data[y*im.width+x];
+     foot=Math.max(foot,row);
+    }
+   }
+   stem/=t.g;foot/=Math.max(1,end-start);
+   let high=0,second=0,value;
+   for(let j=1;j<=96;j++){
+    let score=read(im,t,j+'q',u);
+    if(j<10&&stem>80&&t.a/u>1.38)score-=.1;
+    if(j%10===7&&foot>85)score-=.06;
+    if(score>high){second=high;high=score;value=j;}else second=Math.max(second,score);
+   }
+   if(high>.52&&high-second>.014)answers.add(value);
+  }
+ }
+ return answers.size===1?[...answers][0]:null;
+}
+
+// Slanted drafting variants and the diagonal zero used in dimensions.
+const variants={
+ 0:['001110','010011','100111','101001','110001','110010','011100'],
+ 8:['011110','010010','011110','111111','100001','100011','011110'],
+ 5:['111110','100000','111110','100011','000001','000010','111100'],
+ 6:['001110','010000','100000','111110','100001','100011','011110'],
+ 3:['11110','00001','00110','00001','00001','00011','11100'],
+ 7:['11111','00001','00001','00001','00001','00001','00001']
+};
+for(const [n,rows] of Object.entries(variants))spec['alt'+n]=rows.join(' ');
+
+function scoreGlyph(im,b,c){
+ if(!b)return -1;
+ if(c==='1')return b.a/b.g<=.36?.75:-1;
+ const s=read(im,b,c);
+ return variants[c]?Math.max(s,read(im,b,c,undefined,true)):s;
+}
+
+function readEaveDimension(image){
+ const {width:w,height:h,data:d}=image||{};
+ if(!Number.isInteger(w)||!Number.isInteger(h)||w<1050||w>7200||h<300||w*h>26000000||d?.length!==w*h)return null;
+ // Text and extension line tolerances scale with the rendered sheet.
+ const unit=w/2500;
+ const dark=(x,y,r=1)=>{let low=255;for(let k=-r;k<=r;k++)low=Math.min(low,d[y*w+x+k]??255);return low};
+ let answer=null,hits=0,budget=40000;
+ // Require the wall below the inner extension line, a sloping roof
+ // ending at the outer extension line and a vertical fascia there.
+ function roof(inner,outer,y){
+  const sign=Math.sign(outer-inner),n=Math.abs(outer-inner);
+  const vertical=(x,top,span,r,cut)=>{
+   let best=0;
+   for(let k=-r;k<=r;k++){
+    let hits=0;for(let j=0;j<18;j++)if(d[Math.round(top+span*j/18)*w+x+k]<cut)hits++;
+    best=Math.max(best,hits);
+   }
+   return best>=13;
+  };
+  if(!vertical(inner,y+.83*n,.66*n,Math.ceil(n*.14),152))return false;
+  if(!vertical(outer,y+.06*n,.28*n,Math.ceil(unit*2.5),235))return false;
+  const ink=(x,y)=>dark(Math.round(x),Math.round(y),Math.ceil(unit*1.5))<138;
+  for(let offset=Math.round(n*.025);offset<n*.45;offset+=Math.max(1,Math.round(unit))){
+   const top=y+offset;
+   for(let slope=.22;slope<=1.31;slope+=.04){
+    let misses=0;
+    for(let j=1;j<=16;j++){
+     const u=n*j/17;
+     if(!ink(inner+sign*u,top+u*slope)&&++misses>2)break;
+    }
+    if(misses>2)continue;
+    let extendsBeyond=0;
+    for(let j=1;j<=5;j++){
+     const u=n*(1.05+j/24);
+     if(ink(inner+sign*u,top+u*slope))extendsBeyond++;
+    }
+    if(extendsBeyond>2)continue;
+    if(vertical(outer,top+n*slope,.22*n,Math.ceil(n*.10),158))return true;
+   }
+  }
+  return false;
+ }
+ function parts(a,b,y,cut){
+  const cx=(a+b)/2,rows=[],r=Math.min((b-a)*.35,unit*18);
+  for(let x=Math.round(cx-r);x<=Math.round(cx+r);x++){
+   for(let j=y-Math.round(unit*13);j<=y-Math.max(2,Math.round(unit*2));j++){
+    if(d[j*w+x]>=cut)continue;
+    let row=rows.at(-1);if(!row||x>row.r+1)rows.push(row={x,r:x,t:j,b:j});
+    row.r=x;row.t=Math.min(row.t,j);row.b=Math.max(row.b,j);
+   }
+  }
+  return rows;
+ }
+ // Compare the local ink to normalized xy stroke diagrams. A thin
+ // vertical stem can be a one only in a complete dimension string.
+ function digit(box,cut){
+  const {x,t,r,b}=box,W=r-x+1,H=b-t+1;
+  if(H<4||W>1.32*H)return null;
+  if(W<=.36*H)return 1;
+  const ink=[];
+  for(let j=t;j<=b;j++)for(let i=x;i<=r;i++)if(d[j*w+i]<cut)
+    ink.push([5*(i-x)/(W-1),6*(j-t)/(H-1)]);
+  if(ink.length>1200||!ink.length)return null;
+  const strokes=['104051554616050110',null,'01104051520656','005023435455461605','46400454','500003435455461605','4010020516465553431304','005016','011040515243130203051646555443130201','53130301104051544616'];
+  const distance=(a,b)=>a.reduce((sum,[x,y])=>{
+   let m=20;for(const [u,v] of b)m=Math.min(m,(x-u)**2+(y-v)**2);
+   return sum+m;
+  },0)/a.length;
+  const scores=[];
+  for(let i=0;i<=9;i++){
+   const line=strokes[i];if(!line)continue;
+   const pts=[];
+   for(let k=2;k<line.length;k+=2){
+    const a=+line[k-2],c=+line[k-1],dx=line[k]-a,dy=line[k+1]-c;
+    const n=Math.max(Math.abs(dx),Math.abs(dy));
+    for(let p=0;p<=n&&n;p++)pts.push([a+dx*p/n,c+dy*p/n]);
+   }
+   scores.push([distance(pts,ink)+distance(ink,pts),i]);
+  }
+  scores.sort((a,b)=>a[0]-b[0]);return scores[0][0]<1.18&&scores[0][0]+.21<scores[1][0]?scores[0][1]:null;
+ }
+ function read(a,b,y,cut){
+  const rows=parts(a,b,y,cut);
+  if(rows.length!==5&&rows.length!==6)return null;
+  const [ft,prime,bar,inch]=rows,quote=rows.at(-1),u=ft.b-ft.t+1;
+  if(u<4.4*unit||u>10*unit||Math.abs(ft.x+quote.r-a-b)>1.05*u||
+     prime.b-ft.t>.52*u||quote.b-ft.t>.58*u||Math.abs(prime.t-ft.t)>.24*u||
+     Math.abs(quote.t-ft.t)>.24*u||bar.t-ft.t<.25*u||bar.b-ft.t>.78*u||
+     Math.abs(inch.t-ft.t)>.24*u||Math.abs(inch.b-ft.b)>.39*u)return null;
+  const feet=digit(ft,cut),ones=rows.slice(3,-1).map(g=>digit(g,cut));
+  if(feet==null||ones.includes(null)||rows.slice(3,-1).some(q=>q.b-q.t+1<u*.65))return null;
+  const extra=Number(ones.join('')),total=feet*12+extra;
+  return extra<12&&total>=4&&total<=60?total:null;
+ }
+ function tick(x,y){
+  let best=null,score=0;
+  const radius=Math.max(2,Math.round(3*unit));
+  for(let dx=-radius*2;dx<=radius*2;dx++){
+   let hits=0;for(let k=-radius;k<=radius;k++)if(dark(x+dx-k,y+k,Math.ceil(unit*.8))<150)hits++;
+   if(hits<radius*2)continue;
+   let below=0;for(let k=radius+1;k<=radius*4;k++)if(dark(x+dx,y+k,Math.ceil(unit*1.5))<230)below++;
+   if(below<radius*2)continue;
+   const s=hits+below-Math.abs(dx)/radius;
+   if(s>score){score=s;best=x+dx}
+  }
+  return best;
+ }
+ for(let y=Math.round(unit*18);y<h-80*unit;y++){
+  for(let x=1,i=y*w+x;x<w-1;x++,i++){
+   if(d[i]>=231)continue;
+   const start=x;
+   while(x<w-1&&d[i]<231)x++,i++;
+   const n=(x-start)/unit;
+   if(n<35||n>210||start<unit*12||x>w-unit*12)continue;
+   if(--budget<0)return null;
+   const a=tick(start,y);if(!a)continue;
+   const b=tick(x-1,y);if(!b)continue;
+   if(!roof(a,b,y)&&!roof(b,a,y))continue;
+   if(++hits>100)return null;
+   const votes=[160,175,186,195,205,216].map(c=>read(a,b,y,c)).filter(Boolean);
+   if(votes.length<2||new Set(votes).size!==1)continue;
+   if(answer&&answer.inches!==votes[0])return null;
+   answer={inches:votes[0],x:(a+b)/2,y,span:b-a};
+  }
+ }
+ return answer;
+}
+
+
+return {read,readCoverOverhang,scoreGlyph,readEaveDimension};
+};
+factories["scan-schedule"]=function(){
+const {read,scoreGlyph}=use("scan-print");
+
+function box(im,l,t,r,b,cut=183){
+ let x=r,y=b,z=l,v=t;
+ for(let j=t;j<=b;j++)for(let i=l;i<=r;i++)if(im.data[j*im.width+i]<cut){
+  x=Math.min(x,i);z=Math.max(z,i);y=Math.min(y,j);v=Math.max(v,j);
+ }
+ return z>x&&v>y?{x,y,a:z-x+1,g:v-y+1}:null;
+}
+// Look for regularly spaced table rules on the low-resolution indexing pass.
+// Require the grid to span multiple rows with vertical column boundaries.
+function scheduleGrids(image,rank=false){
+ const {width:w,height:h,data:g}=image||{};
+ if(!g||!Number.isInteger(w)||!Number.isInteger(h)||w*h!==g.length||w<240||h<40||w*h>26e6)return rank?0:[];
+ const lines=[];
+ for(let y=1;y<h-1;y++){
+  let start=0,last=0,n=0;
+  for(let x=0,k=y*w;x<w+5;x++,k++){
+   if(x<w&&Math.min(g[k],g[k-w],g[k+w])<242){
+    if(!n)start=x;
+    last=x;n++;
+   }else if(n&&x-last>4){
+    const span=last-start+1;
+    if(span>=w*.105&&span<w*.75&&n>span*.88)lines.push({x:start,r:last,y});
+    n=0;
+   }
+  }
+  if(lines.length>5000)return [];
+ }
+ const groups=[];
+ for(const l of lines){
+  let a=groups.find(t=>Math.abs(t.x-l.x)+Math.abs(t.r-l.r)<w*.009);
+  if(!a)groups.push(a={x:l.x,r:l.r,rows:[]});
+  const q=a.rows.at(-1);
+  if(q&&q.b>=l.y-1)q.b=l.y;
+  else a.rows.push({a:l.y,b:l.y});
+ }
+ if(rank)return Math.max(0,...groups.map(t=>t.rows.length));
+ const out=[];
+ for(const g0 of groups){
+  const {x,r}=g0, ys=g0.rows.map(q=>(q.a+q.b)/2);
+  for(let i=0;i<ys.length-4;i++){
+   let step=ys[i+1]-ys[i];if(step<w*.003||step>w*.023)continue;
+   let j=i+1;
+   while(j+1<ys.length&&Math.abs(ys[j+1]-ys[j]-step)<Math.max(2.5,step*.19)){
+    j++;step=(ys[j]-ys[i])/(j-i);
+   }
+   if(j-i<4)continue;
+   const axes=[];
+   for(let u=Math.max(1,x-10);u<=Math.min(r+10,w-2);u++){
+    let n=0;for(let y=Math.ceil(ys[i]);y<=ys[j];y++){
+     const k=w*y+u;if(Math.min(g[k-1],g[k],g[k+1])<209)n++;
+    }
+    if(n<(ys[j]-ys[i])*.78)continue;
+    if(axes.length&&u-axes.at(-1).last<step*.27)axes.at(-1).last=u;
+    else axes.push({a:u,last:u});
+   }
+   const cols=axes.map(q=>(q.a+q.last)/2);
+   if(cols.length>=4&&cols.length<=10&&cols[1]-cols[0]>step*1.2&&cols[2]-cols[1]>step*3&&cols[3]-cols[2]>step*3)
+    out.push({cols,ys:ys.slice(i,j+1),step});
+   i=j-1;
+  }
+ }
+ return out.slice(0,10);
+}
+
+function words(im,l,t,r,b,limit){
+ let start,last;const a=[];
+ for(let x=l;x<=r;x++){
+  let ink=0;
+  for(let y=t;y<=b;y++)ink+=Math.max(0,216-im.data[y*im.width+x]);
+  if(ink<58)continue;
+  if(start===undefined||x-last>limit){
+   if(start!==undefined)a.push([start,last]);
+   start=x;
+  }
+  last=x;
+ }
+ if(start!==undefined)a.push([start,last]);return a;
+}
+
+// A plan mark is a light enclosure around a dark glyph. Measure the inside
+// boundary locally so a dimension line touching the frame doesn't merge it.
+function planTag(im,cx,cy,unit,door){
+ const {data:g,width:w}=im,range=Math.round(unit*2.2),side=2*range+1;
+ if(unit<10||unit>100||!Number.isFinite(cx+cy+unit))return null;
+ const left=Math.round(cx)-range,top=Math.round(cy)-range;
+ if(left<0||top<0||left+side>w||top+side>im.height)return null;
+ const mask=new Uint8Array(side*side),q=new Int32Array(mask.length);
+ let found=null;
+ for(const cut of [176,206,226]){
+  for(let y=1;y<side-1;y++)for(let x=1;x<side-1;x++){
+   mask[y*side+x]=g[(top+y)*w+x+left]>cut?1:0;
+  }
+  for(let i=side;i<mask.length-side;i++){
+   if(!mask[i])continue;
+   q[0]=i;mask[i]=0;let n=1,l=side,r=0,t=side,b=0;
+   for(let j=0;j<n;j++){
+    const k=q[j],x=k%side,y=(k/side)|0;
+    l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);
+    for(const a of [k-1,k+1,k-side,k+side])if(mask[a]){q[n++]=a;mask[a]=0;}
+   }
+   const W=r-l+1,H=b-t+1;
+   if(l<2||t<2||r>=side-2||b>=side-2||Math.min(W,H)<unit*.49||Math.max(W,H)>unit*1.04||
+    Math.abs(W-H)>unit*.14||n<W*H*(door?.43:.54))continue;
+   const x=left+(l+r)/2,y=top+(t+b)/2,dist=Math.hypot(cx-x,cy-y)/unit;
+   if(dist>1.94)continue;
+   // Check the background near each corner to distinguish a circle from a square.
+   let corners=0;
+   for(const a of [l+1,r-1])for(const z of [t+1,b-1])if(g[(z+top)*w+a+left]>cut)corners++;
+   if(door?corners>3:corners<2)continue;
+   const margin=Math.max(1,Math.round(Math.min(W,H)*(door?.17:.1)));
+   const mark=glyph(im,left+l+margin,top+t+margin,left+r-margin,top+b-margin,door?digits:letters);
+   if(!mark||mark.g<.21*unit||mark.g>unit*.57||mark.score<.49)continue;
+   const score=mark.score-.16*dist-.45*Math.abs((W+H)/2/unit-(door?.80:.67));
+   if(!found||score>found.score)found={mark,score,x,y,dist,cut};
+  }
+  if(found&&found.score>.61)break;
+ }
+ return found;
+}
+
+
+const digits='0123456789',letters='ABCDEFGHJKLPRSTUVWXYZ';
+function ranked(im,b,chars){
+ if(!b)return [];
+ return [...chars].map(c=>({c,score:scoreGlyph(im,b,c)})).sort((a,b)=>b.score-a.score);
+}
+function glyph(im,l,t,r,b,chars){
+ const ink=box(im,l,t,r,b);
+ if(!ink)return null;
+ const [best,other]=ranked(im,ink,chars);
+ return {...ink,...best,lead:best.score-other.score};
+}
+
+// Split the feet and inches below the apostrophe and quote. Keep close
+// alternatives only when independent floor/elevation measurements can
+// discriminate between them. Never substitute a peer for a missing digit.
+function sizes(im,range,t,b,cy,step,transom=false){
+ const [l,r]=range;
+ const parts=words(im,l,Math.round(cy+step*.08),r,b,step*(transom?.10:.12));
+ if(parts.length!==2||r-parts[1][1]<step*.11)return [];
+ const [[,x],[y,z]]=parts;
+ const a=box(im,l,t,x+1,b),v=box(im,y,t,z,b);
+ const quote=box(im,z+1,t,r,b,200);
+ if(!a||!v||!quote||Math.min(a.g,v.g)<step*.36||quote.y+quote.g>cy+step*.21)return [];
+ const result=[];
+ const options=q=>{
+  const list=ranked(im,q,digits);
+  return list.filter(p=>p.score>=.40&&p.score>=list[0].score-.11);
+ };
+ for(const left of options(a))for(const right of options(v)){
+  const n=Number(left.c)*(transom?10:12)+Number(right.c);
+  if(n>=6&&n<=(transom?60:120))result.push(n);
+ }
+ return result;
+}
+
+function readSchedules(im,sheet){
+ const rows=[];
+ for(const {cols,ys,step} of scheduleGrids(im)){
+  const cells=[];
+  for(let j=0;j<Math.min(ys.length-1,80);j++){
+   const cy=(ys[j]+ys[j+1])/2,t=Math.round(cy-step*.33),b=Math.round(cy+step*.32);
+   const mark=box(im,Math.round(cols[0]+6),t,Math.round(cols[1]-6),b);
+   if(!mark||mark.g<step*.36||mark.g>step*.69)continue;
+   const column=c=>words(im,Math.round(cols[c]+4),t,Math.round(cols[c+1]-4),b,step*.245);
+   const parts=column(1);
+   const label=([a,z],s)=>{const q=box(im,a,t,z,b);return q?read(im,q,s):-1;};
+   if(parts.length<3||parts.length>4||label(parts.at(-2),'X')<.31)continue;
+   const double=parts.length===4;
+   if(double&&label(parts[0],'DBL')<.4)continue;
+   const widths=sizes(im,parts.at(-3),t,b,cy,step).map(n=>n*(double?2:1));
+   const heights=sizes(im,parts.at(-1),t,b,cy,step);
+   const desc=column(2);
+   if(!widths.length||!heights.length||!desc.length)continue;
+   const heads=desc.map((a,i)=>label(a,'TRANSOM')>.44?i:-1).filter(i=>i>=0);
+   const extras=heads.length?(heads.length===1&&heads[0]>0?sizes(im,desc[heads[0]-1],t,b,cy,step,true):[]):[0];
+   if(!extras.length)continue;
+   const alpha=ranked(im,mark,letters)[0],numeric=ranked(im,mark,digits)[0];
+   cells.push({j,alpha,numeric,heights,widths,extras,double});
+  }
+  // Require a consistent mark column instead of treating isolated dimensions
+  // or detail callouts as schedule entries.
+  if(cells.length<3)continue;
+  function series(key){
+   const counts=new Map();
+   for(const p of cells){
+    const mark=p[key];if(mark.score<.43)continue;
+    const first=mark.c.charCodeAt(0)-p.j;
+    counts.set(first,(counts.get(first)||0)+1);
+   }
+   return [...counts].sort((a,b)=>b[1]-a[1])[0]||[0,0];
+  }
+  const [a,na]=series('alpha'),[n,nn]=series('numeric');
+  if(na===nn||Math.max(na,nn)<3)continue;
+  const kind=na>nn?'Window':'Door';
+  for(const {j,alpha,numeric,...cell} of cells){
+   const m=na>nn?alpha:numeric,first=na>nn?a:n;
+   if(m.score<.48||m.c.charCodeAt(0)!==j+first)continue;
+   rows.push({...cell,sheet,kind,mark:m.c});
+  }
+ }
+ return rows;
+}
+
+
+// Only resolve previously uncertain rows. Match a specific boxed/circled
+// floor symbol to a printed size and require independent vertical evidence.
+// Sills remain estimates even when the schedule establishes the unit height.
+function resolveHeights(rows,pts,units,entries,tags){
+ const updates=[];
+ for(const row of rows){
+  if(row.confidence!=='low')continue;
+  const tag=tags.get(row);
+  if(!tag||tag.score<.52||tag.lead<.025)continue;
+  const matches=entries.filter(p=>p.kind===row.kind&&p.mark===tag.c);
+  if(matches.length!==1)continue;
+  const m=matches[0],window=row.kind==='Window';
+  const near=(x,y)=>Math.abs(x-y)<=2.1;
+  const peers=rows.filter(r=>r.kind===row.kind&&r.confidence!=='low'&&tags.get(r)?.c===m.mark&&m.widths.some(w=>near(w,r.width*12)));
+  if(window?peers.length<2:row.source!=='Repeated door rails')continue;
+  const wall=row.wallIndex,a=pts[wall],b=pts[(wall+1)%pts.length];
+  const span=units*Math.hypot(a.x-b.x,a.y-b.y);
+  // A return next to a corner may include the intersecting wall stroke.
+  // Only narrow that span with a schedule and two agreeing peers.
+  const widths=m.widths.filter(w=>w>=12&&w<=span*12+.25&&
+   (near(w,row.width*12)||window&&w<row.width*12&&row.width*12-w<=9&&Math.min(row.offset,span-row.offset-row.width)<.25)&&
+   peers.every(p=>near(p.width*12,w)));
+  if(widths.length!==1)continue;
+  const pairs=[];
+  for(const h of m.heights)for(const extra of m.extras){
+   const size=h+extra;
+   if(h<(window?18:72)||size>144)continue;
+   if(window?peers.every(p=>near(p.height*12,size)):near(row.height*12,size))pairs.push({h,extra,size});
+  }
+  if(pairs.length!==1)continue;
+  const {h,extra,size}=pairs[0],width=widths[0]/12;
+  const offset=row.offset+(row.width-width)/2;
+  if(offset<0||offset+width>span+.01||rows.some(o=>o!==row&&o.wallIndex===wall&&
+    o.offset<offset+width&&offset<o.offset+o.width))continue;
+  const sills=peers.map(p=>p.sill).sort((a,b)=>a-b);
+  const agree=window&&sills.at(-1)-sills[0]<=.2;
+  const sill=agree?sills[Math.floor(sills.length/2)]:row.sill;
+  const source='Schedule · sheet '+m.sheet+' · mark '+m.mark+' · '+(m.double?'double · ':'')+
+   widths[0]+'″ × '+h+'″'+(extra?' + '+extra+'″ transom':'')+(window?' · sill estimated':'');
+  updates.push([row,{offset,width,height:size/12,sill,source,confidence:'high'}]);
+ }
+ for(const [row,update] of updates)Object.assign(row,update);
+ return updates.length;
+}
+
+function applySchedules(floor,points,ff,rows,entries){
+ if(!entries.length||!Number.isFinite(ff)||ff<=0||rows.length>200)return 0;
+ const tags=new Map();
+ for(const row of rows){
+  if(!entries.some(p=>p.kind===row.kind))continue;
+  const a=points[row.wallIndex],b=points[(row.wallIndex+1)%points.length];
+  const t=(row.offset+row.width/2)/(ff*Math.hypot(b.x-a.x,b.y-a.y));
+  const symbol=planTag(floor,a.x+t*(b.x-a.x),a.y+t*(b.y-a.y),1/ff,row.kind==='Door');
+  if(symbol)tags.set(row,symbol.mark);
+ }
+ return resolveHeights(rows,points,ff,entries,tags);
+}
+
+return {scheduleGrids,readSchedules,resolveHeights,applySchedules};
+};
 factories["scan-set"]=function(){
+const {readCoverOverhang,readEaveDimension}=use("scan-print");
+const {applySchedules,readSchedules,scheduleGrids}=use("scan-schedule");
 const {scanWallScore,scanWalls}=use("scan-walls");
 const {scanOpenings}=use("scan-openings");
 const {scanFaces}=use("scan-faces");
@@ -14315,7 +14866,8 @@ function grayScan({width,height,data}){
  return {width,height,data:d};
 }
 function inspectScan(gray,number,paperWidth){
- return {number,paperWidth,width:gray.width,floor:scanWallScore(gray),bands:elevationBands(gray)};
+ return {number,paperWidth,width:gray.width,floor:scanWallScore(gray),bands:elevationBands(gray),
+  grid:scheduleGrids(gray,true),overhangNote:readCoverOverhang(gray,true),detail:readEaveDimension(gray)?.inches};
 }
 
 function bounds(pts){
@@ -14361,10 +14913,19 @@ async function readScanSet(index,choice,render,onProgress){
  if(shift.x||shift.y)graph=roofGraph(rings,marks,roofPoint);
  if(!graph)return null;
  onProgress('Matching front, rear and side elevations with the traced roof…');
+ const printed=[],inspected=new Set();
+ function detail(page,sheet){
+  inspected.add(sheet);
+  const eave=readEaveDimension(page);
+  if(eave)printed.push({sheet,inches:eave.inches,type:'section'});
+ }
  const bands=elevationChoices(index,width,depth,floorScale),views=[];
  let prev=null,page=null;
  for(const band of bands){
-  if(prev!==band.number)page=await render(band.number);
+  if(prev!==band.number){
+   page=await render(band.number);
+   if(!inspected.has(band.number))detail(page,band.number);
+  }
   prev=band.number;
   const view=readElevation(page,band,page.width/index.find(s=>s.number===band.number).width,band.lateral?depth:width);
   if(view)views.push(view);
@@ -14379,10 +14940,32 @@ async function readScanSet(index,choice,render,onProgress){
  if(!fit||!fit.measured)return null;
  const openings=scanOpenings(floor,result.points,ff,views);
  if(!openings.length||openings.length>200)return null;
- onProgress('Measuring overhangs and matching roof penetrations to elevations…');
- const overhangs=measureOverhangs(graph,points,posts);
+ onProgress('Matching roof penetrations to elevations…');
  const chimneys=fitChimneys(squares,roofPoint,graph,views,width,depth,{floor,ff,floorBox});
  for(const view of views)delete view.image;
+ onProgress('Reading schedule marks, opening sizes and printed overhang dimensions…');
+ const tables=openings.some(o=>o.confidence==='low')?
+  index.filter(p=>p.grid>=6).sort((a,b)=>b.grid-a.grid).slice(0,3):[];
+ const covers=index.filter(p=>p.overhangNote).slice(0,3);
+ const sections=index.filter(p=>p.detail&&!inspected.has(p.number)).slice(0,3);
+ const entries=[];
+ for(const item of new Set([...tables,...covers,...sections])){
+  // These sheets are supplementary. A damaged sheet must not discard a
+  // successful roof, floor and elevation match. Always propagate cancellation.
+  let image;
+  try{image=item===fs?floor:await render(item.number);}
+  catch(error){if(error?.name==='AbortError')throw error;continue;}
+  if(sections.includes(item))detail(image,item.number);
+  if(covers.includes(item)){
+   const inches=readCoverOverhang(image);
+   if(inches)printed.push({sheet:item.number,inches,type:'stud'});
+  }
+  if(tables.includes(item))entries.push(...readSchedules(image,item.number));
+ }
+ applySchedules(floor,result.points,ff,openings,entries);
+ onProgress('Measuring roof offsets from walls and posts…');
+ const overhangs=measureOverhangs(graph,points,posts);
+ overhangs.printed=printed;
  return {graph,points,posts,openings,views,width,depth,overhangs,chimneys,anchor:fit.anchor,source:{floor:fs.number,roof:rs.number}};
 }
 

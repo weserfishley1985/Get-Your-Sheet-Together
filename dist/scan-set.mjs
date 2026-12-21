@@ -1,3 +1,5 @@
+import {readCoverOverhang,readEaveDimension} from './scan-print.mjs';
+import {applySchedules,readSchedules,scheduleGrids} from './scan-schedule.mjs';
 import {scanWallScore,scanWalls} from './scan-walls.mjs';
 import {scanOpenings} from './scan-openings.mjs';
 import {scanFaces} from './scan-faces.mjs';
@@ -14,7 +16,8 @@ export function grayScan({width,height,data}){
  return {width,height,data:d};
 }
 export function inspectScan(gray,number,paperWidth){
- return {number,paperWidth,width:gray.width,floor:scanWallScore(gray),bands:elevationBands(gray)};
+ return {number,paperWidth,width:gray.width,floor:scanWallScore(gray),bands:elevationBands(gray),
+  grid:scheduleGrids(gray,true),overhangNote:readCoverOverhang(gray,true),detail:readEaveDimension(gray)?.inches};
 }
 
 function bounds(pts){
@@ -60,10 +63,19 @@ export async function readScanSet(index,choice,render,onProgress){
  if(shift.x||shift.y)graph=roofGraph(rings,marks,roofPoint);
  if(!graph)return null;
  onProgress('Matching front, rear and side elevations with the traced roof…');
+ const printed=[],inspected=new Set();
+ function detail(page,sheet){
+  inspected.add(sheet);
+  const eave=readEaveDimension(page);
+  if(eave)printed.push({sheet,inches:eave.inches,type:'section'});
+ }
  const bands=elevationChoices(index,width,depth,floorScale),views=[];
  let prev=null,page=null;
  for(const band of bands){
-  if(prev!==band.number)page=await render(band.number);
+  if(prev!==band.number){
+   page=await render(band.number);
+   if(!inspected.has(band.number))detail(page,band.number);
+  }
   prev=band.number;
   const view=readElevation(page,band,page.width/index.find(s=>s.number===band.number).width,band.lateral?depth:width);
   if(view)views.push(view);
@@ -78,10 +90,32 @@ export async function readScanSet(index,choice,render,onProgress){
  if(!fit||!fit.measured)return null;
  const openings=scanOpenings(floor,result.points,ff,views);
  if(!openings.length||openings.length>200)return null;
- onProgress('Measuring overhangs and matching roof penetrations to elevations…');
- const overhangs=measureOverhangs(graph,points,posts);
+ onProgress('Matching roof penetrations to elevations…');
  const chimneys=fitChimneys(squares,roofPoint,graph,views,width,depth,{floor,ff,floorBox});
  for(const view of views)delete view.image;
+ onProgress('Reading schedule marks, opening sizes and printed overhang dimensions…');
+ const tables=openings.some(o=>o.confidence==='low')?
+  index.filter(p=>p.grid>=6).sort((a,b)=>b.grid-a.grid).slice(0,3):[];
+ const covers=index.filter(p=>p.overhangNote).slice(0,3);
+ const sections=index.filter(p=>p.detail&&!inspected.has(p.number)).slice(0,3);
+ const entries=[];
+ for(const item of new Set([...tables,...covers,...sections])){
+  // These sheets are supplementary. A damaged sheet must not discard a
+  // successful roof, floor and elevation match. Always propagate cancellation.
+  let image;
+  try{image=item===fs?floor:await render(item.number);}
+  catch(error){if(error?.name==='AbortError')throw error;continue;}
+  if(sections.includes(item))detail(image,item.number);
+  if(covers.includes(item)){
+   const inches=readCoverOverhang(image);
+   if(inches)printed.push({sheet:item.number,inches,type:'stud'});
+  }
+  if(tables.includes(item))entries.push(...readSchedules(image,item.number));
+ }
+ applySchedules(floor,result.points,ff,openings,entries);
+ onProgress('Measuring roof offsets from walls and posts…');
+ const overhangs=measureOverhangs(graph,points,posts);
+ overhangs.printed=printed;
  return {graph,points,posts,openings,views,width,depth,overhangs,chimneys,anchor:fit.anchor,source:{floor:fs.number,roof:rs.number}};
 }
 
