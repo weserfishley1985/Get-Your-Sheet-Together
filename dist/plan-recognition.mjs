@@ -109,7 +109,7 @@ export function recognizePlan(pages) {
     const evidence=text=>'Sheet '+page.number+' · '+text.slice(0,150);
     // CAD roof plans often place bare pitch ratios inside the drainage arrows.
     // Keep mixed pitches ambiguous. Never infer a shed or a ridge from a ratio.
-    if (lines.some(line=>/^roof (?:framing )?plan$/i.test(line.text))) {
+    if (lines.some(line=>/^(?:overall )?roof (?:framing )?plan$/i.test(line.text))) {
       const ratios = lines.map(line=>/^(\d+(?:\.\d+)?)\s*[:/]\s*12$/.exec(line.text)).filter(Boolean);
       if (ratios.length>=2) for (const match of ratios) {
         const rise = Number(match[1]);
@@ -142,7 +142,8 @@ export function recognizePlan(pages) {
       offer('wallHeight',labeledDimension('(?:eave|wall)\\s+(?:height|ht\\.?)',text),src);
       const pitch=/\b(?:roof\s+(?:pitch|slope)|pitch)\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(?:\/|:|in)\s*12\b/i.exec(text)
         || /(?:^|\s)(\d+(?:\.\d+)?)\s*(?:\/|:|in)\s*12\s+(?:roof\s+)?(?:pitch|slope)\b/i.exec(text);
-      if (pitch && Number(pitch[1])<=24) offer('pitch',Number(pitch[1]),src);
+      // A stacked fraction in a drainage detail can lose its numerator in PDF text.
+      if (pitch && !/\b(?:pitch|slope)\s+to\s+(?:drain|gutter|scupper)\b/i.test(text) && Number(pitch[1])<=24) offer('pitch',Number(pitch[1]),src);
       const ridge=/\bridge(?:\s+direction|\s+runs)?\s*[:=]?\s*(east\s*[-/]\s*west|west\s*[-/]\s*east|north\s*[-/]\s*south|south\s*[-/]\s*north|[EW]\s*[-/]\s*[EW]|[NS]\s*[-/]\s*[NS])\b/i.exec(text);
       if (ridge && !/^([NEWS])\s*[-/]\s*\1$/i.test(ridge[1])) offer('ridge',/^[EW]/i.test(ridge[1])?'EW':'NS',src);
       const form=/\b(?:roof(?:\s+(?:type|form))?\s*[:=]?\s*(gable|shed|flat|hip(?:ped)?|single[- ]slope)|(gable|shed|flat|hip(?:ped)?|single[- ]slope)\s+roof)\b/i.exec(text);

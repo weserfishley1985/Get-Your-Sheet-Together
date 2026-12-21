@@ -381,11 +381,11 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
               }else{
                 recovered=await analyzeBlueprint(loaded,input.name,{signal:controller.signal,onProgress:msg=>setProgress(msg,token)});
                 if(!alive())return;
-                if(mode==='review'&&recovered.ready?.network){
+                if(mode==='review'&&(recovered.ready?.network||recovered.ready?.metal)){
                   matched=true;drawnDraft=recovered.ready;
                   modelTitle.textContent=drawnDraft.name;
                   modelCounts.textContent=drawnDraft.notes[0]+' · '+drawnDraft.notes[2];
-                  modelHelp.textContent='This multi-pitch layout starts a new project. Edit the surfaces in 3D. Undo restores your current project.';
+                  modelHelp.textContent=drawnDraft.metal?'Warehouse and office measured from these sheets. Check the cut list and material assignments after building. Undo restores the previous project.':'This multi-pitch layout starts a new project. Edit the surfaces in 3D. Undo restores your current project.';
                   modelInfo.hidden=false;openDraft.hidden=false;calibrate.hidden=true;
                   listNotes(drawnDraft.notes);
                   summary=drawnDraft.notes[1];
@@ -398,7 +398,7 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
                     onBuild(recovered.ready);
                     dialog.close('built');return;
                   }catch(error){
-                    if(recovered.ready.network)throw error;
+                    if(recovered.ready.network||recovered.ready.metal)throw error;
                     recovered.reason='Check the drawing before building. '+error.message;
                   }
                 }

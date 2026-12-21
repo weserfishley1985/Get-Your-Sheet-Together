@@ -158,6 +158,10 @@ export function parseProject(input){
     if(typeof part.fitSteppedWalls!=='boolean'||(part.fitSteppedWalls&&!section.stepped))throw Error('Invalid stepped wall fit');
     if(part.fitSteppedWalls)section.fitSteppedWalls=true;
    }
+   if(raw.version>=16&&part.wallNames!==undefined){
+    if(!Array.isArray(part.wallNames)||part.wallNames.length!==section.footprint.length)throw Error('Invalid wall labels');
+    section.wallNames=part.wallNames.map(name=>cleanText(name,80));
+   }
    if(raw.version>=15&&part.porchWalls!==undefined){
     const indices=part.porchWalls;
     if(!Array.isArray(indices)||indices.length>section.footprint.length||

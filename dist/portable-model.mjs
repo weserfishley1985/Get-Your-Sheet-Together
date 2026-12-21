@@ -75,6 +75,7 @@ function modelSnapshot(source) {
     const section = {footprint,wallHeight:part.wallHeight};
     if(part.stepped)section.stepped=true;
     if(part.fitSteppedWalls)section.fitSteppedWalls=true;
+    if(part.wallNames)section.wallNames=part.wallNames.map((n,j)=>label(n,'Wall '+(j+1)));
     if(part.porchWalls)section.porchWalls=[...part.porchWalls];
     if (part.id) {
       section.id = id;

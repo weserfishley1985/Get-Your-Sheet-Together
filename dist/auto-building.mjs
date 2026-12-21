@@ -10,6 +10,7 @@ import {detectElevations} from './auto-elevations.mjs';
 import {buildPlanProject} from './plan-building.mjs';
 import {createProjectState} from './project.mjs';
 import {getWalls,validateOpening} from './walls.mjs';
+import {readMetalDraft} from './metal-building.mjs';
 import {readNetworkDraft} from './network-building.mjs';
 
 const sides=['South','East','North','West'];
@@ -57,6 +58,9 @@ export async function analyzeBlueprint(doc,filename,{signal,onProgress}={}){
   // Require supporting wall registration and elevation evidence before using them.
   let networkError=false,returns;
   try{
+    const mixed=await readMetalDraft(doc,filename,step);
+    signal?.throwIfAborted();
+    if(mixed)return mixed;
     const draft=await readNetworkDraft(doc,filename,step);
     signal?.throwIfAborted();
     if(draft)return draft;

@@ -83,7 +83,7 @@ export function getWalls(state){
   const elevations=['South','East','North','West'];
   for(let edge=0;edge<footprint.length;edge++){
    const wallName=rectangle?elevations[edge]+' wall':'wall '+(edge+1);
-   walls.push({id:`${part.id||'building-'+i}:${edge}`,name:`${part.name||'Main house'} / ${wallName}`,
+   walls.push({id:`${part.id||'building-'+i}:${edge}`,name:part.wallNames?.[edge]||`${part.name||'Main house'} / ${wallName}`,
     a:footprint[edge],b:footprint[(edge+1)%footprint.length],height:part.wallHeight,
     roofs:part.porchWalls?.includes(edge)?undefined:roofs,...(part.stepped?{stepped:true}:{}),
     ...(part.fitSteppedWalls?{fitSteppedWalls:true}:{})});

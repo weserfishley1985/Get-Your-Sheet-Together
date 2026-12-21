@@ -1,5 +1,13 @@
 # Release record
 
+## Build warehouse and office projects from dimensioned PDFs
+
+R3. Build from PDF now correlates first-floor and roof dimensions, material keys, ridge marks and elevation heights for an orthogonal warehouse with an attached east office wing. Matching plans include scheduled exterior doors, elevation glazing, hatched wood bands and recognized canopy and parapet sections. Metal coverage defaults to 18-inch MS200, 16-inch Board and Batten and 12-inch SmoothWall with 1.5-inch depth. Change these in Roof & wall materials. Size and location estimates still need field checks. Drain details no longer provide a main roof pitch. Format 16 accepts optional per-edge wall labels and still reads earlier projects. No model lookup, source uploads or external analysis service was added.
+
+**PASS.** Fourteen local JS suites including synthetic geometry, door removal and height changes, inconsistent slope rejection, mixed materials, save/open and portable export. Tested a 25-sheet vector PDF through PDF.js with all positions, cut lengths and counts compared after construction. **NOT VERIFIED** at commit time in a hosted browser or in the field. Existing residential and scanned-plan routes remain available. Other orientations, unmatched conventions and undimensioned or obscured details may require review. Long runs remain unsplit.
+
+**Rollback.** Restore the changed source, test, report record and both generated viewers from c76c8db43e6e33e4e69eb669aca40bdffb4c8b9b. Public project snapshots and earlier links are unchanged.
+
 ## Separate roof coverings and wall profiles
 
 R3 calculation change. Use **Roof & wall materials** in Live Takeoff to specify membrane and deck surfaces, reference walls or an individual cladding profile, gauge, width, pan and finish. Non-panel surfaces remain visible in the model. Metal roof area and cuts exclude membrane and deck. Wall cuts and schedules use each wall's coverage. The optional price calculator still uses a common wall rate.
