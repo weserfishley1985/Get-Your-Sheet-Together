@@ -1,5 +1,15 @@
 # Release record
 
+## Opening schedules and takeoff pricing — December 21, 2026
+
+R3 calculation change. Format 15 now allows optional item rates on editable quotes. Previous quotes keep their roof and edge basis until a unit or price changes. Portable models omit prices. Use Project & quote → Price calculator or the shortcut in Live Takeoff. Rates are USD per square foot, linear foot or panel for ordered blanks. For trim use installed linear feet or calculated stock pieces with laps. Measured hips, valleys and flashing have length only. Select trim in Building trim for casing, fascia and stock counts. Blank rates are excluded. Totals add rounded line amounts, additional items and optional tax. Check excluded runs, field dimensions and supplier units before ordering.
+
+The scan reader now follows faint schedule entries, distinguishes abbreviated transoms from door dimensions and requires a unique supported height with matching window peers or door evidence. Ambiguous cases stay flagged. A scheduled height does not establish the window sill.
+
+**PASS in V8.** Twelve suites covering pricing and reports, quote round trips, schedule evidence, geometry, scanned exteriors and openings, trim placement, caps, casings and panel lists. The original scan resolved the three outstanding heights without an existing project. Both generated viewers include the new controls. **NOT VERIFIED** at commit time in the hosted browser, on physical touchscreens or in the field.
+
+**Rollback.** Restore the sources and both generated viewers together from 312ea9e24376f023b2cfe649753511693b0add8b. Older builds ignore new item rates. Preserve an editable copy before reverting.
+
 ## Ridge caps and close window casings — December 21, 2026
 
 R3 calculation change. Format 15 is unchanged. Independent edit handles on scanned roof steps and dormers stay separate. A lone ridge can use one unlabeled partner at exactly the same geographic endpoints. Both ends must agree in height within 1 mm. Both wings must lie on opposing faces sloping away from the joint. Existing connected pairs keep their original priority. Unmatched edges still need review.

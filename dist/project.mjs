@@ -7,6 +7,33 @@ import {trimDefaults,readTrimSettings} from './roof-trim.mjs';
 export const PROJECT_VERSION=15;
 export const EDGE_TYPES=['Unlabeled','Ridge','Hip','Valley','Rake','Eave','Flashing'];
 export const REPORT_EDGE_TYPES=['Ridge','Hip','Valley','Rake','Eave'];
+
+// The first unit is the default. Only modeled trim has a stock-piece count.
+export const PRICING_ITEMS=[
+ ['Roof','Roof panels',['sqft','lf','piece']],
+ ['Wall','Wall panels',['sqft','lf','piece']],
+ ['Ridge','Ridge cap',['lf','piece']],
+ ['Hip','Hip trim',['lf']],
+ ['Valley','Valley trim',['lf']],
+ ['Rake','Rake trim',['lf','piece']],
+ ['Eave','Eave trim',['lf','piece']],
+ ['Flashing','Flashing',['lf']],
+ ['Casing','Opening casing',['lf','piece']],
+ ['Fascia','Fascia',['lf','piece']]
+].map(([key,description,units])=>({key,description,units}));
+
+function readPricing(raw){
+ if(!raw||typeof raw!=='object'||Array.isArray(raw))throw Error('Invalid item pricing');
+ const result={};
+ for(const key of Object.keys(raw)){
+  const item=PRICING_ITEMS.find(p=>p.key===key),line=raw[key];
+  if(!item||!line||Array.isArray(line)||!item.units.includes(line.unit))throw Error('Invalid pricing item or unit');
+  if(!Number.isFinite(line.rate)||line.rate<0||line.rate>10000)throw Error('Invalid rate for '+item.description);
+  result[key]={unit:line.unit,rate:line.rate};
+ }
+ return result;
+}
+
 const FACE_TYPES=['Main roof','Dormer','Porch','Garage'];
 const cleanText=(value,max=300)=>String(value??'').replace(/[\u0000-\u001f\u007f]/g,' ').trim().slice(0,max);
 const finite=(value,min,max,name)=>{const number=Number(value);if(!Number.isFinite(number)||number<min||number>max)throw Error(`Invalid ${name}`);return number};
@@ -107,6 +134,7 @@ export function parseProject(input){
  const sourceQuote=raw.quote||{},trimPrices={};for(const type of REPORT_EDGE_TYPES)trimPrices[type]=finite(sourceQuote.trimPrices?.[type]??0,0,10000,`${type.toLowerCase()} price`);
  const accessories=Array.isArray(sourceQuote.accessories)?sourceQuote.accessories.slice(0,100).map((item,index)=>({description:cleanText(item?.description||`Additional item ${index+1}`,120),quantity:finite(item?.quantity??0,0,100000,`additional item ${index+1} quantity`),unitPrice:finite(item?.unitPrice??0,0,1000000,`additional item ${index+1} price`)})).filter(item=>item.description&&item.quantity>0):[];
  const quote={projectName:cleanText(sourceQuote.projectName,120),number:cleanText(sourceQuote.number,50),date:cleanText(sourceQuote.date,20),validUntil:cleanText(sourceQuote.validUntil,20),taxRate:finite(sourceQuote.taxRate??0,0,100,'tax rate'),materialPricePerSqFt:finite(sourceQuote.materialPricePerSqFt??0,0,10000,'panel material price'),trimPrices,accessories,notes:cleanText(sourceQuote.notes,5000)};
+ if(sourceQuote.pricing!==undefined)quote.pricing=readPricing(sourceQuote.pricing);
  const sourceUi=raw.ui||{},views=['map','plan','three'],mapView=sourceUi.map||raw.view||null;
  const mapState=mapView?.center&&Number.isFinite(Number(mapView.center.lat))&&Number.isFinite(Number(mapView.center.lng))?{center:{lat:finite(mapView.center.lat,-85,85,'map latitude'),lng:finite(mapView.center.lng,-180,180,'map longitude')},zoom:finite(mapView.zoom??18,3,23,'map zoom')}:null;
  const selectedFaceId=faces.some(face=>face.id===sourceUi.selectedFaceId)?sourceUi.selectedFaceId:null,selectedOutlineId=outlines.some(outline=>outline.id===sourceUi.selectedOutlineId)?sourceUi.selectedOutlineId:null;

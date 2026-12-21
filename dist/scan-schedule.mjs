@@ -127,10 +127,19 @@ function ranked(im,b,chars){
  return [...chars].map(c=>({c,score:scoreGlyph(im,b,c)})).sort((a,b)=>b.score-a.score);
 }
 function glyph(im,l,t,r,b,chars){
- const ink=box(im,l,t,r,b);
- if(!ink)return null;
- const [best,other]=ranked(im,ink,chars);
- return {...ink,...best,lead:best.score-other.score};
+ // Thin or faded stems can drop out of the bounding box. Rescore the
+ // same pixels with alternative bounds, keeping each character's best
+ // score so that two competing reads still have to pass the lead check.
+ const byChar=new Map();
+ for(const cut of [183,208,228]){
+  const ink=box(im,l,t,r,b,cut);
+  if(!ink)continue;
+  for(const mark of ranked(im,ink,chars)){
+   if(!byChar.has(mark.c)||mark.score>byChar.get(mark.c).score)byChar.set(mark.c,{...ink,...mark});
+  }
+ }
+ const [best,other]=[...byChar.values()].sort((a,b)=>b.score-a.score);
+ return best&&other?{...best,lead:best.score-other.score}:null;
 }
 
 // Split the feet and inches below the apostrophe and quote. Keep close
@@ -141,16 +150,24 @@ function sizes(im,range,t,b,cy,step,transom=false){
  const parts=words(im,l,Math.round(cy+step*.08),r,b,step*(transom?.10:.12));
  if(parts.length!==2||r-parts[1][1]<step*.11)return [];
  const [[,x],[y,z]]=parts;
- const a=box(im,l,t,x+1,b),v=box(im,y,t,z,b);
+ const v=box(im,y,t,z,b);
  const quote=box(im,z+1,t,r,b,200);
- if(!a||!v||!quote||Math.min(a.g,v.g)<step*.36||quote.y+quote.g>cy+step*.21)return [];
+ if(!v||!quote||v.g<step*.36||quote.y+quote.g>cy+step*.21)return [];
  const result=[];
  const options=q=>{
   const list=ranked(im,q,digits);
   return list.filter(p=>p.score>=.40&&p.score>=list[0].score-.11);
  };
- for(const left of options(a))for(const right of options(v)){
-  const n=Number(left.c)*(transom?10:12)+Number(right.c);
+ // Recheck the leading digit separately from quotes and inch marks.
+ // Only accept a unique size corroborated by elevations in resolveHeights.
+ const leads=new Set(),ends=options(v);
+ for(const cut of [183,208,230]){
+  const a=box(im,l,t,x+1,b,cut);
+  if(!a||a.g<step*.36)continue;
+  for(const option of options(a))leads.add(option.c);
+ }
+ for(const digit of leads)for(const right of ends){
+  const n=Number(digit)*(transom?10:12)+Number(right.c);
   if(n>=6&&n<=(transom?60:120))result.push(n);
  }
  return result;
@@ -174,6 +191,11 @@ export function readSchedules(im,sheet){
    const heights=sizes(im,parts.at(-1),t,b,cy,step);
    const desc=column(2);
    if(!widths.length||!heights.length||!desc.length)continue;
+   // Abbreviated door transoms can change the opening height separately
+   // from the leaf. Do not confirm leaf height as the complete opening.
+   if(desc.some((word,i)=>i>0&&label(word,'TRANS')>.46&&
+      (word[1]-word[0])>step*1.7&&(word[1]-word[0])<step*3.25&&
+      (desc[i-1][1]-desc[i-1][0])<step*1.55))continue;
    const heads=desc.map((a,i)=>label(a,'TRANSOM')>.44?i:-1).filter(i=>i>=0);
    const extras=heads.length?(heads.length===1&&heads[0]>0?sizes(im,desc[heads[0]-1],t,b,cy,step,true):[]):[0];
    if(!extras.length)continue;

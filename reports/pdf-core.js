@@ -24,7 +24,7 @@ async function buildProjectFile(input,mode,includePlans,progress){
  const schedule=panelSchedule(state,summary);
  const {roof,wall,layout,total}=schedule;
  const trim=use('roof-trim').roofTrimLayout(state);
- const quote=quoteTotals(state,summary,edges);
+ const quote=mode==='cuts'?null:quoteTotals(state,summary,edges);
  const title=state.quote.projectName.trim()||'Roof project';
  if(!total)throw new Error('Add roof or wall panels before creating the report.');
  progress('Preparing the report…');
@@ -167,6 +167,7 @@ async function buildProjectFile(input,mode,includePlans,progress){
   }
   line(40,616,572,616);
   tag('PROJECT GUIDE',40,631);
+  if(quote.rows.length)txt('Estimate total   '+money(quote.total),572,629,11,{bold:true,align:'right',color:C.teal,maxWidth:330});
   const stepped=state.building?.parts?.some(p=>p.stepped);
   wrap(layout.masonryArea?'Exterior estimate. '+num(layout.masonryArea,1)+' sq ft of masonry excluded from siding. Check wall transitions, roof returns, porch heights, openings and infill before ordering.':stepped?'Exterior estimate. Verify returns, porch heights, openings and infill. No masonry is deducted. Confirm wall finishes and product specifications before ordering.':'Planning estimate. Verify opening locations, roof dimensions, allowances and trim with the installer and fabricator before ordering.',40,704,530,9.6,{color:C.muted});
   if(editable)txt('Open this PDF in '+REPORT_APP+' to edit the included model and panel settings.',40,732,9.5,{color:C.teal,bold:true,maxWidth:530});
@@ -323,7 +324,7 @@ async function buildProjectFile(input,mode,includePlans,progress){
   y+=8;line(40,y,572,y);y+=14;
   section('BEFORE ORDERING');
   paragraph('Confirm measurements against the site and current drawings. Have the fabricator verify panel lengths, material availability and installation details. This report is a planning estimate.');
-  if(!quote.rows.length)paragraph('No pricing has been entered. Quantities exclude costs for materials, labor and taxes.',C.muted);
+  if(!quote.rows.length&&!quote.notices?.length)paragraph('No pricing has been entered. Quantities exclude costs for materials, labor and taxes.',C.muted);
  }
  function drawTrimCuts(){
   const widths=[172,63,65,56,49,58,69],right=[1,2,3,4,5,6];
@@ -403,34 +404,72 @@ async function buildProjectFile(input,mode,includePlans,progress){
   }
  }
  function drawQuote(){
+  const right=[2],widths=[176,232,124],{rows,notices=[],categories}=quote;
   let y;
-  const widths=[180,250,102],right=[2];
-  function next(){
-   page('Estimate',state.quote.number?'Quote '+state.quote.number:'Project estimate');
-   const details=[state.customer.company,state.customer.name,state.customer.email,state.customer.phone].filter(Boolean).join('  /  ');
-   y=105;
-   for(const s of [title,details,state.address,[state.quote.date,state.quote.validUntil?'Valid through '+state.quote.validUntil:''].filter(Boolean).join('  /  ')].filter(Boolean)){
-    y=wrap(s,40,y,531,10.6)+4;
+  function start(heading){
+   page('Estimate',heading);
+   y=102;
+  }
+  function head(){
+   y=row(y,['Item','Quantity × unit price','Amount (USD)'],widths,{head:true,right,h:22});
+  }
+  start(state.quote.number?'Quote '+state.quote.number:'Project estimate');
+  const details=[state.customer.company,state.customer.name,state.customer.email,state.customer.phone].filter(Boolean).join('  /  ');
+  const dates=[state.quote.date,state.quote.validUntil?'Valid through '+state.quote.validUntil:''].filter(Boolean).join('  /  ');
+  for(const value of [title,details,state.address,dates].filter(Boolean))y=wrap(value,40,y,531,10.6)+4;
+  y+=8;
+  if(rows.length){
+   // Use the same rounded category amounts as the calculator. A missing
+   // group means there are no priced rows, not a quote for free materials.
+   rect(40,y,532,50,C.faint);
+   for(const [i,[key,label]] of [['roof','ROOF PANELS'],['wall','WALL PANELS'],['trim','TRIM & FLASHING'],['extras','ADDITIONAL ITEMS']].entries()){
+    const x=40+133*i,priced=rows.some(r=>r.category===key);
+    if(i)line(x,y+8,x,y+42);
+    tag(label,x+10,y+9);
+    txt(priced?money(categories[key]):'Not priced',x+10,y+25,priced?13:10,{bold:priced,color:priced?C.ink:C.muted,maxWidth:113});
    }
-   y+=12;y=row(y,['Description','Basis','Amount'],widths,{head:true,right});
-  }
-  next();
-  for(const [i,q] of quote.rows.entries()){
-   if(y>686)next();
-   y=row(y,[q.description,q.detail,money(q.amount)],widths,{right,h:24,shade:i%2===0});
-  }
-  if(!quote.rows.length)y=wrap('Pricing has not been entered. No total is available.',40,y+20,530,11)+18;
-  else {
-   if(y>600)next();
-   for(const [label,value] of [['Subtotal',quote.subtotal],['Tax ('+state.quote.taxRate+'%)',quote.tax],['Total',quote.total]]){
-    y=row(y,['',label,money(value)],widths,{h:23,right,strong:[1,2]});
+   y+=62;
+   head();
+   for(const [i,q] of rows.entries()){
+    const columns=[q.description,q.detail].map((s,j)=>linesFor(s,widths[j]-14,9.45,false));
+    const h=10+12*Math.max(1,...columns.map(c=>c.length));
+    if(y+h>730){start('Estimate, continued');head();}
+    if(i%2===0)rect(40,y,532,h,C.faint);
+    for(const [j,lines] of columns.entries()){
+     for(const [k,value] of lines.entries())txt(value,47+j*widths[0],y+6+12*k,9.45);
+    }
+    txt(money(q.amount),565,y+6,9.45,{align:'right',maxWidth:widths[2]-14});
+    y+=h;
    }
-   y=wrap('Only the items listed above are priced. Wall material is excluded unless listed as an additional item.',40,y+14,530,10,{color:C.muted})+16;
+   if(y+110>730)start('Estimate totals');
+   line(40,y,572,y);
+   y+=8;
+   const how='Only listed items are priced. Calculations use unrounded quantities. Trim lengths use the run or edge shown. Stock counts include the selected overlap. Verify measurements, rates and material requirements before ordering.';
+   const bottom=wrap(how,40,y+3,270,9.6,{color:C.muted});
+   for(const [label,value] of [['Subtotal',quote.subtotal],['Tax ('+state.quote.taxRate+'%)',quote.tax]]){
+    txt(label,328,y+5,10);
+    txt(money(value),565,y+5,10,{align:'right',maxWidth:122});
+    y+=22;
+   }
+   rect(321,y,251,29,C.navy);
+   txt('Total',328,y+8,12,{bold:true,color:C.white});
+   txt(money(quote.total),565,y+8,12,{bold:true,color:C.white,align:'right',maxWidth:170});
+   y=Math.max(bottom,y+29)+15;
+  }else{
+   y=wrap(notices.length?'No priced items have matching quantities.':'No pricing has been entered.',40,y,530,11)+14;
   }
-  for(const s of linesFor(state.quote.notes,531,10,false)){
-   if(y>704){page('Estimate','Quote notes');y=105;}
-   txt(s,40,y,10);y+=14;
+  function messages(label,values,color){
+   if(!values.length)return;
+   if(y+36>730)start('Estimate, continued');
+   tag(label,40,y);y+=18;
+   for(const value of values){
+    if(y+14>730)start('Estimate, continued');
+    txt(value,40,y,10,{color});y+=14;
+   }
+   y+=12;
   }
+  messages('PRICING CHECKS',notices.flatMap(n=>linesFor(n,531,10,false)),C.alert);
+  messages('NOTES',linesFor(state.quote.notes,531,10,false),C.ink);
  }
  progress('Laying out measurements and cut lists…');
  const index=[];
@@ -443,8 +482,11 @@ async function buildProjectFile(input,mode,includePlans,progress){
   if(wall.qty||layout.masonryArea)drawWallPages(ctx,schedule);
   if(wall.qty)drawStripDetails();
   if(trim.segments.length)drawTrimCuts();
- }else if(mode!=='quote'){
-  section('Overview',()=>{coverPage();if(images.length)viewPage();});
+ }else{
+  if(mode!=='quote')section('Overview',()=>{coverPage();if(images.length)viewPage();});
+  // Put the estimate before the detailed takeoff, even for long projects.
+  const quoteDetails=state.quote.notes||state.quote.number||Object.values(state.customer).some(Boolean);
+  if(mode==='quote'||quote.rows.length||quote.notices?.length||(mode==='full'&&quoteDetails))section('Estimate',drawQuote);
   if(opt.measurements)section('Roof plan',roofPlan);
   if(opt.material){
    section('Order quantities',()=>{drawOrders();drawNotes();});
@@ -453,7 +495,6 @@ async function buildProjectFile(input,mode,includePlans,progress){
    if(trim.segments.length)section('Trim cuts',drawTrimCuts);
   }
  }
- if(mode==='quote'||(mode==='full'&&(quote.rows.length||state.quote.notes||state.quote.number||Object.values(state.customer).some(Boolean))))section('Estimate',drawQuote);
  const reportPages=doc.getPages();
  if(includePlans){
   progress('Adding the original blueprint sheets…');
