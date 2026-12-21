@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; frame-src 'self'; script-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Live panel test | Get Your Sheet Together</title>
+<style>
+:root{color-scheme:dark;font:15px/1.46 system-ui,sans-serif;background:#071927;color:#edf6fc;--line:#2a4860;--sky:#61d9f9;--muted:#b2cbdc}
+*{box-sizing:border-box}body{margin:0;display:grid;grid-template-columns:clamp(315px,25vw,370px) minmax(0,1fr);height:100dvh}
+aside{background:#0c2234;border-right:1px solid var(--line);padding:22px;overflow:auto;scrollbar-width:thin}
+header{display:flex;align-items:center;gap:12px;color:var(--sky);font-size:12px;font-weight:800;letter-spacing:.1em;text-transform:uppercase}
+img{width:65px;height:auto}h1{font-size:24px;margin:16px 0 8px;line-height:1.2}p{margin:8px 0 15px}p,small{color:var(--muted)}small{display:block;font-size:13px;margin:9px 0}
+button,a{font:inherit;color:var(--sky);cursor:pointer}button{display:block;width:100%;background:#13364e;border:1px solid #347497;padding:11px;border-radius:8px;font-weight:700}
+button:hover{filter:brightness(1.12)}button:disabled{cursor:wait;opacity:.55}button:focus-visible,a:focus-visible{outline:3px solid white;outline-offset:2px}
+#choose{background:var(--sky);color:#032238;border-color:var(--sky)}
+h2{font-size:15px;margin:20px 0 8px}ul{padding:0;margin:0;list-style:none}
+li{font-size:14px;display:grid;grid-template-columns:17px 1fr;gap:7px;padding:10px 0;border-bottom:1px solid var(--line);color:var(--muted)}
+li:before{content:"○";font-weight:bold}li[data-state=active]{color:var(--sky)}li[data-state=active]:before{content:"●"}
+li[data-state=pass]{color:#dffbf0}li[data-state=pass]:before{content:"✓";color:#55e7b2}
+li[data-state=fail],.fail{color:#ffd28f}li[data-state=fail]:before{content:"!"}.pass{color:#64ecba}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:14px}
+td,th{padding:7px 4px;border-bottom:1px solid var(--line);text-align:right}th{font-size:12px;color:var(--muted)}th:first-child,td:first-child{text-align:left}
+#note{font-size:13px;overflow-wrap:anywhere;min-height:1.4em}#facts{font-size:13px}
+#controls{display:grid;gap:9px;margin-top:14px}#retry{text-align:center;font-size:14px;padding:5px}
+#report{width:100%;min-height:145px;resize:vertical;background:#071927;color:inherit;border:1px solid var(--line);padding:9px;font:13px/1.5 system-ui;white-space:pre-wrap}
+main{position:relative;min-width:0;height:100%;overflow:hidden}iframe{border:0;width:100%;height:100%;display:block}
+body.busy iframe{pointer-events:none}body.wide{grid-template-columns:minmax(0,1fr)}.wide aside{display:none}
+#back{position:fixed;right:12px;bottom:12px;width:auto;z-index:2;box-shadow:0 2px 18px #0006}
+[hidden]{display:none!important}
+@media(max-width:1040px){body{display:block;height:auto}aside{overflow:visible;padding:16px 20px;border:0;border-bottom:1px solid var(--line)}main{height:88dvh}body.wide main{height:100dvh}h1{font-size:22px;margin-top:9px}header img{width:49px}#controls{grid-template-columns:1fr 1fr}#retry,#report{grid-column:1/-1}}
+</style>
+</head>
+<body>
+<aside>
+<header><img src="assets/building.png" alt="">Live planner test</header>
+<h1 id="heading">Roof &amp; wall panels</h1>
+<p id="intro">Pick the original blueprint PDF. The planner will build from the sheets, test each panel editor and undo the test edits.</p>
+<button type="button" id="choose" disabled>Starting blank planner…</button>
+<small id="privacy">Your PDF and test results stay in this browser.</small>
+<div id="note" role="status" aria-live="polite">Checking the live planner…</div>
+<ul id="steps">
+ <li id="blank">Blank project</li>
+ <li id="build">Build from original PDF</li>
+ <li id="roof">Roof controls</li>
+ <li id="wall">Wall controls</li>
+ <li id="restore">Original settings and cut list</li>
+</ul>
+<section id="results" hidden>
+ <h2>Panel counts</h2>
+ <table><thead><tr><th>Coverage</th><th>Roof</th><th>Walls</th></tr></thead><tbody id="rows"></tbody></table>
+ <p id="facts"></p>
+</section>
+<div id="controls" hidden>
+ <button type="button" id="copy">Copy results</button>
+ <button type="button" id="expand">Use planner</button>
+ <textarea id="report" aria-label="Test results" readonly hidden></textarea>
+ <a id="retry" href="./panel-test.html" target="_blank" rel="noopener">Run another test in a new tab</a>
+</div>
+<noscript>Enable JavaScript to run this test.</noscript>
+</aside>
+<main><iframe id="planner" title="Live Get Your Sheet Together planner" src="./?v=3f104635&amp;start=original-pdf" referrerpolicy="no-referrer"></iframe></main>
+<button type="button" id="back" hidden>Show test results</button>
+<script src="panel-test.js"></script>
+</body>
+</html>
