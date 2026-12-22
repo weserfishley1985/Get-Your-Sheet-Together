@@ -282,7 +282,28 @@ export function readPlanDxf(bytes){
   catch{src=new TextDecoder('windows-1252').decode(bytes);}
   const model=parse(src.replace(/\r\n?/g,'\n').trim());
   const drawing=collect(model);
-  const dxf=measure(drawing,model.unit);
+  return drawingDocument(drawing,model.unit,measure(drawing,model.unit));
+}
+
+// Native readers supply numeric paths directly. All CAD previews share the
+// same fitted coordinate transform and measurement checks, with no interchange file.
+export function nativeDrawing(packet,kind){
+  if(!packet?.paths?.length&&!packet?.texts?.length)throw Error('No supported geometry found. Check model space, visible layers and referenced files.');
+  const drawing={paths:packet.paths.map(({points,layer})=>Object.assign(points,{layer})),
+    labels:packet.texts||[],omitted:new Set(packet.omitted),unusable:new Set((packet.unusableLayers||[]).map(role))};
+  if(kind==='rvt'){
+    const doc=drawingDocument(drawing,unitTable.get(2),{values:{},sources:{},notes:packet.notes});
+    doc.pages[0].revit=packet;
+    return doc;
+  }
+  const unit=unitTable.get(packet.unit),result=measure(drawing,unit);
+  result.notes=[...packet.notes,...result.notes.map(s=>s.replaceAll('DXF','DWG'))];
+  for(const k in result.sources)result.sources[k]=result.sources[k].replaceAll('DXF','DWG');
+  return drawingDocument(drawing,unit,result);
+}
+
+function drawingDocument(drawing,unit,dxf){
+  
   dxf.pointCount=drawing.paths.reduce((sum,path)=>sum+path.length,0);
   let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
   const include=({x,y})=>{
@@ -301,7 +322,7 @@ export function readPlanDxf(bytes){
   const factor=1440/Math.max(maxX-minX,maxY-minY);
   if(!Number.isFinite(factor)||factor>1e12)throw invalid();
   // Match the range of scales supported by the vector elevation reader.
-  const pointsPerFoot=model.unit?factor/model.unit[1]:0;
+  const pointsPerFoot=unit?factor/unit[1]:0;
   dxf.scale=pointsPerFoot>=1&&pointsPerFoot<=144?pointsPerFoot:null;
   const width=(maxX-minX)*factor+60,height=(maxY-minY)*factor+60;
   const map=({x,y})=>({x:30+(x-minX)*factor,y:30+(maxY-y)*factor});
@@ -315,7 +336,7 @@ export function readPlanDxf(bytes){
       axis:paperScale?'':Math.abs(Math.sin(rotation))<.12?'x':Math.abs(Math.cos(rotation))<.12?'y':''};
   }).sort((a,b)=>a.y-b.y||a.x-b.x);
   function check(number){
-    if(number!==1||!paths)throw Error('Reopen the DXF to view this sheet.');
+    if(number!==1||!paths)throw Error('Reopen the drawing to view this sheet.');
   }
   async function renderPage(number,canvas,{maxSide=2200}={}){
     check(number);

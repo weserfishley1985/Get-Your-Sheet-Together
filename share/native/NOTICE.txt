@@ -1,0 +1,23 @@
+Native drawing readers for Get Your Sheet Together
+
+acad.mjs
+@node-projects/acad-ts 3.10.0 (distributed index-min.js, renamed)
+Copyright (c) 2026 Jochen Kühner
+Copyright (c) 2021 Albert Domenech
+MIT License, see LICENSE-DWG.txt
+https://github.com/node-projects/acad-ts
+https://www.npmjs.com/package/@node-projects/acad-ts/v/3.10.0
+
+revit.mjs and rvt.bin
+rvt-rs by Griffin Long and contributors
+Copyright 2026 Griffin Long
+Apache License, Version 2.0, see LICENSE-RVT.txt
+https://github.com/DrunkOnJava/rvt-rs
+The upstream browser build was repackaged for same-origin loading.
+revit.mjs is the generated rvt.js binding from the viewer's source map.
+rvt.bin is the viewer's WebAssembly module with gzip compression.
+https://drunkonjava.github.io/rvt-rs/assets/worker-BagqlzWr.js.map
+https://drunkonjava.github.io/rvt-rs/assets/rvt_bg-CNjMGvnk.wasm
+
+The planner's worker and geometry adapters are separate files. These
+independent readers are not endorsed by Autodesk. No test models are included.

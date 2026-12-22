@@ -1,0 +1,32 @@
+import {nativeDrawing} from './plan-dxf.mjs';
+
+export async function readNativeDrawing(file,kind,{signal,onProgress}={}){
+  const label=kind==='rvt'?'Revit':'AutoCAD';
+  if(!/^https?:$/.test(globalThis.location?.protocol))throw Error('Open the hosted planner to use native '+label+' import.');
+  if(typeof Worker==='undefined')throw Error('Use a current browser with worker support for '+label+' files.');
+  signal?.throwIfAborted();
+  const bytes=new Uint8Array(await file.arrayBuffer());
+  signal?.throwIfAborted();
+  const root=/\/(?:dist|share)\/(?:index\.html)?$/.test(location.pathname)?'../share/':'./share/';
+  const url=new URL(root+'native/reader.mjs',location.href);
+  const worker=new Worker(url,{type:'module',name:label+' plan reader'});
+  let cancel,timer;
+  try{
+    const data=await new Promise((resolve,reject)=>{
+      cancel=()=>reject(signal.reason||new DOMException('Cancelled','AbortError'));
+      signal?.addEventListener('abort',cancel,{once:true});
+      timer=setTimeout(()=>reject(Error('The '+label+' reader timed out. Select a smaller model with only the required exterior.')),120000);
+      worker.onerror=event=>{event.preventDefault();reject(Error('The '+label+' reader stopped. Check your connection, available memory and file version.'));};
+      worker.onmessage=({data})=>{
+        if(data.message)onProgress?.(data.message);
+        else if(data.error)reject(Error(data.error));
+        else resolve(data.result);
+      };
+      worker.postMessage({kind,bytes},[bytes.buffer]);
+    });
+    signal?.throwIfAborted();
+    return nativeDrawing(data,kind);
+  }finally{
+    clearTimeout(timer);signal?.removeEventListener('abort',cancel);worker.terminate();
+  }
+}

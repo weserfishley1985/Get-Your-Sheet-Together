@@ -1,5 +1,6 @@
 import {plannerFileKind} from './file-import.mjs';
 import {readPlanPdf} from './plan-reader.mjs';
+import {readNativeDrawing} from './native-reader.mjs';
 import {readPlanDxf} from './plan-dxf.mjs';
 import {openTiff} from './plan-tiff.mjs';
 import {unpackPlans} from './plan-archive.mjs';
@@ -10,6 +11,7 @@ const kindOf=async file=>plannerFileKind(new Uint8Array(await file.slice(0,1024)
 
 export async function collectPlanFiles(input,{signal,onProgress}={}) {
   const files=input.sheets||[input],plans=[];
+  if(files.length===1&&await kindOf(files[0])==='rvt')return [{file:files[0],kind:'rvt'}];
   if(files.length>32 || input.size>budget)throw Error('Choose up to 32 files totaling at most 64 MB.');
   let left=budget,slots=32;
   for(const file of files){
@@ -31,6 +33,7 @@ export async function collectPlanFiles(input,{signal,onProgress}={}) {
     }
   }
   if(!plans.length)throw Error('No drawing sheets found. Choose the original floor, roof or elevation plans.');
+  if(plans.length>1&&plans.some(p=>p.kind==='rvt'))throw Error('Choose one RVT project at a time. Linked models and separate drawings cannot be merged automatically.');
   const order=new Intl.Collator('en',{numeric:true,sensitivity:'base'});
   return plans.sort((a,b)=>order.compare(a.file.name,b.file.name));
 }
@@ -84,6 +87,7 @@ export async function readPlanSet(input,{signal,onProgress}={}){
       signal?.throwIfAborted();
       onProgress?.('Reading '+file.name+'…');
       const doc=kind==='pdf'?await readPlanPdf(file,{signal,onProgress:(i,n)=>onProgress?.(file.name+' · Sheet '+i+' of '+n+'…')}):
+        kind==='dwg'||kind==='rvt'?await readNativeDrawing(file,kind,{signal,onProgress}):
         kind==='dxf'?readPlanDxf(new Uint8Array(await file.arrayBuffer())):await imageDoc(file,kind,signal);
       docs.push(doc);
       signal?.throwIfAborted();

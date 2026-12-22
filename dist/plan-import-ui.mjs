@@ -55,13 +55,13 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
     const selected=planSelection(pdfPicker.files);pdfPicker.value='';
     if(selected)void routeFile(selected,'build');
   });
-  const fromPlans=button('Build from PDF or plans',()=>{if(canStart?.()!==false)pdfPicker.click();});
+  const fromPlans=button('Build from plans',()=>{if(canStart?.()!==false)pdfPicker.click();});
   fromPlans.id='buildFromPdf';
-  const hint=el('small','PDF · DXF · images · ZIP');
+  const hint=el('small','PDF · DWG · RVT · DXF · ZIP');
   hint.style.cssText='display:block;font-size:.72rem;font-weight:500;line-height:1.4';
   fromPlans.append(hint);
   fromPlans.style.display='block';
-  fromPlans.title='Select PDF, DXF, image or compressed sheets for one building. Undo restores the previous project.';
+  fromPlans.title='Select a Revit project or PDF, DWG, DXF, image or compressed sheets for one building. Undo restores the previous project.';
   const compact=matchMedia('(max-width:880px)');
   function positionAction(){
     const actions=document.querySelector('.header-actions');
@@ -82,11 +82,11 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
   source.append(changeFile);
   const helper=el('p',undefined,'pi-help');source.append(helper);
   function modeHelp(mode){
-    heading.textContent=mode==='build'?'Build from PDF or plans':'Import building plans';
+    heading.textContent=mode==='build'?'Build from plans':'Import building plans';
     helper.textContent=mode==='build'?
       'The planner reads the sheets in this browser and creates an editable exterior draft. It skips saved models. Undo restores the previous project.':
       'Choose the original drawings or a complete project PDF for review.';
-    helper.textContent+=' Select one building at a time. Choose PDF, ASCII DXF, TIFF, PNG, JPEG, WebP, BMP, GIF or AVIF sheets together, or open a ZIP, gzip or zlib file. Up to 32 files and 64 MB unpacked.';
+    helper.textContent+=' Choose one Revit project (.rvt up to 192 MB), or select AutoCAD (.dwg up to 32 MB), PDF, ASCII DXF or image sheets for one building. ZIP, gzip and zlib sets support up to 32 files and 64 MB unpacked. Check roof planes, linked elements and opening sizes before ordering.';
   }
   const status=el('p',undefined,'pi-status');status.setAttribute('role','status');source.append(status);
   const localDrawing=el('a','View the original PDF','pi-ref');
@@ -352,7 +352,7 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
     const token=generation;controller=new AbortController();
     const alive=()=>dialog.open&&token===generation;
     try {
-      if(input.size<1 || input.size>64*1024*1024) throw Error('Select a drawing between 1 byte and 64 MB.');
+      if(input.size<1 || (kind!=='rvt'&&input.size>64*1024*1024)) throw Error('Select a drawing between 1 byte and 64 MB.');
       const isPdf=kind==='pdf';
       setStatus('Reading the drawing…');
       let reviewedPlan=null;
@@ -426,11 +426,11 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
                   }
                 }
                 if(!alive())return;
-                if(mode==='review'&&(recovered.ready?.network||recovered.ready?.metal)){
+                if((mode==='review'&&(recovered.ready?.network||recovered.ready?.metal||recovered.ready?.revit))||recovered.ready?.revit?.reviewOnly){
                   matched=true;drawnDraft=recovered.ready;
                   modelTitle.textContent=drawnDraft.name;
                   modelCounts.textContent=drawnDraft.notes[0]+' · '+drawnDraft.notes[2];
-                  modelHelp.textContent=drawnDraft.metal?'Warehouse and office measured from these sheets. Check the cut list and material assignments after building. Undo restores the previous project.':'This multi-pitch layout starts a new project. Edit the surfaces in 3D. Undo restores your current project.';
+                  modelHelp.textContent=drawnDraft.revit?'Review the measured exterior and any omitted Revit elements below. Building creates a new editable project. Undo restores the current project.':drawnDraft.metal?'Warehouse and office measured from these sheets. Check the cut list and material assignments after building. Undo restores the previous project.':'This multi-pitch layout starts a new project. Edit the surfaces in 3D. Undo restores your current project.';
                   modelInfo.hidden=false;openDraft.hidden=false;calibrate.hidden=true;
                   listNotes(drawnDraft.notes);
                   summary=drawnDraft.notes[1];
@@ -443,7 +443,7 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
                     onBuild(recovered.ready);
                     dialog.close('built');return;
                   }catch(error){
-                    if(recovered.ready.network||recovered.ready.metal)throw error;
+                    if(recovered.ready.network||recovered.ready.metal||recovered.ready.revit)throw error;
                     recovered.reason='Check the drawing before building. '+error.message;
                   }
                 }

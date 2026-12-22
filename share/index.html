@@ -4779,7 +4779,28 @@ function readPlanDxf(bytes){
   catch{src=new TextDecoder('windows-1252').decode(bytes);}
   const model=parse(src.replace(/\r\n?/g,'\n').trim());
   const drawing=collect(model);
-  const dxf=measure(drawing,model.unit);
+  return drawingDocument(drawing,model.unit,measure(drawing,model.unit));
+}
+
+// Native readers supply numeric paths directly. All CAD previews share the
+// same fitted coordinate transform and measurement checks, with no interchange file.
+function nativeDrawing(packet,kind){
+  if(!packet?.paths?.length&&!packet?.texts?.length)throw Error('No supported geometry found. Check model space, visible layers and referenced files.');
+  const drawing={paths:packet.paths.map(({points,layer})=>Object.assign(points,{layer})),
+    labels:packet.texts||[],omitted:new Set(packet.omitted),unusable:new Set((packet.unusableLayers||[]).map(role))};
+  if(kind==='rvt'){
+    const doc=drawingDocument(drawing,unitTable.get(2),{values:{},sources:{},notes:packet.notes});
+    doc.pages[0].revit=packet;
+    return doc;
+  }
+  const unit=unitTable.get(packet.unit),result=measure(drawing,unit);
+  result.notes=[...packet.notes,...result.notes.map(s=>s.replaceAll('DXF','DWG'))];
+  for(const k in result.sources)result.sources[k]=result.sources[k].replaceAll('DXF','DWG');
+  return drawingDocument(drawing,unit,result);
+}
+
+function drawingDocument(drawing,unit,dxf){
+  
   dxf.pointCount=drawing.paths.reduce((sum,path)=>sum+path.length,0);
   let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
   const include=({x,y})=>{
@@ -4798,7 +4819,7 @@ function readPlanDxf(bytes){
   const factor=1440/Math.max(maxX-minX,maxY-minY);
   if(!Number.isFinite(factor)||factor>1e12)throw invalid();
   // Match the range of scales supported by the vector elevation reader.
-  const pointsPerFoot=model.unit?factor/model.unit[1]:0;
+  const pointsPerFoot=unit?factor/unit[1]:0;
   dxf.scale=pointsPerFoot>=1&&pointsPerFoot<=144?pointsPerFoot:null;
   const width=(maxX-minX)*factor+60,height=(maxY-minY)*factor+60;
   const map=({x,y})=>({x:30+(x-minX)*factor,y:30+(maxY-y)*factor});
@@ -4812,7 +4833,7 @@ function readPlanDxf(bytes){
       axis:paperScale?'':Math.abs(Math.sin(rotation))<.12?'x':Math.abs(Math.cos(rotation))<.12?'y':''};
   }).sort((a,b)=>a.y-b.y||a.x-b.x);
   function check(number){
-    if(number!==1||!paths)throw Error('Reopen the DXF to view this sheet.');
+    if(number!==1||!paths)throw Error('Reopen the drawing to view this sheet.');
   }
   async function renderPage(number,canvas,{maxSide=2200}={}){
     check(number);
@@ -4840,7 +4861,7 @@ function readPlanDxf(bytes){
 }
 
 
-return {readPlanDxf};
+return {readPlanDxf,nativeDrawing};
 };
 factories["plan-tiff"]=function(){
 // Browser-local, lazy decoder for classic TIFF strips. Only read tags needed to
@@ -5341,6 +5362,7 @@ return {unpackPlans};
 factories["plan-set"]=function(){
 const {plannerFileKind}=use("file-import");
 const {readPlanPdf}=use("plan-reader");
+const {readNativeDrawing}=use("native-reader");
 const {readPlanDxf}=use("plan-dxf");
 const {openTiff}=use("plan-tiff");
 const {unpackPlans}=use("plan-archive");
@@ -5351,6 +5373,7 @@ const kindOf=async file=>plannerFileKind(new Uint8Array(await file.slice(0,1024)
 
 async function collectPlanFiles(input,{signal,onProgress}={}) {
   const files=input.sheets||[input],plans=[];
+  if(files.length===1&&await kindOf(files[0])==='rvt')return [{file:files[0],kind:'rvt'}];
   if(files.length>32 || input.size>budget)throw Error('Choose up to 32 files totaling at most 64 MB.');
   let left=budget,slots=32;
   for(const file of files){
@@ -5372,6 +5395,7 @@ async function collectPlanFiles(input,{signal,onProgress}={}) {
     }
   }
   if(!plans.length)throw Error('No drawing sheets found. Choose the original floor, roof or elevation plans.');
+  if(plans.length>1&&plans.some(p=>p.kind==='rvt'))throw Error('Choose one RVT project at a time. Linked models and separate drawings cannot be merged automatically.');
   const order=new Intl.Collator('en',{numeric:true,sensitivity:'base'});
   return plans.sort((a,b)=>order.compare(a.file.name,b.file.name));
 }
@@ -5425,6 +5449,7 @@ async function readPlanSet(input,{signal,onProgress}={}){
       signal?.throwIfAborted();
       onProgress?.('Reading '+file.name+'…');
       const doc=kind==='pdf'?await readPlanPdf(file,{signal,onProgress:(i,n)=>onProgress?.(file.name+' · Sheet '+i+' of '+n+'…')}):
+        kind==='dwg'||kind==='rvt'?await readNativeDrawing(file,kind,{signal,onProgress}):
         kind==='dxf'?readPlanDxf(new Uint8Array(await file.arrayBuffer())):await imageDoc(file,kind,signal);
       docs.push(doc);
       signal?.throwIfAborted();
@@ -5656,9 +5681,176 @@ const MM_PER_FOOT=304.8;
 
 return {MM_PER_FOOT};
 };
+factories["native-reader"]=function(){
+const {nativeDrawing}=use("plan-dxf");
+
+async function readNativeDrawing(file,kind,{signal,onProgress}={}){
+  const label=kind==='rvt'?'Revit':'AutoCAD';
+  if(!/^https?:$/.test(globalThis.location?.protocol))throw Error('Open the hosted planner to use native '+label+' import.');
+  if(typeof Worker==='undefined')throw Error('Use a current browser with worker support for '+label+' files.');
+  signal?.throwIfAborted();
+  const bytes=new Uint8Array(await file.arrayBuffer());
+  signal?.throwIfAborted();
+  const root=/\/(?:dist|share)\/(?:index\.html)?$/.test(location.pathname)?'../share/':'./share/';
+  const url=new URL(root+'native/reader.mjs',location.href);
+  const worker=new Worker(url,{type:'module',name:label+' plan reader'});
+  let cancel,timer;
+  try{
+    const data=await new Promise((resolve,reject)=>{
+      cancel=()=>reject(signal.reason||new DOMException('Cancelled','AbortError'));
+      signal?.addEventListener('abort',cancel,{once:true});
+      timer=setTimeout(()=>reject(Error('The '+label+' reader timed out. Select a smaller model with only the required exterior.')),120000);
+      worker.onerror=event=>{event.preventDefault();reject(Error('The '+label+' reader stopped. Check your connection, available memory and file version.'));};
+      worker.onmessage=({data})=>{
+        if(data.message)onProgress?.(data.message);
+        else if(data.error)reject(Error(data.error));
+        else resolve(data.result);
+      };
+      worker.postMessage({kind,bytes},[bytes.buffer]);
+    });
+    signal?.throwIfAborted();
+    return nativeDrawing(data,kind);
+  }finally{
+    clearTimeout(timer);signal?.removeEventListener('abort',cancel);worker.terminate();
+  }
+}
+
+return {readNativeDrawing};
+};
+factories["revit-project"]=function(){
+const {FT,unproject}=use("geometry");
+const {createProjectState,parseProject}=use("project");
+const {getWalls,validateOpening}=use("walls");
+
+const round=n=>Number(n.toFixed(3));
+const pointKey=p=>[p.x,p.y,p.z].map(v=>Math.round(v*1000)).join(',');
+const edgeKey=(a,b)=>[pointKey(a),pointKey(b)].sort().join('|');
+
+// Recover z = gx*x + gy*y + c from a planar top skin. The planner stores
+// the low-edge elevation and the compass direction of decreasing height.
+function slopes(faces){
+  const byEdge=new Map();
+  const planes=faces.map(({points,source},index)=>{
+    let nx=0,ny=0,nz=0;
+    const o=points[0];
+    for(let i=1;i<points.length-1;i++){
+      const a=points[i],b=points[i+1];
+      nx+=(a.y-o.y)*(b.z-o.z)-(a.z-o.z)*(b.y-o.y);
+      ny+=(a.z-o.z)*(b.x-o.x)-(a.x-o.x)*(b.z-o.z);
+      nz+=(a.x-o.x)*(b.y-o.y)-(a.y-o.y)*(b.x-o.x);
+    }
+    if(!(nz>.001))throw Error('Check roof surface orientation and area.');
+    const gx=-nx/nz,gy=-ny/nz,k=Math.hypot(gx,gy);
+    if(!Number.isFinite(k)||k>2.000001||points.some(p=>Math.abs(p.z-o.z-gx*(p.x-o.x)-gy*(p.y-o.y))>.01))
+      throw Error('A roof surface exceeds the slope limit or is not planar.');
+    const pitch=k<1e-6?0:Math.min(24,k*12),eave=Math.min(...points.map(p=>p.z));
+    const bearing=pitch?(Math.atan2(-gx,-gy)*180/Math.PI+360)%360:0;
+    const edges=points.map((p,i)=>{
+      const q=points[(i+1)%points.length],key=edgeKey(p,q);
+      if(!byEdge.has(key))byEdge.set(key,[]);
+      const inward=(p.y-q.y)*gx+(q.x-p.x)*gy;
+      byEdge.get(key).push({index,i,inward,level:Math.abs(p.z-q.z)<.01});
+      return !pitch?'Unlabeled':Math.abs(p.z-q.z)>.01?'Rake':inward>0?'Eave':'Flashing';
+    });
+    return {points,source,pitch,eave,bearing:bearing>=359.999999?0:bearing,edges};
+  });
+  for(const sides of byEdge.values()){
+    if(sides.length<2)continue;
+    const key=sides.every(s=>s.inward<-.0001)?(sides.every(s=>s.level)?'Ridge':'Hip'):
+      sides.every(s=>s.inward>.0001)?'Valley':'Unlabeled';
+    for(const {index,i} of sides)planes[index].edges[i]=key;
+  }
+  return planes;
+}
+
+function envelope(ring){
+  const x=ring.map(p=>p.x),y=ring.map(p=>p.y);
+  const w=Math.min(...x),s=Math.min(...y),e=Math.max(...x),n=Math.max(...y);
+  return {width:e-w,depth:n-s,cx:(w+e)/2,cy:(s+n)/2};
+}
+
+function buildRevitProject(current,review,center,newId){
+  if(!review.newProject||current.faces.length||current.building||current.walls?.length)throw Error('Open the Revit model in a new project.');
+  const {ring,faces,height}=review.revit;
+  const {cx,cy}=envelope(ring);
+  const geo=p=>unproject({x:(p.x-cx)*FT,y:(p.y-cy)*FT},center);
+  const candidate=structuredClone(current);
+  candidate.origin={lat:center.lat,lng:center.lng};
+  candidate.faces=faces.map((f,i)=>({
+    id:newId(),name:'Roof '+(i+1)+' · '+f.source,type:'Main roof',pitch:f.pitch,eave:f.eave,
+    bearing:f.bearing,points:f.points.map(geo),edges:f.edges
+  }));
+  const part={id:newId(),name:review.name,wallHeight:height,footprint:ring.map(geo),
+    roofFaceIds:candidate.faces.map(f=>f.id),stepped:true,
+    planSource:{file:review.fileName,notes:review.notes.slice(0,60),openings:[]}};
+  candidate.building={kind:'multi-gable',parts:[part]};
+  candidate.wallOpenings=review.openings.map(({wallIndex,kind,width,height,sill,offset,source})=>{
+    const id=newId();
+    part.planSource.openings.push({id,detail:source});
+    return {id,kind,width,height,sill,offset,wallId:part.id+':'+wallIndex};
+  });
+  return parseProject(candidate);
+}
+
+function analyzeRevit(packet,filename){
+  const {ring,height,faces,year}=packet;
+  const notes=packet.notes.slice();
+  const name=filename.replace(/\.rvt$/i,'').replace(/[\x00-\x1f]/g,' ').trim().slice(0,46)||'Revit project';
+  const values={name},openings=[];
+  const review=reason=>({reason,newProject:true,ready:null,values,openings,notes:[reason,...notes]});
+  if(!ring)return review('The Revit walls do not form one confirmed exterior. Review the model-space preview and supply the missing measurements.'+
+    (faces.length?'':' No roof surfaces were found.'));
+  const {width,depth}=envelope(ring);
+  if(ring.length===4&&ring.every((p,i)=>{
+    const q=ring[(i+1)%4];
+    return Math.abs(i%2?p.x-q.x:p.y-q.y)<.001;
+  })){
+    Object.assign(values,{width,depth,wallHeight:height});
+    for(const o of packet.openings.slice(0,200))openings.push({...o,side:['South','East','North','West'][o.wallIndex]});
+  }
+  if(!faces.length)return review('No measured roof surfaces were available. Check the Revit exterior, roof shape, pitch and direction before building.');
+  try{
+    const roofs=slopes(faces);
+    const draft={newProject:true,automatic:true,name,fileName:filename,openings:[],notes:[],
+      revit:{ring,height,faces:roofs,reviewOnly:packet.reviewOnly}};
+    const initial=createProjectState(),center={lat:0,lng:0};
+    const preview=buildRevitProject(initial,draft,center,()=>crypto.randomUUID());
+    const walls=getWalls(preview),placed=[];
+    let omitted=0;
+    for(const row of packet.openings){
+      const wall=walls[row.wallIndex];
+      if(!wall||placed.length>=200){omitted++;continue;}
+      const instance={...row,wallId:wall.id};
+      try{validateOpening(wall,instance,placed);placed.push(instance);draft.openings.push(row);}
+      catch{omitted++;}
+    }
+    const incomplete=walls.filter(w=>w.profile?.needsReview).length;
+    if(omitted)notes.unshift(omitted+' openings overlap or do not fit and were omitted.');
+    if(incomplete)notes.unshift(incomplete+' wall tops could not be fitted to the roof. Check wall quantities.');
+    if(omitted||incomplete)draft.revit.reviewOnly=true;
+    const count=(kind,label)=>{
+      const n=placed.filter(o=>o.kind===kind).length;
+      return n+' '+label+(n===1?'':'s');
+    };
+    const pitch=[...new Set(roofs.map(f=>round(f.pitch)+'/12'))].join(', ');
+    draft.notes=['Automatic draft · '+roofs.length+' roof plane'+(roofs.length===1?'':'s')+' · '+ring.length+' walls · '+
+      count('Window','window')+' · '+count('Door','door')+' · '+count('Garage door','garage door'),
+      draft.revit.reviewOnly?'Partial or experimental import. Review all omissions and dimensions before building.':
+        'Check wall centerlines, rough openings, roof build-up and materials before ordering.',
+      'Revit '+(year||'')+' · '+round(width)+' × '+round(depth)+' ft wall bounds · pitch '+pitch,
+      ...notes,'Panel profiles and finishes use planner defaults. Check the native material specifications and exclude nonmetal surfaces.',
+      ...roofs.map((f,i)=>f.source+' · Plane '+(i+1)+' · '+round(f.pitch)+'/12 · low edge '+round(f.eave)+' ft')].slice(0,60);
+    buildRevitProject(initial,draft,center,()=>crypto.randomUUID());
+    return {ready:draft,newProject:true,values,openings,notes:draft.notes};
+  }catch(error){return review('Review the native geometry. '+error.message);}
+}
+
+return {buildRevitProject,analyzeRevit};
+};
 factories["auto-building"]=function(){
 // This path accepts only displayed sheets. No model attachments, project
 // identifiers, saved geometry, file hashes or network services are consulted.
+const {analyzeRevit}=use("revit-project");
 const {isPlannerReport}=use("report");
 const {readWallFinishes}=use("auto-finishes");
 const {recognizePlan}=use("plan-recognition");
@@ -5709,6 +5901,10 @@ function checkOpenings(shell,candidates,issues){
 
 async function analyzeBlueprint(doc,filename,{signal,onProgress}={}){
   function step(msg){signal?.throwIfAborted();onProgress?.(msg);}
+  if(doc.pages[0]?.revit){
+    step('Validating native roof surfaces and hosted openings…');
+    return analyzeRevit(doc.pages[0].revit,filename);
+  }
   step('Reading dimensions and elevation labels…');
   if(doc.pages.some(page=>isPlannerReport(page.lines||[])))
     throw Error('Select the original blueprint set. Use Open project or plans for a planner report.');
@@ -8068,7 +8264,7 @@ function streetViewURL(choice){
 return {wallTransform,rectifyWall,wallChoices,cameraForViewer,streetViewURL};
 };
 factories["file-import"]=function(){
-const planTypes = '.pdf,application/pdf,.dxf,.png,.jpg,.jpeg,.webp,.bmp,.gif,.avif,.tif,.tiff,.zip,.gz,.gzip,.zlib,.zz,image/png,image/jpeg,image/webp,image/tiff';
+const planTypes = '.pdf,application/pdf,.dwg,.rvt,.dxf,.png,.jpg,.jpeg,.webp,.bmp,.gif,.avif,.tif,.tiff,.zip,.gz,.gzip,.zlib,.zz,image/png,image/jpeg,image/webp,image/tiff';
 
 function planSelection(files) {
   const selected=Array.from(files);
@@ -8079,6 +8275,12 @@ function planSelection(files) {
 
 // Read just the header to route local files without trusting the filename or MIME type.
 function plannerFileKind(header, size, name, mime) {
+  // CFB is shared with other binary document formats. Require the project
+  // extension too, then have the reader verify Revit streams inside the worker.
+  if (/\.rvt$/i.test(name)&&[208,207,17,224,161,177,26,225].every((n,i)=>header[i]===n)){
+    if(size<512||size>192*1024*1024)throw Error('Choose a complete RVT project up to 192 MB.');
+    return 'rvt';
+  }
   if (!size || size > 64 * 1024 * 1024) throw Error('Choose a nonempty drawing up to 64 MB or a saved project up to 5 MB.');
   const has = (offset, signature) => signature.every((byte, i) => header[offset + i] === byte);
   if (has(0, [137,80,78,71,13,10,26,10])) return 'png';
@@ -8095,7 +8297,13 @@ function plannerFileKind(header, size, name, mime) {
   if ((header[0]&15)===8 && header[0]<=120 && ((header[0]*256+header[1])%31===0)) return 'zlib';
   const text = String.fromCharCode(...header).replace(/^\xEF\xBB\xBF/, '').trimStart();
   if (/^(?:999[ \t]*\r?\n[^\n]*\n\s*)*0\s+SECTION\b/i.test(text)) return 'dxf';
-  if (/^(?:AC10\d\d|AutoCAD Binary DXF)/.test(text) || /\.(?:dwg|rvt|dgn|ifc|dwf|skp)$/i.test(name))
+  if (/^AC10\d\d/.test(text) && size>=64) {
+    if(size>32*1024*1024)throw Error('Choose a DWG up to 32 MB.');
+    return 'dwg';
+  }
+  if (/\.(?:dwg|rvt)$/i.test(name))
+    throw Error('The native project header is missing or incomplete. Choose the full, unencrypted DWG or RVT file.');
+  if (/^(?:AC10\d\d|AutoCAD Binary DXF)/.test(text) || /\.(?:dgn|ifc|dwf|skp)$/i.test(name))
     throw Error('Export the floor, roof and elevation views as a dimensioned PDF or ASCII DXF.');
   if (has(4,[102,116,121,112])) throw Error('Convert HEIC or unsupported image formats to JPEG or PNG first.');
   if (!text.startsWith('{') && (/^%PDF-\d+\.\d+/.test(text) ||
@@ -8104,7 +8312,7 @@ function plannerFileKind(header, size, name, mime) {
     if (size > 5e6) throw Error('The saved project exceeds the 5 MB limit.');
     return 'project';
   }
-  throw Error('Choose PDF, ASCII DXF, TIFF, PNG, JPEG, WebP, BMP, GIF, AVIF, ZIP, gzip, zlib or a saved roof project (.json).');
+  throw Error('Choose PDF, DWG, RVT, ASCII DXF, TIFF, PNG, JPEG, WebP, BMP, GIF, AVIF, ZIP, gzip, zlib or a saved roof project (.json).');
 }
 
 return {planTypes,planSelection,plannerFileKind};
@@ -11579,6 +11787,7 @@ const {parseProject, PROJECT_VERSION}=use("project");
 const {buildScannedExterior}=use("scan-exterior");
 const {buildScanProject}=use("scan-building");
 const {buildMetalProject}=use("metal-building");
+const {buildRevitProject}=use("revit-project");
 const {buildNetworkProject}=use("network-building");
 
 const sides = ['South', 'East', 'North', 'West'];
@@ -11631,6 +11840,7 @@ function addLowerRoofs({layout, width, depth, putRoof}) {
 }
 
 function buildPlanProject(current, review, center, newId = () => crypto.randomUUID()) {
+  if(review.revit)return buildRevitProject(current,review,center,newId);
   if(review.metal)return buildMetalProject(current,review,newId);
   if(review.exterior)return buildScannedExterior(current,review,newId);
   if(review.scan)return buildScanProject(current,review,newId);
@@ -11956,13 +12166,13 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
     const selected=planSelection(pdfPicker.files);pdfPicker.value='';
     if(selected)void routeFile(selected,'build');
   });
-  const fromPlans=button('Build from PDF or plans',()=>{if(canStart?.()!==false)pdfPicker.click();});
+  const fromPlans=button('Build from plans',()=>{if(canStart?.()!==false)pdfPicker.click();});
   fromPlans.id='buildFromPdf';
-  const hint=el('small','PDF · DXF · images · ZIP');
+  const hint=el('small','PDF · DWG · RVT · DXF · ZIP');
   hint.style.cssText='display:block;font-size:.72rem;font-weight:500;line-height:1.4';
   fromPlans.append(hint);
   fromPlans.style.display='block';
-  fromPlans.title='Select PDF, DXF, image or compressed sheets for one building. Undo restores the previous project.';
+  fromPlans.title='Select a Revit project or PDF, DWG, DXF, image or compressed sheets for one building. Undo restores the previous project.';
   const compact=matchMedia('(max-width:880px)');
   function positionAction(){
     const actions=document.querySelector('.header-actions');
@@ -11983,11 +12193,11 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
   source.append(changeFile);
   const helper=el('p',undefined,'pi-help');source.append(helper);
   function modeHelp(mode){
-    heading.textContent=mode==='build'?'Build from PDF or plans':'Import building plans';
+    heading.textContent=mode==='build'?'Build from plans':'Import building plans';
     helper.textContent=mode==='build'?
       'The planner reads the sheets in this browser and creates an editable exterior draft. It skips saved models. Undo restores the previous project.':
       'Choose the original drawings or a complete project PDF for review.';
-    helper.textContent+=' Select one building at a time. Choose PDF, ASCII DXF, TIFF, PNG, JPEG, WebP, BMP, GIF or AVIF sheets together, or open a ZIP, gzip or zlib file. Up to 32 files and 64 MB unpacked.';
+    helper.textContent+=' Choose one Revit project (.rvt up to 192 MB), or select AutoCAD (.dwg up to 32 MB), PDF, ASCII DXF or image sheets for one building. ZIP, gzip and zlib sets support up to 32 files and 64 MB unpacked. Check roof planes, linked elements and opening sizes before ordering.';
   }
   const status=el('p',undefined,'pi-status');status.setAttribute('role','status');source.append(status);
   const localDrawing=el('a','View the original PDF','pi-ref');
@@ -12253,7 +12463,7 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
     const token=generation;controller=new AbortController();
     const alive=()=>dialog.open&&token===generation;
     try {
-      if(input.size<1 || input.size>64*1024*1024) throw Error('Select a drawing between 1 byte and 64 MB.');
+      if(input.size<1 || (kind!=='rvt'&&input.size>64*1024*1024)) throw Error('Select a drawing between 1 byte and 64 MB.');
       const isPdf=kind==='pdf';
       setStatus('Reading the drawing…');
       let reviewedPlan=null;
@@ -12327,11 +12537,11 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
                   }
                 }
                 if(!alive())return;
-                if(mode==='review'&&(recovered.ready?.network||recovered.ready?.metal)){
+                if((mode==='review'&&(recovered.ready?.network||recovered.ready?.metal||recovered.ready?.revit))||recovered.ready?.revit?.reviewOnly){
                   matched=true;drawnDraft=recovered.ready;
                   modelTitle.textContent=drawnDraft.name;
                   modelCounts.textContent=drawnDraft.notes[0]+' · '+drawnDraft.notes[2];
-                  modelHelp.textContent=drawnDraft.metal?'Warehouse and office measured from these sheets. Check the cut list and material assignments after building. Undo restores the previous project.':'This multi-pitch layout starts a new project. Edit the surfaces in 3D. Undo restores your current project.';
+                  modelHelp.textContent=drawnDraft.revit?'Review the measured exterior and any omitted Revit elements below. Building creates a new editable project. Undo restores the current project.':drawnDraft.metal?'Warehouse and office measured from these sheets. Check the cut list and material assignments after building. Undo restores the previous project.':'This multi-pitch layout starts a new project. Edit the surfaces in 3D. Undo restores your current project.';
                   modelInfo.hidden=false;openDraft.hidden=false;calibrate.hidden=true;
                   listNotes(drawnDraft.notes);
                   summary=drawnDraft.notes[1];
@@ -12344,7 +12554,7 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
                     onBuild(recovered.ready);
                     dialog.close('built');return;
                   }catch(error){
-                    if(recovered.ready.network||recovered.ready.metal)throw error;
+                    if(recovered.ready.network||recovered.ready.metal||recovered.ready.revit)throw error;
                     recovered.reason='Check the drawing before building. '+error.message;
                   }
                 }

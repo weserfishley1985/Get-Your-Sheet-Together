@@ -1,5 +1,6 @@
 // This path accepts only displayed sheets. No model attachments, project
 // identifiers, saved geometry, file hashes or network services are consulted.
+import {analyzeRevit} from './revit-project.mjs';
 import {isPlannerReport} from './report.mjs';
 import {readWallFinishes} from './auto-finishes.mjs';
 import {recognizePlan} from './plan-recognition.mjs';
@@ -50,6 +51,10 @@ function checkOpenings(shell,candidates,issues){
 
 export async function analyzeBlueprint(doc,filename,{signal,onProgress}={}){
   function step(msg){signal?.throwIfAborted();onProgress?.(msg);}
+  if(doc.pages[0]?.revit){
+    step('Validating native roof surfaces and hosted openings…');
+    return analyzeRevit(doc.pages[0].revit,filename);
+  }
   step('Reading dimensions and elevation labels…');
   if(doc.pages.some(page=>isPlannerReport(page.lines||[])))
     throw Error('Select the original blueprint set. Use Open project or plans for a planner report.');
