@@ -245,7 +245,7 @@ export function showWallCutSheets({state,layout,showDialog,wallId,offsetFeet}) {
   const safeName=value=>String(value).normalize('NFKC').replace(/[^\p{L}\p{N}_-]+/gu,'-').slice(0,70).replace(/^-+|-+$/g,'')||'wall';
   const packet=()=>row.panels.slice(Number(batch.value)*batchSize,(Number(batch.value)+1)*batchSize);
   function currentName(panels){
-    return safeName(state.quote?.projectName||'Get-Your-Sheet-Together')+'-'+safeName(row.name)+'-strips-'+panels[0].stripNumber+'-'+panels.at(-1).stripNumber;
+    return safeName(state.quote?.projectName||'Taylor-Panel-Lab')+'-'+safeName(row.name)+'-strips-'+panels[0].stripNumber+'-'+panels.at(-1).stripNumber;
   }
   function downloadCsv(panels){
     if(!panels.length)return;

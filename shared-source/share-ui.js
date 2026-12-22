@@ -38,7 +38,7 @@ async function sharedReader() {
 const sharedProject = JSON.parse(new TextDecoder().decode(await readShared('project')));
 const validated=use('project').parseProject(sharedProject);
 const title=validated.quote.projectName || 'Roof project';
-document.title=title+' | Get Your Sheet Together';
+document.title=title+' | Taylor Panel Lab';
 el('shareName').textContent=title;
 let pdfBytes;
 async function getPlanBytes(){return pdfBytes || (pdfBytes=await readShared('plans'));}
@@ -49,7 +49,7 @@ function refreshShareContext(state){
   const onOriginal=Boolean(reportSheetsFor(state));
   const name=state.quote.projectName||'Roof project';
   if(el('shareName').textContent!==name)el('shareName').textContent=name;
-  document.title=name+' | Get Your Sheet Together';
+  document.title=name+' | Taylor Panel Lab';
   el('shareSheets').hidden=el('shareCopy').hidden=!onOriginal;
   el('quickPDF').title=onOriginal?'Save the model, cut lists and original blueprints':'Save the current model and cut lists';
   el('pdfHelp').textContent='Full project PDFs include an editable model and cut lists.'+(onOriginal?' The original blueprints are included.':'');

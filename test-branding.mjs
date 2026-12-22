@@ -5,7 +5,7 @@ import {REPORT_APP,REPORT_TAGLINE} from './dist/report.mjs';
 const read=file=>readFileSync(new URL(file,import.meta.url),'utf8');
 const building=readFileSync(new URL('assets/building.png',import.meta.url));
 assert.equal(building.subarray(1,4).toString(),'PNG');
-assert.equal(REPORT_APP,'Get Your Sheet Together');
+assert.equal(REPORT_APP,'Taylor Panel Lab');
 assert.equal(REPORT_TAGLINE,'Plan your entire metal exterior in one place');
 for(const [file,count] of [['dist/index.html',1],['index.html',1],['share/index.html',3]]){
   const html=read(file);
@@ -32,6 +32,15 @@ for(const [file,count] of [['dist/index.html',1],['index.html',1],['share/index.
   // Supplier URLs and catalog part numbers stay intact.
   assert.equal(/\btaylor[\s_-]+metal\b/i.test(html),false,file);
 }
-assert.ok(read('index.html').includes("a.download='Get-Your-Sheet-Together.html'"));
+assert.ok(read('index.html').includes("a.download='Taylor-Panel-Lab.html'"));
 assert.ok(read('shared-source/share-ui.js').includes(" | "+REPORT_APP));
+for (const path of ['maps-test.html','panel-test.html','tests/planner-startup.html','woodcrafters-24076/index.html']) {
+  assert.ok(read(path).includes(REPORT_APP),path);
+}
+for(const path of ['index.html','share/index.html','woodcrafters-24076/index.html']){
+  const html=read(path);
+  assert.ok(html.includes('Taylor-Panel-Lab-panel-cuts.csv'),path);
+  assert.ok(html.includes('Taylor-Panel-Lab-roof-plan.svg'),path);
+  assert.ok(html.includes('https://weserfishley1985.github.io/Get-Your-Sheet-Together/?google-test=1'),path);
+}
 console.log('Planner, download, shared viewer and report branding passed.');

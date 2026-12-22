@@ -1,5 +1,11 @@
 # Release record
 
+## Taylor Panel Lab
+
+R1 presentation change requested by the owner. The new name appears on the planner, shared project pages, new reports, cut sheets, exported plans and default download names. The logo, slogan, project format, calculations and published URLs stay the same. The public Woodcrafters viewer retains its embedded model and previously published PDF. Older downloaded files keep their existing text.
+
+Local checks passed on desktop and phone layouts, including a shared project, the public viewer, the planner download, CSV, SVG and a 14-page PDF with an editable model. All 43 automated checks passed against the packaged modules, including earlier report recognition and wall cut sheets. Rebuilding the shared viewer reproduced the tested page. Restore the previous branding by reverting this change to the files at `29fe11a2b9e6`.
+
 ## Measured openings, curved walls and 3D drawing networks
 
 R3 geometry and takeoff release. Select native files with **Build from plans**. The reader runs in the browser. Projects remain v16. No change to saved shared models, map providers, rates, or files required for older links.

@@ -1,4 +1,4 @@
-Native drawing readers for Get Your Sheet Together
+Native drawing readers for Taylor Panel Lab
 
 acad.mjs
 @node-projects/acad-ts 3.10.0 (distributed index-min.js, renamed)

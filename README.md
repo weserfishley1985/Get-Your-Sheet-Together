@@ -1,4 +1,4 @@
-# Get Your Sheet Together
+# Taylor Panel Lab
 
 Plan your entire metal exterior in one place
 
@@ -186,7 +186,7 @@ Serve `dist/` from an HTTP server for local browser testing. Direct `file:` load
 
 ## GitHub Pages
 
-GitHub Pages publishes the root of the main branch of [Get Your Sheet Together](https://github.com/weserfishley1985/Get-Your-Sheet-Together). Edit the modules in `dist/`, `reports/` and `shared-source/`, then run `node build-standalone.mjs` from this repository's root. Commit both generated pages with the sources. Preserve `.nojekyll` and all existing files under `share/`. The earlier planner and viewer URLs are maintained as aliases in the original repository. Keep those routes in place. The shared project's key belongs only in the link fragment, never in the repository.
+GitHub Pages publishes the root of the main branch of [Taylor Panel Lab](https://github.com/weserfishley1985/Get-Your-Sheet-Together). Edit the modules in `dist/`, `reports/` and `shared-source/`, then run `node build-standalone.mjs` from this repository's root. Commit both generated pages with the sources. Preserve `.nojekyll` and all existing files under `share/`. The earlier planner and viewer URLs are maintained as aliases in the original repository. Keep those routes in place. The shared project's key belongs only in the link fragment, never in the repository.
 
 ## License
 

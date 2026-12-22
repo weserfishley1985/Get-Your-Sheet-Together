@@ -2,7 +2,7 @@ import {PRICING_ITEMS} from './project.mjs';
 import {roofTrimLayout} from './roof-trim.mjs';
 import {getPanelProfile,selectedPan} from './panel-catalog.mjs';
 import {wallPanelLayout} from './wall-panels.mjs';
-export const REPORT_APP='Get Your Sheet Together';
+export const REPORT_APP='Taylor Panel Lab';
 export const REPORT_TAGLINE='Plan your entire metal exterior in one place';
 
 // Scale the same building that appears in the header to print resolution.

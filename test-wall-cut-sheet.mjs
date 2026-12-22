@@ -19,7 +19,7 @@ const html=printCutSheets(state,layout,row,row.panels,stamp);
 assert.equal(html.split(stamp).length,2,'The packet should reuse one embedded image');
 assert.match(html,/<thead><tr><td><div class="report-head"><img class="report-logo"/);
 assert.ok(!printCutSheets(state,layout,row,row.panels,'https://example.org/logo.png').includes('example.org'));
-assert.ok(html.includes('Get Your Sheet Together'));
+assert.ok(html.includes('Taylor Panel Lab'));
 assert.ok(html.includes('Plan your entire metal exterior in one place'));
 assert.ok(html.includes('East &lt;b&gt;wall&lt;/b&gt;'));
 assert.ok(!html.includes('<img src=x>'));

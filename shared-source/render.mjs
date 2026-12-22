@@ -6,7 +6,7 @@ const read=file=>readFileSync(new URL(file,import.meta.url),'utf8');
 // state, encrypted content loader and controls differ on the share page.
 export function sharedPage(src){
 function sub(a,b){ const next=src.replace(a,()=>b); assert.notEqual(next===src,true,String(a).slice(0,100));src=next; }
-sub('<title>Get Your Sheet Together</title>','<title>Shared project | Get Your Sheet Together</title><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow,noarchive,nosnippet">');
+sub('<title>Taylor Panel Lab</title>','<title>Shared project | Taylor Panel Lab</title><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow,noarchive,nosnippet">');
 const brand=src.match(/<div class="brand">.*?<\/div><\/div>/)?.[0];
 assert.ok(brand);
 sub(/<div class="preview-files">[\s\S]*?<\/div><\/header>/,'</header>');

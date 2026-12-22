@@ -13,7 +13,7 @@ const state=buildPlanProject(base,{width:30,depth:18,wallHeight:10,pitch:2,roof:
 const summary=summarize(state.faces,state.origin,state.settings);
 const r=summary.count,w=wallPanelLayout(state).count;
 const quote=buildReportHtml({state,summary,edgeTotals:{},cutGroups:[],reportType:'quote'});
-assert.ok(quote.includes('Get Your Sheet Together<small>Plan your entire metal exterior in one place</small>'));
+assert.ok(quote.includes('Taylor Panel Lab<small>Plan your entire metal exterior in one place</small>'));
 const stamp='data:image/png;base64,iVBORw0KGgo=';
 for(const reportType of ['quote','material','views','panels','full']){
  const html=buildReportHtml({state,summary,edgeTotals:{},cutGroups:[],reportType,logo:stamp});
@@ -23,7 +23,7 @@ for(const reportType of ['quote','material','views','panels','full']){
 }
 const line=(text,x=40,y=33)=>({text,x,y});
 const cover={width:612,height:792,annotations:[],lines:[
-  line('Get Your Sheet Together',40,23),line('PROJECT REPORT',490,23),line('Plan your entire metal exterior in one place',40,36),
+  line('Taylor Panel Lab',40,23),line('PROJECT REPORT',490,23),line('Plan your entire metal exterior in one place',40,36),
   line('Sample',40,76),line('January 1, 2026',495,103),
   line('TOTAL PANELS',56,422),line('ROOF & CANOPIES',233,422),line('WALL SIDING',410,422),
   line(String(r+w),56,451),line(String(r),233,451),line(String(w),410,451)
@@ -32,7 +32,9 @@ const pages=[cover];
 const doc={pages,modelAttachment:async()=>new TextEncoder().encode(JSON.stringify(state))};
 assert.equal((await readReportModel(doc)).project.faces.length,1);
 const legacy={...cover,lines:[line('Older masthead'),line('PROJECT REPORT',490),...cover.lines.slice(3)]};
-for(const page of [cover,legacy]){
+const previous={...cover,lines:[line('Get Your Sheet Together',40,23),...cover.lines.slice(1)]};
+assert.equal((await readReportModel({...doc,pages:[previous]})).project.faces.length,1);
+for(const page of [cover,previous,legacy]){
   await assert.rejects(analyzeBlueprint({pages:[page]},'report.pdf'),/Select the original blueprint/);
 }
 const alternateHeader={...cover,lines:[cover.lines[0],cover.lines[2],cover.lines[1]]};
