@@ -2426,6 +2426,7 @@ function createAerialTiles(L,options){
 return {createAerialTiles};
 };
 factories["app"]=function(){
+const {canSetSouthDepth,setSouthDepth}=use("metal-building");
 const {setupMaterialZones}=use("material-zones");
 const {setupPricing}=use("pricing-controls");
 const {tuneRoof}=use("outline-tuner");
@@ -2871,7 +2872,7 @@ function render(){
    const [summary,warning,measurements]=ref.notes;
    const n=state.wallFinishes?.length||0;
    const materials=n?'<span>Masonry excluded on '+n+' wall section'+(n===1?'':'s')+'</span>':'';
-   const fit=ref.notes.find(s=>s.includes('wall sections fitted ·'));
+   const fit=ref.notes.find(s=>s.includes('wall sections fitted ·')||s.startsWith('Canopies · '));
    result.innerHTML='<strong>'+esc(summary)+'</strong><span>'+esc(measurements||'')+'</span>'+(fit?'<span>'+esc(fit)+'</span>':'')+materials+esc(warning||'')+'<span>Review drawing references →</span>';
   }
  }
@@ -3272,6 +3273,36 @@ function positionImportResult(){
  else $('.right .metrics').before(autoBuildResult);
 }
 positionImportResult();phoneWidth.addEventListener('change',positionImportResult);
+function depthEditor(part){
+ const south=part.planSource.southProjection;
+ if(!south||!canSetSouthDepth(state,part))return '';
+ const label=south.confirmed?'Update supplier depth':'Enter supplier depth';
+ const value=south.confirmed?'Current supplier depth':'Estimated depth';
+ return '<details class="sp-review"><summary>'+label+'</summary>'+
+   '<p>'+value+' · '+feet(south.depth)+'. Use the horizontal distance from the south wall to the outside roof edge. The ridge stays fixed.</p>'+
+   '<form class="sp-form" method="dialog"><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">'+
+   '<label>Feet<input type="number" name="depthFeet" min="0" step="1" required inputmode="numeric"></label>'+
+   '<label>Inches<input type="number" name="depthInches" min="0" max="11.9999" step="0.0001" value="0" required inputmode="decimal"></label></div>'+
+   '<p role="alert" hidden></p><button class="full primary" type="submit">Apply supplier depth</button></form></details>';
+}
+function hookDepthForm(form,part){
+ form.onsubmit=event=>{
+  event.preventDefault();
+  const depth=form.elements.depthFeet.valueAsNumber+form.elements.depthInches.valueAsNumber/12;
+  try{
+   const next=setSouthDepth(state,part.id,depth);
+   checkpoint();
+   state=next;
+   $('#dialog').close();
+   render();updateEditor();
+   toast('South projection updated. Check the revised cut list. Undo restores the last depth.');
+  }catch(error){
+   const message=form.querySelector('[role="alert"]');
+   message.hidden=false;
+   message.textContent=error.message;
+  }
+ };
+}
 drawingReferences.onclick = () => {
  const parts = (state.building?.parts || []).filter(part => part.planSource);
  if (!parts.length) return toast('Import a plan to see its sheet references.');
@@ -3291,7 +3322,7 @@ drawingReferences.onclick = () => {
   }).join('');
   const list=notes=>'<ul>'+notes.map(note=>'<li>'+esc(note)+'</li>').join('')+'</ul>';
   const index=ref.notes.findIndex(note=>note.startsWith('Overhangs at import'));
-  return '<h3>'+esc(part.name)+'</h3><p>'+esc(ref.file)+'</p>'+
+  return '<h3>'+esc(part.name)+'</h3><p>'+esc(ref.file)+'</p>'+depthEditor(part)+
    (inferred.length?'<details open><summary>Check '+inferred.length+' inferred opening heights</summary><ul>'+inferred.join('')+'</ul></details>':'')+
    (scheduled.length?'<details open><summary>'+scheduled.length+' opening heights from the schedule at import</summary><ul>'+scheduled.join('')+'</ul></details>':'')+
    list(index<0?ref.notes:ref.notes.slice(0,index))+
@@ -3300,6 +3331,8 @@ drawingReferences.onclick = () => {
  }).join('');
  showDialog('Drawing references','<button id="checkFinishes" class="full">Review wall finishes</button>'+html);
  $('#checkFinishes').onclick=reviewWallFinishes;
+ const linked=parts.filter(p=>canSetSouthDepth(state,p));
+ document.querySelectorAll('#dialogContent .sp-form').forEach((form,i)=>hookDepthForm(form,linked[i]));
 };
 
 // The hosted bundle includes the local PDF writer. Keep print available independently.
@@ -3412,6 +3445,1054 @@ if(!$('#shareBar'))setupGoogleTest({
 
 return {};
 };
+factories["metal-dimensions"]=function(){
+// Dimension chains for stepped metal roofs and two levels of entry cover.
+// Page coordinates are PDF points. Distances passed to the modeller are feet.
+const near=(a,b,t=.01)=>Math.abs(a-b)<=t;
+const one=values=>values.length===1?values[0]:null;
+const centre=l=>l.axis==='y'?l.y-(l.right-l.x)/2:(l.x+l.right)/2;
+const row=l=>l.axis==='y'?l.x:l.y;
+const exact=d=>d.n>0&&!/±|\+\/-/.test(d.text);
+function label(n){
+ const ticks=Math.round(n*12*16),ft=Math.floor(ticks/192),rest=ticks%192;
+ return ft+"'"+(rest?'-'+(rest/16)+'"':'');
+}
+function sheet(p){
+ const number=p.lines.find(l=>l.x>p.width*.88&&l.y>p.height*.85&&/^[A-Z]\d+(?:\.\d+)+$/i.test(l.text));
+ return number?number.text+' (sheet '+p.number+')':'Sheet '+p.number;
+}
+// Read a chain from a named datum in either direction. A segment is accepted
+// only if its printed midpoint agrees with the sum of the preceding segments.
+// Adjacent dimensions must be on the same baseline and close the full span.
+function spans(dims,axis,origin,direction,scale,total,accept){
+ const bands=[];
+ for(const d of dims){
+  if(!exact(d)||d.axis!==axis||!accept(d)||d.n>=total)continue;
+  const start=direction*(centre(d)-origin)/scale-d.n/2;
+  if(start*scale<-.65||(start+d.n-total)*scale>.65)continue;
+  let band=bands.find(b=>near(b.at,row(d),.5));
+  if(!band){band={at:row(d),list:[]};bands.push(band);}
+  band.list.push({start,n:d.n});
+ }
+ const out=[];
+ for(const {list} of bands){
+  let at=0;
+  const run=[];
+  for(const d of list.sort((a,b)=>a.start-b.start)){
+   if(!near(at,d.start,.65/scale)){run.length=0;break;}
+   run.push({start:at,length:d.n});at+=d.n;
+  }
+  if(run.length>1&&near(at,total,.001))out.push(run);
+ }
+ return out;
+}
+function checkedLine(shape,d,axis,start,finish,band=.65){
+ const {x,y,scale}=shape.frame,base=axis==='x'?x:y,offset=axis==='x'?y:x;
+ const at=row(d),lines=axis==='x'?shape.rows:shape.cols;
+ // The text baseline sits just inside the dimension line. Permit the short
+ // line overruns beyond the ticks but not a longer grid or an overall string.
+ return lines.some(l=>{
+  const lo=base+l.lo*scale,hi=base+l.hi*scale;
+  return near(offset+l.at*scale,at,d.height*band)&&lo<=start+.5&&hi>=finish-.5&&
+   start-lo<d.height*1.5&&hi-finish<d.height*1.5;
+ });
+}
+function southDimensions(roof,dims,shape,shop,depth,edge){
+ const {x,y,scale}=shape.frame,wall=y+depth*scale,end=y+edge.at*scale;
+ const stations=spans(dims,'x',x,1,scale,shop,d=>d.y>end).filter(run=>run.length===3&&
+  near(run[1].start,edge.lo,.08)&&near(run[1].start+run[1].length,edge.hi,.08));
+ const chain=one(stations);
+ if(!chain)return null;
+ const [left,middle,right]=chain;
+ const drawn=edge.at-depth;
+ const aligned=(d,band=.65)=>d.axis==='y'&&(d.x<x||d.x>x+shop*scale)&&
+   near(centre(d),(wall+end)/2,.65)&&checkedLine(shape,d,'y',wall,end,band);
+ const delegated=roof.lines.some(l=>/^(?:PER |BY |SEE )?(?:PEMB|MANUFACTURER|MFR|SUPPLIER)\b/i.test(l.text)&&aligned(l,1.45));
+ const labels=dims.filter(d=>exact(d)&&aligned(d));
+ const value=one([...new Set(labels.map(l=>l.n))]);
+ const conflict=labels.length&&(!value||!near(value,drawn,.08)||delegated);
+ const printed=!delegated&&!conflict&&value;
+ const status=conflict?'conflict':delegated?'manufacturer':printed?'printed':'estimated';
+ const projection={x:left.length,length:middle.length,depth:printed||Math.round(drawn*12)/12,status};
+ const note=sheet(roof)+' · South projection '+label(middle.length)+' wide, '+label(left.length)+
+   ' from the west end and '+label(right.length)+' from the east end.';
+ const reason=conflict?'Conflicting dimensions. Verify depth before ordering.':
+   delegated?'The roof plan defers depth to the metal building manufacturer.':'No matching depth dimension. Verify before ordering.';
+ return {projection,notes:[note,printed?'South projection depth '+label(printed)+' dimensioned on '+sheet(roof)+'.':
+  'South projection depth about '+label(projection.depth)+' from the outline only. '+reason]};
+}
+
+// On a reflected ceiling sheet the plan may share a page with unrelated
+// details. Use the scale by the plan title, not a scale from a detail.
+function planView(page){
+ const title=page.lines.find(l=>/^(?:FIRST|SECOND|1ST|2ND|GROUND|UPPER|LOWER)(?: FLOOR| LEVEL)? REFLECTED CEILING PLAN$/i.test(l.text));
+ if(!title||!page.lines.some(l=>/\bCANOPY\b/i.test(l.text)))return null;
+ const scale=one(page.lines.filter(l=>l.x>=title.x-title.height&&l.x<=title.right+title.height&&l.y>title.y&&
+  l.y<=title.y+title.height*2.5).map(l=>l.text.replace(/[\s\\]/g,'').match(/^(\d+)\/(\d+)"=1'(?:-0")?$/)).filter(Boolean));
+ if(!scale)return null;
+ const k=72*Number(scale[1])/Number(scale[2]);
+ if(!Number.isFinite(k)||k<1||k>72)return null;
+ return {scale:k,upper:/^(SECOND|2ND|UPPER)/i.test(title.text)};
+}
+// Register the northeast corner from two orthogonal outside strings.
+// Each projection depth must occur on both axes. Intervening detail text,
+// interior partitions and the rest of the building cannot set the depth.
+function ceilingFrame(dims,k,officeDepth,width){
+ const H=dims.filter(d=>d.axis==='x'&&exact(d));
+ const V=dims.filter(d=>d.axis==='y'&&exact(d));
+ const frames=[];
+ for(const full of V.filter(v=>near(v.n,officeDepth)).slice(0,8)){
+  const y=centre(full)-officeDepth*k/2;
+  const outside=one(V.filter(v=>near(v.x,full.x,.5)&&near(centre(v)+v.n*k/2,y,.65)));
+  if(!outside)continue;
+  for(const ex of H.filter(h=>near(h.n,outside.n)&&h.y<y-h.n*k&&centre(h)<full.x)){
+   const x=centre(ex)-ex.n*k/2;
+   const span=one(H.filter(h=>near(h.y,ex.y,.5)&&near(centre(h)+h.n*k/2,x,.65)&&h.n<width));
+   if(!span||x>=full.x||x<=0)continue;
+   const north=spans(dims,'x',x,-1,k,span.n,l=>l.y>ex.y&&l.y<y);
+   const east=[];
+   for(const partial of V.filter(v=>v.x>x&&v.x<full.x&&v.n<officeDepth&&near(centre(v)-v.n*k/2,y,.65)).slice(0,16)){
+    const parts=spans(dims,'y',y,1,k,partial.n,l=>l.x>x&&l.x<partial.x);
+    east.push(...parts);
+   }
+   if(north.length||east.length)frames.push({north,east,depth:ex.n});
+  }
+ }
+ return one(frames);
+}
+function resolveCanopies(pages,dimensions,roof,upper,traces,width,shop,officeDepth){
+ const views=[];
+ for(const page of pages){
+  if(page.lines.length>6000)continue;
+  const view=planView(page);
+  if(!view)continue;
+  const dims=dimensions(page);
+  if(dims.length>500)continue;
+  const frame=ceilingFrame(dims,view.scale,officeDepth,width-shop);
+  if(frame)views.push({...frame,upper:view.upper,page});
+ }
+ const high=one(views.filter(v=>v.upper));
+ const agrees=high&&near(high.depth,upper.depth)&&
+  high.north.some(run=>near(run[0].length,upper.north))&&high.east.some(run=>near(run[0].length,upper.east));
+ const origin=sheet(roof)+(agrees?' and '+sheet(high.page):'');
+ const notes=[origin+' · Upper L canopy projects '+label(upper.depth)+' on both sides. Outside runs '+
+  label(upper.north+upper.depth)+' north and '+label(upper.east+upper.depth)+' east, including the corner.'];
+ if(high&&!agrees)notes.push('Upper canopy dimensions disagree between sheets. Check the roof plan.');
+ const low=one(views.filter(v=>!v.upper));
+ const decks=traces.map(trace=>{
+  const north=trace.side==='North';
+  const found=[];
+  if(low&&near(low.depth,trace.depth,.08)){
+   for(const chain of north?low.north:low.east)for(const {length,start} of chain){
+    const station=north?width-start-length:start;
+    if(near(length,trace.length,.08)&&near(station,trace.start,.08))found.push({station,length,start});
+   }
+  }
+  const dim=one(found);
+  if(!dim){
+   notes.push(trace.side+' lower canopy approximately '+label(trace.length)+' by '+label(trace.depth)+
+    '. No matching ceiling dimension chain. Verify the outline.');
+   return {...trace,dimensioned:false};
+  }
+  notes.push(sheet(low.page)+' · '+trace.side+' lower canopy '+label(dim.length)+' by '+label(low.depth)+
+    ', starting '+label(dim.start)+(north?' west':' south')+' of the northeast corner.');
+  return {...trace,start:dim.station,length:dim.length,depth:low.depth,dimensioned:true,sheet:low.page.number};
+ });
+ return {decks,notes,upperSheet:agrees?high.page.number:null};
+}
+
+return {southDimensions,resolveCanopies};
+};
+factories["metal-envelope"]=function(){
+const {southDimensions,resolveCanopies}=use("metal-dimensions");
+// Orthogonal two-bay buildings with a common ridge and a stepped return.
+// Work in drawing points until the scale, dimension chains and CAD outline agree.
+const near=(a,b,t=.08)=>Math.abs(a-b)<=t;
+const unique=a=>[...new Set(a)];
+const inch=x=>Math.round(x*12)/12;
+const word=s=>s.toUpperCase().replace(/[\s.]+/g,' ').trim();
+const has=(p,re)=>p.lines.some(l=>re.test(word(l.text)));
+function distance(s){
+ const m=s.trim().replace(/[′’]/g,"'").replace(/[″”]/g,'"')
+   .match(/^(\d{1,4})\s*'\s*(?:-?\s*(\d{1,2})(?:\s+(\d+)\/(\d+))?\s*")?\s*(?:±|\+\/-)?$/);
+ if(!m||m[2]>=12||m[3]&&!(+m[4]>+m[3]))return null;
+ return +m[1]+(Number(m[2]||0)+(m[3]?+m[3]/+m[4]:0))/12;
+}
+function dimensions(page){
+ return page.lines.map(l=>({...l,n:distance(l.text)})).filter(l=>l.n!=null);
+}
+function planScale(page){
+ const samples=page.lines.map(l=>l.text.replace(/[\\\s]/g,'').match(/^(\d+)\/(\d+)"=1'(?:-0")?$/))
+  .filter(Boolean).map(m=>72*+m[1]/+m[2]).filter(n=>n>0&&Number.isFinite(n));
+ return unique(samples).length===1?samples[0]:null;
+}
+// Find the overall dimension and two subdimensions repeated opposite each other
+// on both sheets. An isolated similar number in notes does not fix a wall.
+function chain(axis,roof,floor){
+ const key=axis==='x'?'y':'x';
+ const repeated=a=>{
+  const group=new Map();
+  for(const d of a)if(d.axis===axis&&d.n>0){
+   const obj=group.get(d.n)||[Infinity,-Infinity];
+   obj[0]=Math.min(obj[0],d[key]);obj[1]=Math.max(obj[1],d[key]);group.set(d.n,obj);
+  }
+  return [...group].filter(([,p])=>p[1]-p[0]>20).map(([n])=>n);
+ };
+ const printed=new Set(repeated(floor));
+ const common=repeated(roof).filter(n=>printed.has(n)).sort((a,b)=>b-a);
+ if(common.length!==3||!near(common[0],common[1]+common[2],.01))return null;
+ return common;
+}
+function levels(p,pattern){
+ const dims=dimensions(p).filter(d=>d.axis==='x');
+ if(dims.length>1500)return [];
+ const found=[];
+ for(const l of p.lines)if(pattern.test(word(l.text))){
+  const candidates=dims.filter(d=>d.y<l.y-l.height*.5&&d.y>l.y-l.height*2.1&&
+   Math.min(Math.abs(d.x-l.x),Math.abs(d.right-l.right))<l.height*1.8);
+  if(candidates.length===1)found.push(candidates[0]);
+ }
+ return found;
+}
+function orthogonal(paths){
+ const h=[],v=[];
+ for(const path of paths)for(let i=1;i<path.length;i++){
+  const a=path[i-1],b=path[i];
+  if(near(a.y,b.y,.025)&&Math.abs(a.x-b.x)>.1)h.push({lo:Math.min(a.x,b.x),hi:Math.max(a.x,b.x),at:a.y});
+  else if(near(a.x,b.x,.025)&&Math.abs(a.y-b.y)>.1)v.push({lo:Math.min(a.y,b.y),hi:Math.max(a.y,b.y),at:a.x});
+ }
+ return {h,v};
+}
+const edge=(lines,at,lo,hi)=>lines.some(l=>near(l.at,at)&&near(l.lo,lo)&&near(l.hi,hi));
+function footprint(paths,scale,width,depth,shop,officeDepth){
+ const {h,v}=orthogonal(paths);
+ const west=v.filter(l=>near((l.hi-l.lo)/scale,depth));
+ if(west.length>50)return null;
+ for(const side of west){
+  const x=side.at,y=side.lo;
+  const transform=(lines,origin,other)=>lines.map(l=>({lo:(l.lo-origin)/scale,hi:(l.hi-origin)/scale,at:(l.at-other)/scale}));
+  const rows=transform(h,x,y), cols=transform(v,y,x);
+  if(!edge(rows,0,0,shop)||!edge(rows,0,shop,width)||!edge(cols,width,0,officeDepth)||
+     !edge(rows,officeDepth,shop,width))continue;
+  return {rows,cols,frame:{x,y,scale}};
+ }
+ return null;
+}
+
+function southExtension(shape,shop,depth,dims,roof){
+ const {rows,cols}=shape;
+ if(edge(rows,depth,0,shop))return null;
+ const possible=rows.filter(l=>l.at>depth+.5&&l.lo>.1&&l.hi<shop-.1&&l.hi-l.lo>1);
+ for(const l of possible.slice(0,60)){
+  if(!edge(rows,depth,0,l.lo)||!edge(rows,depth,l.hi,shop)||
+     !edge(cols,l.lo,depth,l.at)||!edge(cols,l.hi,depth,l.at))continue;
+  const measured=southDimensions(roof,dims,shape,shop,depth,l);
+  if(measured)return measured;
+ }
+ return false;
+}
+function cornerCanopy(shape,width,shop,officeDepth,dims){
+ const {rows,cols,frame}=shape;
+ // A depth label has to span the wall and the fascia, not just match
+ // a number occurring elsewhere on the roof plan.
+ function printed(axis,start,end){
+  const horizontal=axis==='x';
+  const anchor=horizontal?frame.x:frame.y;
+  const matches=dims.filter(d=>d.axis===axis&&!/±|\+\/-/.test(d.text)&&
+   (horizontal?d.y<frame.y:d.x>frame.x+width*frame.scale)&&
+   near(d.n,end-start,.055)&&near(horizontal?(d.x+d.right)/2:d.y-(d.right-d.x)/2,
+     anchor+(start+end)/2*frame.scale,.65));
+  const values=unique(matches.map(m=>m.n));
+  return values.length===1?values[0]:null;
+ }
+ // A complete outside L has two square returns to the wall. Ignore the
+ // shorter inner flashing path and verify both projections in the dimensions.
+ for(const l of rows.filter(l=>l.at<-.1&&l.lo>shop&&l.lo<width&&l.hi>width).slice(0,50)){
+  const depth=printed('y',l.at,0),north=printed('x',l.lo,width);
+  if(!depth||!north||!near(depth,l.hi-width)||!near(printed('x',width,l.hi)??-1,depth)||
+      !edge(cols,l.lo,l.at,0))continue;
+  const run=cols.find(v=>near(v.at,l.hi)&&near(v.lo,l.at)&&v.hi>0&&v.hi<officeDepth);
+  if(!run||!edge(rows,run.hi,width,l.hi))continue;
+  const east=printed('y',0,run.hi);
+  if(east)return {north,east,depth};
+ }
+ return null;
+}
+// The decks below the corner roof are represented by dashed open rectangles.
+// Accumulate only collinear dashes bounded by the two ends of a fascia.
+function deckTraces(shape,upper,width){
+ const {rows,cols}=shape;
+ const traces=[];
+ for(const north of [true,false]){
+  const base=north?0:width, start=north?width-upper.north:0,end=north?width:upper.east;
+  const groups=new Map();
+  for(const l of north?rows:cols){
+   const depth=(l.at-base)*(north?-1:1);
+   if(depth<.5||depth>upper.depth||l.lo<start-.02||l.hi>end+.02)continue;
+   const key=inch(depth);if(!groups.has(key))groups.set(key,[]);
+   groups.get(key).push(l);
+  }
+  for(const [depth,segments] of groups){
+   if(segments.length<3)continue;
+   segments.sort((a,b)=>a.lo-b.lo);
+   let connected=true;
+   for(let i=1;i<segments.length;i++){
+    const gap=segments[i].lo-segments[i-1].hi;
+    if(gap<=0||gap>segments[i].hi-segments[i].lo)connected=false;
+   }
+   if(!connected)continue;
+   const lo=segments[0].lo,hi=segments.at(-1).hi;
+   const ends=north?cols:rows;
+   if(![lo,hi].every(d=>ends.some(l=>near(l.at,d)&&(north?near(l.lo,-depth):near(l.hi,width+depth)))))continue;
+   traces.push({side:north?'North':'East',start:inch(lo),length:inch(hi-lo),depth});
+  }
+ }
+ return traces;
+}
+// Stacked fractions may appear as a raised numerator and a separate "4:12".
+// Only a paired value in a deck drain detail is used for these canopy planes.
+function deckDrain(pages){
+ const values=[];
+ for(const p of pages)if(has(p,/METAL DECK/)&&has(p,/CANOPY/)){
+  const nums=p.lines.filter(l=>/^\d+$/.test(l.text));
+  for(const l of p.lines){
+   const m=l.text.match(/^(\d+)(?:\/(\d+))?\s*[:/]\s*12\s+PITCH TO DRAIN/i);
+   if(!m)continue;
+   const num=nums.find(a=>near(a.right,l.x,l.height*.25)&&l.y>a.y+l.height*.2&&l.y<a.y+l.height);
+   const pitch=m[2]?+m[1]/+m[2]:num?Number(num.text)/+m[1]:Number(m[1]);
+   if(pitch>0&&pitch<=1)values.push(pitch);
+  }
+ }
+ return unique(values).length===1?values[0]:null;
+}
+// Match two soffit levels at the SAME X in the enlarged elevation. Their
+// separation establishes the local scale (the general elevations differ).
+function canopySection(h,marks,upper,lower){
+ const bottoms=unique(marks.map(l=>l.n)).sort((a,b)=>a-b);
+ if(bottoms.length!==2||marks.length>100)return null;
+ const [low,high]=bottoms;
+ for(const a of marks.filter(l=>l.n===low)){
+  const b=marks.find(l=>l.n===high&&near(a.x,l.x,a.height));
+  if(!b)continue;
+  const scale=(a.y-b.y)/(high-low);
+  if(scale<=0)continue;
+  function thickness(label,length){
+   const lines=h.filter(l=>near((l.hi-l.lo)/scale,length)&&
+    l.at>=label.y-3*scale&&l.at<=label.y+label.height);
+   if(lines.length>100)return null;
+   for(const l of lines)if(near(l.at,label.y+label.height*.36,label.height*.34)){
+    const top=lines.filter(m=>near(l.lo,m.lo,.2)&&near(l.hi,m.hi,.2)&&m.at<l.at-.1);
+    if(top.length)return inch((l.at-Math.min(...top.map(m=>m.at)))/scale);
+   }
+   return null;
+  }
+  const t=thickness(b,upper.north+upper.depth);
+  const edges=lower.map(d=>thickness(a,d.length));
+  if(t&&edges.every(Boolean))return {low,high,t,edges};
+ }
+ return null;
+}
+function keyMark(page,re){
+ const legend=page.lines.find(l=>re.test(word(l.text)));
+ if(!legend)return null;
+ return page.lines.find(l=>/^\d+$/.test(l.text)&&near(l.y,legend.y,legend.height*.8)&&
+    l.x<legend.x&&l.x>legend.x-legend.height*4)?.text;
+}
+function inside(l,frame,x1,x2,y1,y2){
+ const x=(l.x-frame.x)/frame.scale,y=(l.y-frame.y)/frame.scale;
+ return x>x1&&x<x2&&y>y1&&y<y2;
+}
+async function readMetalEnvelope(doc){
+ if(typeof doc.paths!=='function'||!doc.pages?.length)return null;
+ const pages=doc.pages;
+ const roof=pages.find(p=>has(p,/^(OVERALL )?ROOF PLAN$/)&&has(p,/METAL ROOF/)&&has(p,/MEMBRANE ROOF/)&&has(p,/^RIDGE$/));
+ if(!roof)return null;
+ const scale=planScale(roof);
+ const floor=pages.find(p=>has(p,/^(OVERALL )?(FIRST |GROUND |1ST )?FLOOR PLAN$/)&&has(p,/^WAREHOUSE$/)&&has(p,/^OFFICE$/)&&planScale(p)===scale);
+ const elevation=pages.find(p=>has(p,/^NORTH ELEVATION$/)&&has(p,/^SOUTH ELEVATION$/)&&has(p,/^T O RIDGE$/));
+ if(!scale||!floor||!elevation||roof.lines.length>6000||elevation.lines.length>6000)return null;
+ const dims=dimensions(roof),floorDims=dimensions(floor);
+ const xs=chain('x',dims,floorDims),ys=chain('y',dims,floorDims);
+ if(!xs||!ys)return null;
+ const [width,shop]=xs,[depth,officeDepth]=ys;
+ const shape=footprint(await doc.paths(roof.number),scale,width,depth,shop,officeDepth);
+ if(!shape)return null;
+ const {frame,rows}=shape;
+ const main=l=>inside(l,frame,0,shop,0,depth),wing=l=>inside(l,frame,shop,width,0,officeDepth);
+ if(!floor.lines.some(l=>word(l.text)==='WAREHOUSE'&&main(l))||
+   !floor.lines.some(l=>word(l.text)==='OFFICE'&&wing(l)))return null;
+ const metal=keyMark(roof,/METAL ROOF/),membrane=keyMark(roof,/MEMBRANE ROOF/);
+ if(!metal||!membrane||metal===membrane||!roof.lines.some(l=>l.text===metal&&main(l))||
+      !roof.lines.some(l=>l.text===membrane&&wing(l)))return null;
+ const slopes=roof.lines.filter(l=>/^\d+(?:\.\d+)?\s*[:/]\s*12$/.test(l.text)&&(main(l)||wing(l)));
+ const pitches=unique(slopes.map(l=>parseFloat(l.text)));
+ if(pitches.length!==1||!pitches[0]||slopes.length<4)return null;
+ const pitch=pitches[0];
+ const heights=pattern=>unique(levels(elevation,pattern).map(l=>l.n));
+ const peaks=heights(/^T O RIDGE$/),parapets=heights(/^T O PARAPET$/),eaves=heights(/^EAVE$/);
+ if(peaks.length!==1||parapets.length!==1||eaves.length!==2)return null;
+ const peak=peaks[0],parapet=parapets[0];
+ if(parapet<peak||Math.max(...eaves)>=peak)return null;
+ // The roof has one through ridge. Constrain it by both eaves, an independent
+ // line on each bay, the ridge labels and slope marks on both sides.
+ const solutions=eaves.map(northEave=>({northEave,southEave:eaves.find(n=>n!==northEave),
+    ridgeY:inch((peak-northEave)*12/pitch)})).filter(({ridgeY,southEave})=>
+   ridgeY>0&&ridgeY<officeDepth&&near(peak-(depth-ridgeY)*pitch/12,southEave,.05)&&
+   edge(rows,ridgeY,0,shop)&&rows.some(l=>near(l.at,ridgeY)&&near(l.lo,shop)&&near(l.hi,width,1))&&
+   [main,wing].every(zone=>roof.lines.some(l=>zone(l)&&word(l.text)==='RIDGE'&&near(l.y,frame.y+ridgeY*scale,l.height))&&
+    [1,-1].every(sign=>slopes.some(l=>zone(l)&&sign*(l.y-frame.y-ridgeY*scale)>0))));
+ if(solutions.length!==1)return null;
+ const notes=[];
+ const cmu=unique(pages.filter(p=>has(p,/^T O CMU$/)).flatMap(p=>levels(p,/^T O CMU$/).map(l=>l.n)));
+ const base=has(elevation,/CMU BASE/)&&cmu.length===1?cmu[0]:0;
+ if(!base)notes.push('CMU base height could not be verified. Check siding at grade.');
+ const south=southExtension(shape,shop,depth,dims,roof);
+ if(south===false)return null;
+ const projection=south?.projection||null;
+ if(south)notes.push(...south.notes);
+ let upper=cornerCanopy(shape,width,shop,officeDepth,dims),lower=[];
+ if(upper){
+  const resolved=resolveCanopies(pages,dimensions,roof,upper,deckTraces(shape,upper,width),width,shop,officeDepth);
+  const traces=resolved.decks;
+  notes.push(...resolved.notes);
+  const section=canopySection(orthogonal(await doc.paths(elevation.number)).h,levels(elevation,/^B O CANOPY$/),upper,traces);
+  if(section){
+   upper={...upper,height:section.high+section.t,thickness:section.t,ceilingSheet:resolved.upperSheet};
+   const pitch=deckDrain(pages);
+   if(pitch)lower=traces.map((d,i)=>{
+    const thickness=inch(section.edges[i]-d.depth*pitch/12);
+    return {...d,height:section.low+thickness,thickness,pitch};
+   }).filter(d=>d.thickness>0);
+   const levelNote='Sheet '+elevation.number+' · Canopy undersides '+section.high+' ft upper and '+section.low+' ft lower.';
+   notes.push(levelNote+(pitch?' Lower deck pitch '+(pitch===.25?'1/4':pitch)+':12.':''));
+   notes.push('Fascia heights are estimated from elevations. Upper membrane shown level. Check framing and tapered insulation before ordering.');
+  }else upper=null;
+ }
+ if(has(elevation,/CANOPY/)&&(!upper||lower.length!==2))notes.push('Some canopy details could not be confirmed. Check all entry roofs.');
+ return {width,depth,shop,officeDepth,...solutions[0],peak,parapet,pitch,base,projection,upper,lower,frame,notes,
+  sheets:{floor:floor.number,roof:roof.number,elevation:elevation.number}};
+}
+
+return {readMetalEnvelope};
+};
+factories["metal-doors"]=function(){
+// Match nominal sizes in a commercial door schedule to installed exterior
+// openings. A room number or a width by itself is not an opening.
+const inch = value => Math.round(value * 12) / 12;
+const near = (a,b,t) => Math.abs(a-b) <= t;
+const size = /^(PR\.?|PAIR)?\s*(\d{1,2})['′]\s*-?\s*(\d\d?)["″]\s*[x×]\s*(\d{1,2})['′]\s*-?\s*(\d\d?)["″]$/i;
+function schedule(pages) {
+  const rows = new Map();
+  for(const page of pages) {
+    if(!page.lines.some(l=>/\bDOOR SCHEDULE\b/i.test(l.text)) ||
+       !page.lines.some(l=>/\b(?:NOMINAL|SIZE)\b/i.test(l.text)))continue;
+    // Group cells by their baselines. Keep the mark immediately to the left
+    // of SIZE and a positive exterior-use remark to the right on that row.
+    const lines=page.lines.filter(l=>l.axis==='x').sort((a,b)=>a.y-b.y||a.x-b.x);
+    for(let i=0;i<lines.length;) {
+      const y=lines[i].y, tolerance=lines[i].height*.35;
+      let end=i+1;
+      while(end<lines.length&&lines[end].y-y<=tolerance)end++;
+      const row=lines.slice(i,end).sort((a,b)=>a.x-b.x);
+      i=end;
+      const idx=row.findIndex(l=>size.test(l.text.trim()));
+      if(idx<1)continue;
+      const label=row[idx-1].text.trim();
+      if(!/^[A-Z]?\d{1,5}[A-Z]?\d?$/i.test(label))continue;
+      const remarks=row.slice(idx+1).map(l=>l.text).join(' ');
+      const overhead=/\b(?:OVERHEAD|SECTIONAL|ROLL[- ]?UP)\b/i.test(remarks);
+      if(!overhead&&!/\b(?:EGRESS|EXTERIOR|ENTRY)\b/i.test(remarks))continue;
+      const [,pair,w,wi,h,hi]=size.exec(row[idx].text.trim());
+      const width=(Number(w)+wi/12)*(pair?2:1),height=Number(h)+hi/12;
+      if(wi>=12||hi>=12||width<2||width>60||height<5||height>60)continue;
+      const mark=label.toUpperCase(),kind=overhead?'Garage door':'Door';
+      if(rows.has(mark))rows.set(mark,null); // Duplicate marks require review.
+      else rows.set(mark,{mark,width,height,kind,pair:!!pair,page:page.number});
+    }
+  }
+  return [...rows.values()].filter(Boolean);
+}
+
+// On a partial first-floor plan use opposing grid bubbles to find the
+// eastmost grid and recover the scale from the known office depth.
+function partialFrame(page,env) {
+  if(!page.lines.some(l=>/\b(?:FIRST|1ST|GROUND) FLOOR PLAN\b/i.test(l.text)))return;
+  const labels=page.lines.filter(l=>l.axis==='x'&&/^[A-Z0-9]$/.test(l.text));
+  if(!labels.length||labels.length>500)return;
+  const maxHeight=Math.max(...labels.map(g=>g.height));
+  const large=labels.filter(l=>l.height>=maxHeight*.8);
+  const pairs=large.filter(a=>large.some(b=>a.text===b.text&&
+    near(a.y,b.y,a.height*.25)&&b.x-a.x>page.width*.15)).sort((a,b)=>a.y-b.y);
+  if(pairs.length<2)return;
+  const scale=(pairs.at(-1).y-pairs[0].y)/env.officeDepth;
+  if(!(scale>0)||!page.lines.some(l=>{
+    const s=/(\d+)\s*\/\s*(\d+)\s*["″]\s*=\s*1['′]/.exec(l.text);
+    return s&&near(72*s[1]/s[2],scale,scale*.01);
+  }))return;
+  const grid=large.filter(a=>a.y<pairs[0].y&&large.some(b=>a.text===b.text&&
+    near(a.x,b.x,a.height*.25)&&b.y>pairs.at(-1).y)).sort((a,b)=>b.x-a.x)[0];
+  if(!grid)return;
+  return {x:(grid.x+grid.right)/2-env.width*scale,y:pairs[0].y-pairs[0].height*.38,scale};
+}
+
+function symbols(paths,frame,side,vertical,edge,sign,low,high) {
+  const along = vertical?'y':'x', across=vertical?'x':'y';
+  const position=(p,k)=>(p[k]-frame[k])/frame.scale;
+  const parallels=[],rays=[],jambs=[],witness=[];
+  for(const path of paths)for(let i=1;i<path.length;i++){
+    const a=path[i-1],b=path[i],x=position(a,along),u=position(b,along);
+    if(x<low-1||x>high+1)continue;
+    const y=sign*(position(a,across)-edge),v=sign*(position(b,across)-edge);
+    if(near(y,v,.03)&&y>=-1.5&&y<.4&&Math.abs(x-u)>2)
+      parallels.push({mid:(x+u)/2,length:Math.abs(x-u),depth:y});
+    if(!near(x,u,.03))continue;
+    const from=Math.min(y,v),to=Math.max(y,v);
+    if(from>0&&from<3&&to>8)witness.push(x);
+    if(from>=-.2&&from<.4&&to>1.4&&to<8)rays.push({x,reach:to});
+    if(from>=-1&&from<-.08&&to>=-.1&&to<.1)jambs.push(x);
+  }
+  return {side,vertical,edge,sign,low,high,parallels,rays,jambs,witness};
+}
+function trace(wall,row,station,lines,frame,shop) {
+  const {width,kind,pair}=row;
+  const {rays,jambs,parallels,witness,low,high}=wall;
+  const valid=start=>start>=low-.02&&start+width<=high+.02&&near(start+width/2,station,width/2+1);
+  if(kind==='Garage door'){
+    // The paired outline of the sectional door includes the jamb allowance.
+    // If a printed grid setback has matching extension lines, prefer it.
+    const edges=parallels.filter(p=>near(p.length,width,.3)&&valid(p.mid-width/2));
+    if(edges.length>64)return;
+    const strip=edges.find(a=>edges.some(b=>near(a.mid,b.mid,.06)&&near(a.length,b.length,.06)&&
+      Math.abs(a.depth-b.depth)>.04&&near(a.depth,b.depth,.35)));
+    if(!strip)return;
+    const start=inch(strip.mid-width/2);
+    if(!wall.vertical&&Math.abs(start-shop)<2){
+      for(const l of lines){
+        const gap=/^(\d{1,2})["″]$/.exec(l.text);
+        if(!gap||l.axis!=='x'||!near((l.x-frame.x)/frame.scale,start,6))continue;
+        const dimension=shop+gap[1]/12;
+        if(near(start,dimension,.3)&&witness.some(x=>near(x,dimension,.04))&&
+           witness.some(x=>near(x,dimension+width,.04)))return inch(dimension);
+      }
+    }
+    return start;
+  }
+  // Outward swing: require both faces of each leaf and either the opposite
+  // jamb for a single door or a facing second leaf for a pair.
+  const leaf=pair?width/2:width;
+  const strokes=rays.filter(r=>near(r.reach,leaf,.35)&&near(r.x,station,width+1));
+  if(strokes.length>64)return;
+  const hinges=strokes.filter(a=>strokes.some(b=>near(a.reach,b.reach,.05)&&
+    Math.abs(a.x-b.x)>.1&&near(a.x,b.x,.25)));
+  const positions=[];
+  for(const a of hinges){
+    if(pair){
+      if(hinges.some(b=>near(b.x-a.x,width,.055)))positions.push(inch(a.x));
+    }else for(const direction of [-1,1]){
+      if(hinges.some(b=>(b.x-a.x)*direction>.08&&near(b.x,a.x,.25))&&jambs.some(x=>near(x,a.x+direction*width,.045)))positions.push(inch(a.x+(direction<0?-width:0)));
+    }
+  }
+  const options=[...new Set(positions.filter(valid))];
+  if(options.length===1)return options[0];
+}
+// Reconcile a repeated bank of overhead doors with the dimension string.
+// Require the printed first setback, every repeated gap, and a matching
+// extension at both jambs of each bay. Do not regularize arbitrary spacing.
+function dimensionBank(wall,placed,lines,frame){
+  const bank=placed.filter(p=>p.side===wall.side&&p.kind==='Garage door').sort((a,b)=>a.start-b.start);
+  const first=bank[0];
+  if(bank.length<3||!bank.every(d=>d.width===first.width))return;
+  const vertical=wall.vertical,dir=vertical?'y':'x',other=vertical?'x':'y';
+  const dims=[];
+  for(const l of lines){
+    const m=/^(\d{1,3})['′]\s*-?\s*(\d\d?)["″]$/.exec(l.text.trim());
+    if(!m||l.axis!==dir||m[2]>=12)continue;
+    const a=(l[dir]-frame[dir]+(vertical?-1:1)*(l.right-l.x)/2)/frame.scale;
+    const b=(l[other]-frame[other])/frame.scale;
+    if((b-wall.edge)*wall.sign>0)dims.push({a,b,value:Number(m[1])+m[2]/12});
+  }
+  const origin=dims.find(d=>near(d.value,first.start-wall.low,.25)&&near(d.a,(first.start+wall.low)/2,1));
+  if(!origin)return;
+  const spacing=bank[1].start-first.start-first.width;
+  const gaps=dims.filter(d=>near(d.b,origin.b,6)&&near(d.value,spacing,.25)&&d.a>first.start&&d.a<bank.at(-1).start+first.width);
+  if(gaps.length!==bank.length-1||!gaps.every(d=>d.value===gaps[0].value))return;
+  const pitch=first.width+gaps[0].value;
+  const starts=bank.map((_,i)=>inch(wall.low+origin.value+i*pitch));
+  if(!starts.every((s,i)=>near(s,bank[i].start,.25)&&wall.witness.some(x=>near(s,x,.25))&&
+    wall.witness.some(x=>near(s+first.width,x,.25))))return;
+  bank.forEach((door,i)=>door.start=starts[i]);
+}
+
+async function readMetalDoors(doc,env) {
+  const {frame,sheets,width,depth,shop,officeDepth}=env;
+  const floor=doc.pages.find(p=>p.number===sheets.floor);
+  const scheduleRows=schedule(doc.pages);
+  if(!floor||!scheduleRows.length||scheduleRows.length>400)return [];
+  const pages=[{page:floor,registration:frame}];
+  for(const page of doc.pages)if(page!==floor){
+    const registration=partialFrame(page,env);
+    if(registration)pages.push({page,registration});
+  }
+  const byMark=new Map(scheduleRows.map(d=>[d.mark,[]]));
+  for(const {page,registration:r} of pages)for(const l of page.lines){
+    const tags=byMark.get(l.text.trim().toUpperCase());
+    if(tags&&tags.length<=8)tags.push({l,r});
+  }
+  const paths=await doc.paths(sheets.floor);
+  const walls=[
+    ['North',false,0,-1,0,width],['South',false,depth,1,0,shop],
+    ['West',true,0,-1,0,depth],['Return',true,shop,1,officeDepth,depth],
+    ['East',true,width,1,0,officeDepth]
+  ].map(args=>symbols(paths,frame,...args));
+  const placed=[];
+  for(const row of scheduleRows){
+    const matches=[];
+    const tags=byMark.get(row.mark);
+    if(tags.length>8)continue;
+    for(const {l,r} of tags){
+      const x=(l.x+(l.axis==='y'?l.height*.38:(l.right-l.x)/2)-r.x)/r.scale;
+      const y=(l.y-(l.axis==='y'?(l.right-l.x)/2:l.height*.38)-r.y)/r.scale;
+      for(const wall of walls){
+        const {side,vertical,edge,low,high}=wall;
+        const station=vertical?y:x;
+        if(station<low-1||station>high+1||!near(vertical?x:y,edge,5))continue;
+        const start=trace(wall,row,station,floor.lines,frame,shop);
+        if(start==null||matches.some(m=>m.side===side&&m.start===start))continue;
+        const {width,height,kind,mark}=row;
+        matches.push({side,start,width,height,kind,sill:0,mark});
+      }
+    }
+    if(matches.length===1&&!placed.some(p=>p.side===matches[0].side&&
+      p.start<matches[0].start+row.width&&p.start+p.width>matches[0].start))placed.push(matches[0]);
+  }
+  for(const wall of walls)dimensionBank(wall,placed,floor.lines,frame);
+  if(placed.length)env.notes.push('Door schedule on sheet '+scheduleRows[0].page+' matched '+placed.length+' exterior symbols. Check nominal sizes, jambs and plotted offsets. Printed setbacks and spacing take precedence over conflicting symbols.');
+  const missing=scheduleRows.length-placed.length;
+  if(missing)env.notes.push(missing+' scheduled door '+(missing===1?'mark needs':'marks need')+' review against the floor plan.');
+  return placed;
+}
+
+return {readMetalDoors};
+};
+factories["metal-windows"]=function(){
+// Elevations plotted from CAD storefronts use a pair of opposing filled
+// triangles for each pane. Work in the printed coordinate system and fit the
+// whole elevation to the plan before measuring individual pieces of glass.
+const inch=x=>Math.round(x*12)/12;
+const midpoint=r=>(r.l+r.r)/2;
+function linework(paths){
+ const triangles=new Map(),glazing=[],vertical=[],horizontal=[];
+ for(const path of paths){
+  for(let i=1;i<path.length;i++){
+   const p=path[i-1],q=path[i];
+   if(Math.abs(p.x-q.x)<.01)vertical.push({x:p.x,t:Math.min(p.y,q.y),b:Math.max(p.y,q.y)});
+   if(Math.abs(p.y-q.y)<.01)horizontal.push({y:p.y,l:Math.min(p.x,q.x),r:Math.max(p.x,q.x)});
+  }
+  if(path.length!==4||path[0].x!==path[3].x||path[0].y!==path[3].y)continue;
+  const xs=path.map(p=>p.x),ys=path.map(p=>p.y);
+  const l=Math.min(...xs),r=Math.max(...xs),t=Math.min(...ys),b=Math.max(...ys);
+  if(l>=r||t>=b||new Set(xs).size!==2||new Set(ys).size!==2)continue;
+  const mask=path.reduce((m,p)=>m|(1<<((p.x===l?0:1)+(p.y===t?0:2))),0);
+  if(![7,11,13,14].includes(mask))continue;
+  const k=[l,r,t,b].join('/');
+  const prev=triangles.get(k);
+  // Opposite right angles, not two repeated outlines.
+  if(prev&&((prev&mask)===6||(prev&mask)===9)){
+   glazing.push({l,r,t,b});triangles.delete(k);
+  }else triangles.set(k,mask);
+ }
+ return {vertical,horizontal,glazing};
+}
+function viewFrame(side,lines,span,env,ink){
+ const title=lines.find(p=>p.text.trim().toUpperCase()===side.toUpperCase()+' ELEVATION');
+ if(!title)return;
+ const local=lines.filter(p=>Math.abs(p.x-title.x)<title.height*12);
+ const ratio=local.find(p=>p.y>title.y&&p.y<title.y+title.height*3&&/\d+\s*\/\s*\d+\s*"\s*=\s*1'/.test(p.text))?.text.match(/(\d+)\s*\/\s*(\d+)\s*"/);
+ const scale=ratio?72*Number(ratio[1])/Number(ratio[2]):env.frame.scale;
+ if(!(scale>0))return;
+ const zero=local.filter(p=>/^0'\s*-?\s*0"/.test(p.text)&&p.y<title.y).sort((a,b)=>b.y-a.y)[0];
+ if(!zero||title.y-zero.y>50*scale)return;
+ const edge=ink.horizontal.filter(h=>Math.abs(h.y-zero.y)<zero.height&&h.r-h.l>span*scale*.6&&h.l>title.x-20*scale&&h.l<title.x+span*scale*.5).sort((a,b)=>(b.r-b.l)-(a.r-a.l))[0];
+ if(!edge)return;
+ const walls=ink.vertical.filter(v=>Math.abs(v.b-edge.y)<scale*.1&&v.b-v.t>scale*Math.min(env.parapet,env.peak)*.4&&v.x>=edge.l-scale&&v.x<=edge.r+scale);
+ if(walls.length>700)return;
+ let error=.12,origin;
+ for(const a of walls)for(const b of walls){
+  const delta=Math.abs((b.x-a.x)/scale-span);
+  if(delta<error){origin=(a.x+b.x-span*scale)/2;error=delta;}
+ }
+ if(origin===undefined)return;
+ const reverse=side==='North'||side==='East';
+ return {side,scale,base:edge.y,x:origin,span,reverse};
+}
+
+// Pair touching panes across narrow mullions before fitting their outer frames.
+// Work in inches so a rounded plot coordinate cannot open tiny false gaps.
+function assemblies(view,ink,limit){
+ const {x,span,scale,base,reverse}=view;
+ const toInches=v=>Math.round(v*12/scale);
+ const panes=ink.glazing.filter(g=>g.b<=base&&g.t>=base-limit*scale&&g.l>=x&&g.r<=x+span*scale)
+  .map(g=>({l:toInches(g.l-x),r:toInches(g.r-x),sill:toInches(base-g.b),head:toInches(base-g.t)}))
+  .filter(p=>p.r-p.l>=10&&p.head-p.sill>=10);
+ if(!panes.length||panes.length>700)return [];
+ const groups=panes.map((_,i)=>i),gaps=[];
+ function root(i){while(groups[i]!==i)i=groups[i];return i;}
+ for(let i=0;i<panes.length;i++)for(let j=i+1;j<panes.length;j++){
+  const a=panes[i],b=panes[j];
+  const dx=Math.max(a.l-b.r,b.l-a.r),dy=Math.max(a.sill-b.head,b.sill-a.head);
+  const gap=dx<0?dy:dy<0?dx:Infinity;
+  if(gap<1||gap>4)continue;
+  gaps.push(gap);
+  groups[root(j)]=root(i);
+ }
+ const map=new Map();
+ panes.forEach((pane,i)=>{
+  const key=root(i);
+  if(!map.has(key))map.set(key,[]);
+  map.get(key).push(pane);
+ });
+ if(!gaps.length)return [];
+ const frame=gaps.sort((a,b)=>a-b)[Math.floor(gaps.length/2)];
+ return Array.from(map.values(),group=>{
+  const l=Math.min(...group.map(g=>g.l))-frame,r=Math.max(...group.map(g=>g.r))+frame;
+  const sill=Math.min(...group.map(g=>g.sill))-frame;
+  const head=Math.max(...group.map(g=>g.head))+frame;
+  return {l:x+l*scale/12,r:x+r*scale/12,start:reverse?inch(span-r/12):l/12,
+   width:(r-l)/12,head:head/12,sill:sill<=frame?0:sill/12};
+ });
+}
+
+// Use the dimensioned window types as an independent check on the assembled
+// frame size and sill. A type is not itself evidence of an installed window.
+function windowSchedule(pages){
+ const dimensions={width:new Set(),vertical:new Set()};
+ for(const page of pages){
+  const title=page.lines.find(p=>/^(?:WINDOW TYPES|WINDOW SCHEDULE)$/i.test(p.text.trim()));
+  if(!title)continue;
+  for(const p of page.lines){
+   if(p.y>=title.y||title.y-p.y>title.height*24)continue;
+   const m=p.text.trim().match(/^(\d+)'\s*-?\s*(\d+)"/);
+   if(!m)continue;
+   const ft=Number(m[1])+Number(m[2])/12;
+   if(p.axis==='x')dimensions.width.add(ft);
+   if(p.axis==='y')dimensions.vertical.add(ft);
+  }
+ }
+ return dimensions;
+}
+
+function woodHatch(ink,frame,lower,upper){
+ const bottom=frame.base-lower.head*frame.scale,top=frame.base-upper.sill*frame.scale;
+ const margin=(lower.r-lower.l)*.08;
+ const hatch=ink.horizontal.filter(h=>h.y>top&&h.y<bottom&&
+  Math.abs(h.l-lower.l)<margin&&Math.abs(h.r-lower.r)<margin);
+ const rows=new Set(hatch.map(h=>Math.floor(6*(h.y-top)/(bottom-top))));
+ return rows.size>=4;
+}
+
+async function readMetalWindows(doc,env,doors){
+ const page=doc.pages.find(p=>p.number===env.sheets.elevation);
+ if(!page)return [];
+ const ink=linework(await doc.paths(page.number));
+ const schedule=windowSchedule(doc.pages);
+ const wood=page.lines.some(l=>/\b(?:WOOD (?:SIDING|INFILL)|T\s*&\s*G\s+WOOD)\b/i.test(l.text));
+ const result=[];
+ let estimated=0,mismatch=0;
+ for(const [side,span] of [['North',env.width],['South',env.width],['East',env.officeDepth],['West',env.depth]]){
+  const frame=viewFrame(side,page.lines,span,env,ink);
+  if(!frame)continue;
+  const items=assemblies(frame,ink,Math.max(env.peak,env.parapet)+1);
+  const facade=doors.filter(d=>d.side===side);
+  const openings=[];
+  const add=(start,width,sill,head,kind='Window')=>{
+   if(width<=0||head<=sill||start<0||start+width>span+.01)return;
+   result.push({side,start,width,sill,height:inch(head-sill),kind,mark:side+'-'+kind+'-'+(result.length+1)});
+  };
+  for(const item of items){
+   const {start,width,sill,head}=item,end=start+width;
+   // Suppress leaf details inside another glazed assembly even if no door
+   // was matched. They should not produce duplicate siding deductions.
+   if(items.some(o=>o!==item&&o.start<=start&&o.start+o.width>=end&&o.sill<=sill&&o.head>head))continue;
+   const door=facade.find(d=>start<d.start+d.width-.01&&d.start<end-.01&&sill<=d.height+.06);
+   if(door){
+    // Glass inside a door leaf is not an additional wall opening.
+    if(head<=door.height||door.kind!=='Door'||start>door.start+.08||end<door.start+door.width-.08)continue;
+    const left=door.start-start,right=end-(door.start+door.width);
+    const lights=(left>.5||right>.5)&&sill===0;
+    if(lights&&left>.5)add(start,inch(left),0,head);
+    if(lights&&right>.5)add(door.start+door.width,inch(right),0,head);
+    add(lights?door.start:start,lights?door.width:width,door.height,head);
+   }else{
+    if(!schedule.width.has(width)||!schedule.vertical.has(inch(head-sill))||
+     (sill&&!schedule.vertical.has(sill)))estimated++;
+    add(start,width,sill,head);
+   }
+   openings.push(item);
+  }
+  if(wood)for(const lower of openings){
+   const above=openings.filter(p=>p.sill>lower.head+.1&&Math.abs(midpoint(p)-midpoint(lower))<frame.scale*.2&&
+    Math.abs(lower.width-p.width)<.5).sort((a,b)=>a.sill-b.sill)[0];
+   if(above&&woodHatch(ink,frame,lower,above)){
+    add(lower.start,lower.width,lower.head,above.sill,'Infill');
+    if(Math.abs(above.width-lower.width)>.04)mismatch++;
+   }
+  }
+ }
+ const glass=result.filter(o=>o.kind==='Window').length;
+ const infill=result.length-glass;
+ if(glass)env.notes.push('Sheet '+page.number+' · '+glass+' window units including sidelights and transoms. Positions and frames measured from plotted glazing. Check rough openings with the window supplier.');
+ if(estimated)env.notes.push(estimated+' window sizes or sills lack a matching printed dimension. Verify before ordering.');
+ if(mismatch)env.notes.push('Check the differing upper and lower frame widths at '+mismatch+' stacked opening'+(mismatch===1?'':'s')+'. The infill uses the lower width.');
+ if(infill)env.notes.push(infill+' wood infills identified from horizontal hatching between stacked windows and excluded from metal siding.');
+ return result;
+}
+
+return {readMetalWindows};
+};
+factories["metal-building"]=function(){
+// Mixed warehouse/office sets. Measurements come from the drawing reader.
+// The installed panel choices are editable estimating defaults, not dimensions
+// inferred from the name of the PDF or from the architectural notes.
+const {readMetalEnvelope}=use("metal-envelope");
+const {readMetalDoors}=use("metal-doors");
+const {readMetalWindows}=use("metal-windows");
+const {FT,project,unproject}=use("geometry");
+const {getWalls,validateOpening}=use("walls");
+const {createProjectState,parseProject}=use("project");
+const {getPanelProfile}=use("panel-catalog");
+
+const dec=v=>Number(v.toFixed(3));
+const text=v=>String(v||'').replace(/[\x00-\x1f\x7f]/g,' ').trim();
+function titleBlock(page,filename) {
+ const labels=page.lines.filter(l=>l.axis==='x'&&l.x>.85*page.width&&l.y>.55*page.height);
+ const town=labels.findLast(l=>/,\s*[A-Z]{2}\s+\d{5}(?:-\d{4})?$/i.test(l.text));
+ const above=l=>labels.filter(v=>v.y<l.y&&Math.abs(v.x-l.x)<Math.max(6,l.height)).at(-1);
+ const street=town&&above(town),name=street&&above(street);
+ const hasStreet=street&&/^\d+\s+\D/i.test(street.text)&&town.y-street.y<3*town.height;
+ const title=hasStreet&&name&&name.height>street.height&&/^[A-Z][A-Z0-9 &.'-]{2,59}$/i.test(name.text)?name.text:null;
+ return {name:text(title||filename.replace(/\.[^.]+$/,'')).slice(0,60)||'Warehouse and office',
+  address:hasStreet?text(street.text+', '+town.text).slice(0,150):''};
+}
+
+// Drawing stations use the northwest corner as zero. The ordered footprint
+// runs west on the north face and east on the south face. Split the west wall
+// at the actual ridge so its gable cuts follow both pitches.
+function locateOpening(row,e){
+ const {start:x,width:w,height,sill=0,kind,mark,side}=row;
+ if(![x,w,height,sill].every(Number.isFinite)||w<=0||height<=0||x<0)return null;
+ const office=x>=e.shop-1e-6;
+ let edge,offset;
+ if(side==='North'){edge=office?7:0;offset=(office?e.width:e.shop)-x-w;}
+ if(side==='West'){edge=x<e.ridgeY?1:2;offset=x-(edge===1?0:e.ridgeY);}
+ if(side==='South'){edge=office?5:3;offset=x-(office?e.shop:0);}
+ if(side==='Return'){edge=4;offset=e.depth-x-w;}
+ if(side==='East'){edge=6;offset=e.officeDepth-x-w;}
+ if(!Number.isFinite(offset)||offset<-.000001)return null;
+ return {edge,offset:Math.max(0,offset),width:w,height,sill,kind,
+   source:side+' · '+(text(mark)||kind)+' · '+dec(x)+' ft from '+(['South','North'].includes(side)?'west':'north')+' datum'};
+}
+
+function modelFaces(e,point,id){
+ const {width:w,depth:d,shop:s,officeDepth:o,ridgeY:r,pitch:k,northEave:n,southEave:b,peak,projection:p,upper:u}=e;
+ const faces=[],walls=[];
+ function roof(name,xy,bearing,pitch,eave,edges,covering,porch=false){
+  faces.push({id:id(),name,points:xy.map(point),bearing,pitch,eave,type:porch?'Porch':'Main roof',
+    edges:edges||xy.map(()=>'Unlabeled'),...(covering?{covering,independent:true}:{})});
+ }
+ function fascia(name,a,b,top,base,endBase=base){
+  if(top<=Math.max(base,endBase)&&base===endBase)return;
+  walls.push({id:id(),name,a:point(a),b:point(b),height:top,baseHeight:base,endBaseHeight:endBase});
+ }
+ roof('Warehouse north',[[0,r],[s,r],[s,0],[0,0]],0,k,n,['Ridge','Flashing','Eave','Rake']);
+ const border=[[0,d]],edges=['Eave'];
+ if(p){
+  const end=p.x+p.length;
+  if(!(p.x>0&&p.length>0&&end<s&&p.depth>0&&p.depth<d))throw Error('Check the south roof extension.');
+  border.push([p.x,d],[p.x,d+p.depth],[end,d+p.depth],[end,d]);
+  edges.push('Rake','Eave','Rake','Eave');
+ }
+ border.push([s,d],[s,o],[s,r],[0,r]);
+ edges.push('Rake','Flashing','Ridge','Rake');
+ roof('Warehouse south'+(p?' and projection':''),border,180,k,b-(p?.depth||0)*k/12,edges);
+ const officeEave=peak-(o-r)*k/12;
+ roof('Office north · membrane',[[s,r],[w,r],[w,0],[s,0]],0,k,n,null,'membrane');
+ roof('Office south · membrane',[[s,o],[w,o],[w,r],[s,r]],180,k,officeEave,null,'membrane');
+ fascia('Transition parapet / North',[s,0],[s,r],e.parapet,n,peak);
+ fascia('Transition parapet / South',[s,r],[s,o],e.parapet,peak,officeEave);
+ if(u){
+  const x=w-u.north,h=u.height,l=h-u.thickness,y=u.east,t=u.depth;
+  if(!(x>=s&&x<w&&y>0&&y<=o&&t>0&&l>0&&h<=e.parapet))throw Error('Check the upper canopy returns.');
+  roof('Upper entry canopy · membrane',[[x,0],[w,0],[w,y],[w+t,y],[w+t,-t],[x,-t]],0,0,h,null,'membrane',true);
+  fascia('Canopy edge / North',[w+t,-t],[x,-t],h,l);
+  fascia('Canopy edge / East',[w+t,y],[w+t,-t],h,l);
+  fascia('Canopy return / West',[x,-t],[x,0],h,l);
+  fascia('Canopy return / South',[w,y],[w+t,y],h,l);
+ }
+ for(const a of e.lower||[]){
+  const north=a.side==='North',f=a.start,g=f+a.length,t=a.depth;
+  if(!['North','East'].includes(a.side)||!(g>f&&t>0&&f>=(north?s:0)&&g<=(north?w:o)))throw Error('Check the lower canopy extent.');
+  const xy=north?[[f,0],[g,0],[g,-t],[f,-t]]:[[w,g],[w+t,g],[w+t,f],[w,f]];
+  roof(a.side+' entry · painted deck',xy,north?0:90,a.pitch,a.height,null,'deck',true);
+  fascia('Lower canopy edge / '+a.side,xy[north?2:1],xy[north?3:2],a.height,a.height-a.thickness);
+ }
+ return {faces,walls};
+}
+
+function buildMetalProject(base,review,newId=()=>crypto.randomUUID()){
+ if(!review.newProject||base.faces.length||base.walls?.length||base.building||base.outlines.length)
+  throw Error('Open the warehouse draft as a new project.');
+ const e=review.metal,origin={lat:0,lng:0};
+ const {width:w,depth:d,shop:s,officeDepth:o,ridgeY:r}=e;
+ if(!(w>s&&s>4&&w<1500&&d>o&&d<1500&&o>r&&r>0&&e.pitch>0&&e.pitch<=12&&
+    e.parapet>=e.peak&&e.base>=0&&e.base<Math.min(e.northEave,e.southEave))||
+    Math.abs(e.peak-e.northEave-r*e.pitch/12)>.09||Math.abs(e.peak-e.southEave-(d-r)*e.pitch/12)>.09)
+  throw Error('Check roof levels, the office return and the main slope.');
+ const point=([x,y])=>unproject({x:(x-w/2)*FT,y:(d/2-y)*FT},origin);
+ const {faces,walls}=modelFaces(e,point,newId);
+ const partId=newId(),wallId=i=>partId+':'+i;
+ const names=['Warehouse / North','Warehouse / West - north slope','Warehouse / West - south slope',
+  'Warehouse / South','Warehouse / East return','Office / South','Office / East','Office / North'];
+ const part={id:partId,name:review.name,wallHeight:e.parapet,wallNames:names,
+  footprint:[[s,0],[0,0],[0,r],[0,d],[s,d],[s,o],[w,o],[w,0]].map(point),
+  // The shop walls follow the metal planes. Office walls end at the parapet.
+  roofFaceIds:faces.filter(f=>!f.covering).map(f=>f.id),porchWalls:[5,6,7],
+  planSource:{file:review.fileName,notes:review.notes.slice(0,60),openings:[]}};
+ if(e.projection&&e.projection.status!=='printed'){
+  part.planSource.southProjection={faceId:faces[1].id,depth:e.projection.depth,confirmed:false};
+ }
+ const office=[5,6,7].map(i=>({wallId:wallId(i),profileId:'smoothwall-1-5',width:12,
+   panStyle:'flat',gauge:'24 ga',color:'#788990',colorName:'Zinc gray (study)'}));
+ const roof=getPanelProfile('ms-200','roof');
+ const model={...base,origin,faces,walls,address:review.address,building:{kind:'multi-gable',parts:[part]},
+  settings:{...base.settings,profileId:roof.id,width:18,maxLength:roof.maxLength,panStyle:'flat',
+    allowance:0,groupPanelLengths:false,color:'#516571'},
+  materials:{...base.materials,panelType:roof.name,gauge:'24 ga',colorName:'Slate gray (study)'},
+  trim:{...base.trim,ridgeCap:true,eave:true,rake:true,casing:false,fascia:false,stockLength:10,lapInches:2,color:'#384a54'},
+  wallPanels:{profileId:'board-batten',width:16,maxLength:35,allowance:0,show:true,gauge:'24 ga',panStyle:'light-striated',
+    color:'#d4d8d2',colorName:'Light gray (study)',overrides:[...office,...walls.map(v=>({wallId:v.id,reference:true}))]},
+  wallFinishes:e.base?[0,1,2,3,4].map(i=>({wallId:wallId(i),material:'masonry',height:e.base})):[],
+  quote:{...base.quote,projectName:review.name,notes:review.quoteNotes||''},
+  ui:{...base.ui,showPanels:true,step:5,view:'three',selectedFaceId:faces[0].id},wallOpenings:[]};
+ const bounds=getWalls(model);
+ if(bounds.slice(0,5).some(row=>!row.profile?.segments.length||row.profile.needsReview))
+   throw Error('The metal roof and wall lines do not meet.');
+ for(const row of review.openings){
+  if(!Number.isInteger(row.edge)||!names[row.edge])throw Error('Invalid exterior opening position.');
+  const op={id:newId(),wallId:wallId(row.edge),kind:row.kind,offset:row.offset,width:row.width,height:row.height,sill:row.sill};
+  validateOpening(bounds[row.edge],op,model.wallOpenings);
+  model.wallOpenings.push(op);
+  part.planSource.openings.push({id:op.id,detail:row.source});
+ }
+ return parseProject(model);
+}
+
+// A supplier-deferred overhang can be updated without re-importing the
+// drawing. Keep the ridge, adjacent eaves, horizontal offsets and pitch fixed.
+// Do not reshape a plane that the user has subsequently redrawn.
+function roofReturn(state,part){
+ const record=part?.planSource?.southProjection;
+ if(!record||!part.roofFaceIds?.includes(record.faceId))return null;
+ const face=state.faces.find(f=>f.id===record.faceId);
+ if(!face||face.bearing!==180||face.covering||face.points.length!==9||face.pitch<=0||
+    face.edges.slice(0,5).join()!=='Eave,Rake,Eave,Rake,Eave'||face.edges[7]!=='Ridge')return null;
+ const pts=face.points.map(p=>project(p,state.origin));
+ const [a,b,c,d,e,f,j,g,h]=pts;
+ const same=(v,w)=>Math.abs(v-w)<.0001;
+ if(![b,e,f].every(p=>same(p.y,a.y))||!same(b.x,c.x)||!same(d.x,e.x)||!same(c.y,d.y)||
+    !same(f.x,j.x)||!same(f.x,g.x)||!same(g.y,h.y)||!same(h.x,a.x)||!(a.x<b.x&&b.x<e.x&&e.x<f.x&&g.y>a.y)||
+    Math.abs((b.y-c.y)/FT-record.depth)>.001)return null;
+ return {pts,face,record};
+}
+function canSetSouthDepth(state,part){
+ return Boolean(roofReturn(state,part));
+}
+function setSouthDepth(source,partId,depth){
+ const state=parseProject(source);
+ const part=state.building?.parts?.find(p=>p.id===partId);
+ const match=roofReturn(state,part);
+ if(!match)throw Error('The projection was edited. Check the roof shape in Plan.');
+ const {pts,face,record}=match;
+ const wallDepth=(pts[7].y-pts[0].y)/FT;
+ const eave=face.eave+(record.depth-depth)*face.pitch/12;
+ if(!Number.isFinite(depth)||depth<.01||depth>=wallDepth||eave<0)
+   throw Error('Enter a positive depth shorter than the roof run from the ridge to the wall.');
+ const notes=part.planSource.notes;
+ const i=notes.findIndex((s,j)=>j>2&&s.startsWith('South projection depth '));
+ if(i<0)throw Error('Missing roof dimension reference.');
+ const previous=notes[i],warning=notes[1];
+ for(const k of [2,3])face.points[k]=unproject({x:pts[k].x,y:pts[1].y-depth*FT},state.origin);
+ face.eave=eave;
+ record.depth=depth;record.confirmed=true;
+ const inches=Number((depth*12).toFixed(4)),ft=Math.floor(inches/12);
+ const size=ft+"'"+(inches%12?'-'+Number((inches%12).toFixed(4))+'"':'');
+ notes[i]='South projection depth '+size+' from user-entered supplier dimensions.';
+ notes[1]='South depth updated to '+size+'. Check canopy framing, openings and long roof runs.';
+ const quote=state.quote.notes;
+ state.quote.notes=quote.replace(previous,notes[i]).replace(warning,notes[1]);
+ if(!quote.includes(previous))state.quote.notes=(notes[i]+' '+state.quote.notes).slice(0,5000);
+ const next=parseProject(state);
+ if(!canSetSouthDepth(next,next.building.parts.find(p=>p.id===partId)))throw Error('Check projection geometry.');
+ return next;
+}
+
+async function readMetalDraft(doc,filename,step=()=>{}){
+ const env=await readMetalEnvelope(doc);
+ if(!env)return null;
+ const {width,depth,shop,officeDepth,ridgeY,parapet,pitch,sheets,base}=env;
+ const floor=doc.pages.find(p=>p.number===sheets.floor);
+ const {name,address}=titleBlock(floor,filename);
+ step('Matching scheduled doors to exterior wall symbols…');
+ const doors=await readMetalDoors(doc,env);
+ step('Measuring windows, storefronts and wood infill from elevations…');
+ const glazing=await readMetalWindows(doc,env,doors);
+ const review={width,depth,name,address,wallHeight:parapet,roof:'mixed',metal:env,
+  automatic:true,newProject:true,fileName:filename,notes:[],openings:[]};
+ const draft=buildMetalProject(createProjectState(),review);
+ const walls=getWalls(draft),placed=[];
+ const skipped=[];
+ for(const raw of [...doors,...glazing]){
+  const row=locateOpening(raw,env);
+  if(!row||placed.length>=200){skipped.push(text(raw.mark));continue;}
+  const wall=walls[row.edge];
+  try{validateOpening(wall,row,placed);}
+  catch{skipped.push(text(raw.mark));continue;}
+  placed.push({...row,wallId:wall.id});review.openings.push(row);
+ }
+ step('Checking roof levels, siding profiles and metal exclusions…');
+ const count=kind=>placed.filter(o=>o.kind===kind).length;
+ const unresolved=env.notes.filter(n=>/needs? review|could not/.test(n));
+ if(!doors.length)unresolved.push('No exterior doors could be matched to the schedule.');
+ if(!count('Window'))unresolved.push('No glazed openings could be confirmed on the elevations.');
+ if(skipped.length)unresolved.push(skipped.length+' opening candidates omitted. Check the marked positions and sizes.');
+ const pending=env.projection&&env.projection.status!=='printed';
+ const caution=pending?'South projection about '+dec(env.projection.depth)+' ft deep. '+(env.projection.status==='manufacturer'?'Confirm with the building manufacturer.':'Check the roof dimensions.')+' Review long roof runs.':
+  unresolved[0]||'Check rough openings, canopy framing and long roof runs before ordering.';
+ const source='Floor sheet '+sheets.floor+' · roof sheet '+sheets.roof+' · elevation sheet '+sheets.elevation;
+ const fmt=n=>Number.isInteger(n)?n+'′':Math.floor(n)+'′ '+Number(((n%1)*12).toFixed(3))+'″';
+ const fitted=env.lower.filter(d=>d.dimensioned).map(d=>d.side+' '+fmt(d.length)+' × '+fmt(d.depth));
+ if(env.upper?.ceilingSheet)fitted.push('Upper L '+fmt(env.upper.depth)+' deep');
+ const panels='Editable defaults · 18″ MS200 on warehouse roof, 16″ Board and Batten on warehouse walls and 12″ × 1½″ SmoothWall on office walls. Confirm gauges, pan finishes and colors.';
+ const trim='Trim estimate covers ridge, rake and eave only. Allow separately for parapet caps, drainage, canopy fascia, fins, casings, soffits and flashings.';
+ const blank='Lengths are continuous roof runs. Review runs above the panel limit for field forming or approved end laps. No splices or end allowances included.';
+ review.notes=[...new Set([
+  'Automatic draft · '+draft.faces.length+' roof planes · '+count('Window')+' windows · '+count('Door')+' doors · '+count('Garage door')+' garage doors',
+  caution,
+  'Warehouse '+shop+' × '+depth+' ft · office '+dec(width-shop)+' × '+officeDepth+' ft · main pitch '+pitch+'/12',
+  ...(fitted.length?['Canopies · '+fitted.join(' · ')]:[]),
+  source,panels,blank,trim,
+  'Ridge '+dec(ridgeY)+' ft from north. Office parapet '+dec(parapet)+' ft. Membrane and deck surfaces excluded from metal roofing.',
+  ...(base?['Masonry starts at grade and extends '+Math.round(base*12)+' inches on the warehouse.']:[]),
+  ...env.notes,...unresolved,...skipped.map(mark=>'Review omitted opening '+mark)
+ ])].slice(0,60);
+ review.quoteNotes=['Preliminary estimate. Verify at the site. '+source+'. '+review.notes[2]+'.',caution,
+  ...env.notes,panels,blank,trim].join(' ').slice(0,4500);
+ buildMetalProject(createProjectState(),review);
+ return {ready:review,newProject:true,notes:review.notes,openings:review.openings,
+   values:{width,depth,wallHeight:parapet,roofType:'mixed',pitch}};
+}
+
+return {buildMetalProject,canSetSouthDepth,setSouthDepth,readMetalDraft};
+};
 factories["auto-building"]=function(){
 // This path accepts only displayed sheets. No model attachments, project
 // identifiers, saved geometry, file hashes or network services are consulted.
@@ -3425,6 +4506,7 @@ const {detectElevations}=use("auto-elevations");
 const {buildPlanProject}=use("plan-building");
 const {createProjectState}=use("project");
 const {getWalls,validateOpening}=use("walls");
+const {readMetalDraft}=use("metal-building");
 const {readNetworkDraft}=use("network-building");
 
 const sides=['South','East','North','West'];
@@ -3472,6 +4554,9 @@ async function analyzeBlueprint(doc,filename,{signal,onProgress}={}){
   // Require supporting wall registration and elevation evidence before using them.
   let networkError=false,returns;
   try{
+    const mixed=await readMetalDraft(doc,filename,step);
+    signal?.throwIfAborted();
+    if(mixed)return mixed;
     const draft=await readNetworkDraft(doc,filename,step);
     signal?.throwIfAborted();
     if(draft)return draft;
@@ -8195,6 +9280,13 @@ function panelSchedule(state,summary){
  return {roof,wall,layout,total:roof.qty+wall.qty,matched:!!state.settings.groupPanelLengths,
   ...(chimneys.length?{chimneys:chimneys.map(({id,footprint})=>({id,footprint}))}:{})};
 }
+// Keep ordinary feet labels and show fractional foot dimensions such as
+// masonry courses in inches instead of long decimal expansions.
+function baseLabel(feet){
+ if(Number.isInteger(feet))return feet+' ft';
+ const inches=Number((feet*12).toFixed(3));
+ return inches+(inches===1?' inch':' inches');
+}
 function csvCell(value){
  const text=String(value??'');
  return '"'+(/^\s*[=+@-]|^[\t\r\n]/.test(text)?"'":'')+text.replace(/"/g,'""')+'"';
@@ -8205,7 +9297,7 @@ function cutListCsv(schedule){
   for(const surface of group.surfaces)for(const g of surface.groups){
    const s=surface.spec?{...group,...surface.spec,settings:surface.settings}:group;
    const status=[g.oversize?'EXCEEDS MAX LENGTH':'',g.review?'REVIEW WALL GEOMETRY':'',g.chimney?'CHIMNEY '+g.chimney+' - FULL BLANK, VERIFY FLASHING AND FIELD CUT':'','FIELD VERIFY'].filter(Boolean).join(' / ');
-   const basis=surface.infill?'Gable infill. Verify top and lower roof slope cuts.':surface.raised&&!(surface.base>surface.raised)?'Raised wall. Measure opening cuts from '+surface.raised+' ft above floor.':surface.base?'Siding begins '+surface.base+' ft above floor at masonry. Measure opening cuts from there.':s.kind==='wall'?'Full-height blank. See wall cut sheets for top cuts and openings.':'Sloped roof blank.';
+   const basis=surface.infill?'Gable infill. Verify top and lower roof slope cuts.':surface.raised&&!(surface.base>surface.raised)?'Raised wall. Measure opening cuts from '+baseLabel(surface.raised)+' above floor.':surface.base?'Siding begins '+baseLabel(surface.base)+' above floor at masonry. Measure opening cuts from there.':s.kind==='wall'?'Full-height blank. See wall cut sheets for top cuts and openings.':'Sloped roof blank.';
    rows.push([csvCell(surface.name),s.settings.width,(g.inches/12).toFixed(4),g.qty,csvCell(status),csvCell(s.label),
     csvCell(s.name),csvCell(s.gauge),csvCell(s.pan),csvCell(s.finish),g.inches,csvCell(g.numbers),g.withOpenings,
     s.settings.allowance,s.settings.maxLength,csvCell(basis+' '+(s.settings.offsetInches?shiftNote(s.settings)+' · '+surface.edgeNote+'. ':'')+(schedule.matched?'Lengths matched within 1 inch per surface.':'Rounded up to whole inches.'))].join(','));
@@ -8238,7 +9330,7 @@ function showPanelCutList({state,schedule,showDialog,exportCuts,exportCutsPdf}){
  if(!total&&!layout.masonryArea){showDialog('Panel cut list','<p>Add a roof or wall to calculate cuts.</p>');return;}
  const walls=wall.surfaces.map((w,i)=>{
   if(!w.qty&&!w.masonryArea)return '';
-  const finish=w.masonryArea?'<p class="cl-spec">Masonry '+(w.base?'up to '+w.base+' ft':'to roofline')+' · '+w.masonryArea.toFixed(1)+' ft² excluded from siding</p>':'';
+  const finish=w.masonryArea?'<p class="cl-spec">Masonry '+(w.base?'up to '+baseLabel(w.base):'to roofline')+' · '+w.masonryArea.toFixed(1)+' ft² excluded from siding</p>':'';
   return '<section class="cl-wall" data-wall="'+i+'"><div class="cl-wall-head"><h4>'+escapeText(w.name)+
    ' <span>· '+w.qty+' panels</span></h4><button data-sheets="'+i+'" aria-label="Cut sheets for '+escapeText(w.name)+'">'+(w.qty?'Cut sheets':'View finish')+'</button></div>'+
    (wall.mixed?'<p class="cl-spec">'+escapeText([w.spec.name,w.settings.width+'″',w.spec.pan,w.spec.gauge,w.spec.finish].filter(Boolean).join(' · '))+'</p>':'')+
@@ -9285,6 +10377,7 @@ const {FT, area, clipX, gableHouseTemplate, project, unproject}=use("geometry");
 const {parseProject, PROJECT_VERSION}=use("project");
 const {buildScannedExterior}=use("scan-exterior");
 const {buildScanProject}=use("scan-building");
+const {buildMetalProject}=use("metal-building");
 const {buildNetworkProject}=use("network-building");
 
 const sides = ['South', 'East', 'North', 'West'];
@@ -9337,6 +10430,7 @@ function addLowerRoofs({layout, width, depth, putRoof}) {
 }
 
 function buildPlanProject(current, review, center, newId = () => crypto.randomUUID()) {
+  if(review.metal)return buildMetalProject(current,review,newId);
   if(review.exterior)return buildScannedExterior(current,review,newId);
   if(review.scan)return buildScanProject(current,review,newId);
   if(review.network)return buildNetworkProject(current,review,center,newId);
@@ -9987,11 +11081,11 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
               }else{
                 recovered=await analyzeBlueprint(loaded,input.name,{signal:controller.signal,onProgress:msg=>setProgress(msg,token)});
                 if(!alive())return;
-                if(mode==='review'&&recovered.ready?.network){
+                if(mode==='review'&&(recovered.ready?.network||recovered.ready?.metal)){
                   matched=true;drawnDraft=recovered.ready;
                   modelTitle.textContent=drawnDraft.name;
                   modelCounts.textContent=drawnDraft.notes[0]+' · '+drawnDraft.notes[2];
-                  modelHelp.textContent='This multi-pitch layout starts a new project. Edit the surfaces in 3D. Undo restores your current project.';
+                  modelHelp.textContent=drawnDraft.metal?'Warehouse and office measured from these sheets. Check the cut list and material assignments after building. Undo restores the previous project.':'This multi-pitch layout starts a new project. Edit the surfaces in 3D. Undo restores your current project.';
                   modelInfo.hidden=false;openDraft.hidden=false;calibrate.hidden=true;
                   listNotes(drawnDraft.notes);
                   summary=drawnDraft.notes[1];
@@ -10004,7 +11098,7 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
                     onBuild(recovered.ready);
                     dialog.close('built');return;
                   }catch(error){
-                    if(recovered.ready.network)throw error;
+                    if(recovered.ready.network||recovered.ready.metal)throw error;
                     recovered.reason='Check the drawing before building. '+error.message;
                   }
                 }
@@ -10572,7 +11666,7 @@ function recognizePlan(pages) {
     const evidence=text=>'Sheet '+page.number+' · '+text.slice(0,150);
     // CAD roof plans often place bare pitch ratios inside the drainage arrows.
     // Keep mixed pitches ambiguous. Never infer a shed or a ridge from a ratio.
-    if (lines.some(line=>/^roof (?:framing )?plan$/i.test(line.text))) {
+    if (lines.some(line=>/^(?:overall )?roof (?:framing )?plan$/i.test(line.text))) {
       const ratios = lines.map(line=>/^(\d+(?:\.\d+)?)\s*[:/]\s*12$/.exec(line.text)).filter(Boolean);
       if (ratios.length>=2) for (const match of ratios) {
         const rise = Number(match[1]);
@@ -10605,7 +11699,8 @@ function recognizePlan(pages) {
       offer('wallHeight',labeledDimension('(?:eave|wall)\\s+(?:height|ht\\.?)',text),src);
       const pitch=/\b(?:roof\s+(?:pitch|slope)|pitch)\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(?:\/|:|in)\s*12\b/i.exec(text)
         || /(?:^|\s)(\d+(?:\.\d+)?)\s*(?:\/|:|in)\s*12\s+(?:roof\s+)?(?:pitch|slope)\b/i.exec(text);
-      if (pitch && Number(pitch[1])<=24) offer('pitch',Number(pitch[1]),src);
+      // A stacked fraction in a drainage detail can lose its numerator in PDF text.
+      if (pitch && !/\b(?:pitch|slope)\s+to\s+(?:drain|gutter|scupper)\b/i.test(text) && Number(pitch[1])<=24) offer('pitch',Number(pitch[1]),src);
       const ridge=/\bridge(?:\s+direction|\s+runs)?\s*[:=]?\s*(east\s*[-/]\s*west|west\s*[-/]\s*east|north\s*[-/]\s*south|south\s*[-/]\s*north|[EW]\s*[-/]\s*[EW]|[NS]\s*[-/]\s*[NS])\b/i.exec(text);
       if (ridge && !/^([NEWS])\s*[-/]\s*\1$/i.test(ridge[1])) offer('ridge',/^[EW]/i.test(ridge[1])?'EW':'NS',src);
       const form=/\b(?:roof(?:\s+(?:type|form))?\s*[:=]?\s*(gable|shed|flat|hip(?:ped)?|single[- ]slope)|(gable|shed|flat|hip(?:ped)?|single[- ]slope)\s+roof)\b/i.exec(text);
@@ -10879,6 +11974,7 @@ function modelSnapshot(source) {
     const section = {footprint,wallHeight:part.wallHeight};
     if(part.stepped)section.stepped=true;
     if(part.fitSteppedWalls)section.fitSteppedWalls=true;
+    if(part.wallNames)section.wallNames=part.wallNames.map((n,j)=>label(n,'Wall '+(j+1)));
     if(part.porchWalls)section.porchWalls=[...part.porchWalls];
     if (part.id) {
       section.id = id;
@@ -11575,6 +12671,10 @@ function parseProject(input){
     if(typeof part.fitSteppedWalls!=='boolean'||(part.fitSteppedWalls&&!section.stepped))throw Error('Invalid stepped wall fit');
     if(part.fitSteppedWalls)section.fitSteppedWalls=true;
    }
+   if(raw.version>=16&&part.wallNames!==undefined){
+    if(!Array.isArray(part.wallNames)||part.wallNames.length!==section.footprint.length)throw Error('Invalid wall labels');
+    section.wallNames=part.wallNames.map(name=>cleanText(name,80));
+   }
    if(raw.version>=15&&part.porchWalls!==undefined){
     const indices=part.porchWalls;
     if(!Array.isArray(indices)||indices.length>section.footprint.length||
@@ -11595,6 +12695,11 @@ function parseProject(input){
      file:cleanText(ref.file,160), notes:ref.notes.map(note=>cleanText(note,500)),
      openings:ref.openings.map(row=>({id:cleanText(row.id,100),detail:cleanText(row.detail,240)}))
     };
+    const south=ref.southProjection;
+    if(south&&section.roofFaceIds?.includes(south.faceId)){
+     section.planSource.southProjection={faceId:south.faceId,depth:finite(south.depth,.01,1500,'south projection depth'),
+      confirmed:south.confirmed===true};
+    }
    }
    return section;
   })};
@@ -19187,7 +20292,7 @@ function getWalls(state){
   const elevations=['South','East','North','West'];
   for(let edge=0;edge<footprint.length;edge++){
    const wallName=rectangle?elevations[edge]+' wall':'wall '+(edge+1);
-   walls.push({id:`${part.id||'building-'+i}:${edge}`,name:`${part.name||'Main house'} / ${wallName}`,
+   walls.push({id:`${part.id||'building-'+i}:${edge}`,name:part.wallNames?.[edge]||`${part.name||'Main house'} / ${wallName}`,
     a:footprint[edge],b:footprint[(edge+1)%footprint.length],height:part.wallHeight,
     roofs:part.porchWalls?.includes(edge)?undefined:roofs,...(part.stepped?{stepped:true}:{}),
     ...(part.fitSteppedWalls?{fitSteppedWalls:true}:{})});
@@ -20605,7 +21710,7 @@ const el=id=>document.getElementById(id);
 const sharedURL=new URL('./',location.href);
 const reportName='Woodcrafters-24076-Takeoff.pdf';
 async function asset(path,limit){
- const res=await fetch(path,{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',signal:AbortSignal.timeout(45000)});
+ const res=await fetch(path,{cache:'no-cache',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',signal:AbortSignal.timeout(45000)});
  if(!res.ok||Number(res.headers.get('content-length'))>limit)throw Error('unavailable');
  const bytes=new Uint8Array(await res.arrayBuffer());
  if(!bytes.length||bytes.length>limit)throw Error('size');
@@ -20627,7 +21732,7 @@ async function sharedReader() {
   return readerPromise;
 }
 
-const sharedProject={"trim":{"ridgeCap":true,"casing":false,"eave":true,"rake":true,"fascia":false,"ridgeWing":6,"casingWidth":3,"eaveDepth":2,"rakeDepth":4,"rakeWing":3,"fasciaDepth":6,"stockLength":10,"color":"#384a54","lapInches":2},"walls":[{"id":"wn","name":"Warehouse / North","height":27.25,"a":{"lat":0.0002190451988797041,"lng":0.00018208132156875408},"b":{"lat":0.0002190451988797041,"lng":-0.00043398330028041374}},{"id":"wwn","name":"Warehouse / West - north slope","height":27.25,"a":{"lat":0.0002190451988797041,"lng":-0.00043398330028041374},"b":{"lat":0.00004107097478994453,"lng":-0.00043398330028041374},"endHeight":32.666666666666664},{"id":"wws","name":"Warehouse / West - south slope","height":32.666666666666664,"a":{"lat":0.00004107097478994453,"lng":-0.00043398330028041374},"b":{"lat":-0.0002190451988797041,"lng":-0.00043398330028041374},"endHeight":24.75},{"id":"ws","name":"Warehouse / South","height":24.75,"a":{"lat":-0.0002190451988797041,"lng":-0.00043398330028041374},"b":{"lat":-0.0002190451988797041,"lng":0.00018208132156875408}},{"id":"wr","name":"Warehouse / East return","height":24.75,"a":{"lat":-0.0002190451988797041,"lng":0.00018208132156875408},"b":{"lat":-0.00013690324929981507,"lng":0.00018208132156875408},"endHeight":27.25},{"id":"on","name":"Office / North","height":34,"a":{"lat":0.0002190451988797041,"lng":0.00043398330028041374},"b":{"lat":0.0002190451988797041,"lng":0.00018208132156875408}},{"id":"oe","name":"Office / East","height":34,"a":{"lat":-0.00013690324929981507,"lng":0.00043398330028041374},"b":{"lat":0.0002190451988797041,"lng":0.00043398330028041374}},{"id":"os","name":"Office / South","height":34,"a":{"lat":-0.00013690324929981507,"lng":0.00018208132156875408},"b":{"lat":-0.00013690324929981507,"lng":0.00043398330028041374}},{"id":"pw1","name":"Transition parapet / North","height":34,"a":{"lat":0.0002190451988797041,"lng":0.00018208132156875408},"b":{"lat":0.00004107097478994453,"lng":0.00018208132156875408},"baseHeight":27.25,"endBaseHeight":32.666666666666664},{"id":"pw2","name":"Transition parapet / South","height":34,"a":{"lat":0.00004107097478994453,"lng":0.00018208132156875408},"b":{"lat":-0.00013690324929981507,"lng":0.00018208132156875408},"baseHeight":32.666666666666664,"endBaseHeight":27.25},{"id":"cn","name":"Canopy edge / North","height":24.5,"a":{"lat":0.00023273552380968565,"lng":0.0004476736252103953},"b":{"lat":0.00023273552380968565,"lng":0.0003180718825399038},"baseHeight":23,"endBaseHeight":23},{"id":"ce","name":"Canopy edge / East","height":24.5,"a":{"lat":0.00008305463790855448,"lng":0.0004476736252103953},"b":{"lat":0.00023273552380968565,"lng":0.0004476736252103953},"baseHeight":23,"endBaseHeight":23},{"id":"cw","name":"Canopy return / West","height":24.5,"a":{"lat":0.00023273552380968565,"lng":0.0003180718825399038},"b":{"lat":0.0002190451988797041,"lng":0.0003180718825399038},"baseHeight":23,"endBaseHeight":23},{"id":"cs","name":"Canopy return / South","height":24.5,"a":{"lat":0.00008305463790855448,"lng":0.00043398330028041374},"b":{"lat":0.00008305463790855448,"lng":0.0004476736252103953},"baseHeight":23,"endBaseHeight":23},{"id":"cln","name":"Lower canopy edge / North","height":11.583333333333334,"a":{"lat":0.00022999745882368932,"lng":0.0004173267382822697},"b":{"lat":0.00022999745882368932,"lng":0.000337922853688377},"baseHeight":11,"endBaseHeight":11},{"id":"cle","name":"Lower canopy edge / East","height":11.583333333333334,"a":{"lat":0.00010130840448186316,"lng":0.000444935560224399},"b":{"lat":0.0001560697042017892,"lng":0.000444935560224399},"baseHeight":11,"endBaseHeight":11}],"wallOpenings":[{"id":"100F","wallId":"wn","kind":"Door","offset":198.16666666666666,"width":3,"height":7,"sill":0},{"id":"100E","wallId":"wn","kind":"Garage door","offset":173,"width":20,"height":20,"sill":0},{"id":"100D","wallId":"wn","kind":"Door","offset":86.16666666666666,"width":3,"height":7,"sill":0},{"id":"100C","wallId":"wn","kind":"Garage door","offset":61,"width":20,"height":20,"sill":0},{"id":"100B","wallId":"wn","kind":"Door","offset":4.666666666666657,"width":3,"height":7,"sill":0},{"id":"100S","wallId":"ws","kind":"Garage door","offset":32,"width":20,"height":20,"sill":0},{"id":"100T","wallId":"ws","kind":"Door","offset":57.166666666666664,"width":3,"height":7,"sill":0},{"id":"100U","wallId":"ws","kind":"Door","offset":135.83333333333334,"width":3,"height":7,"sill":0},{"id":"100V","wallId":"ws","kind":"Garage door","offset":144,"width":20,"height":20,"sill":0},{"id":"100W","wallId":"ws","kind":"Door","offset":217.33333333333334,"width":3,"height":7,"sill":0},{"id":"100G","wallId":"wwn","kind":"Garage door","offset":23.5,"width":8,"height":10,"sill":0},{"id":"100H","wallId":"wwn","kind":"Garage door","offset":34.166666666666664,"width":8,"height":10,"sill":0},{"id":"100J","wallId":"wwn","kind":"Garage door","offset":44.83333333333333,"width":8,"height":10,"sill":0},{"id":"100K","wallId":"wwn","kind":"Garage door","offset":55.5,"width":8,"height":10,"sill":0},{"id":"100L","wallId":"wws","kind":"Garage door","offset":1.1666666666666572,"width":8,"height":10,"sill":0},{"id":"100M","wallId":"wws","kind":"Garage door","offset":11.833333333333329,"width":8,"height":10,"sill":0},{"id":"100N","wallId":"wws","kind":"Garage door","offset":22.5,"width":8,"height":10,"sill":0},{"id":"100P","wallId":"wws","kind":"Garage door","offset":33.16666666666666,"width":8,"height":10,"sill":0},{"id":"100Q","wallId":"wws","kind":"Garage door","offset":43.83333333333333,"width":8,"height":10,"sill":0},{"id":"100R","wallId":"wws","kind":"Garage door","offset":54.5,"width":8,"height":10,"sill":0},{"id":"100Y","wallId":"wr","kind":"Garage door","offset":16.5,"width":8,"height":10,"sill":0},{"id":"100X","wallId":"wr","kind":"Garage door","offset":5.5,"width":8,"height":10,"sill":0},{"id":"100A","wallId":"on","kind":"Garage door","offset":71.33333333333333,"width":20,"height":20,"sill":0},{"id":"FN-1","wallId":"wn","kind":"Window","offset":216,"width":4,"height":2,"sill":21},{"id":"FS-1","wallId":"ws","kind":"Window","offset":5,"width":4,"height":2,"sill":21},{"id":"FN-2","wallId":"wn","kind":"Window","offset":202,"width":4,"height":2,"sill":21},{"id":"FS-2","wallId":"ws","kind":"Window","offset":19,"width":4,"height":2,"sill":21},{"id":"FN-3","wallId":"wn","kind":"Window","offset":188,"width":4,"height":2,"sill":21},{"id":"FN-4","wallId":"wn","kind":"Window","offset":174,"width":4,"height":2,"sill":21},{"id":"FN-5","wallId":"wn","kind":"Window","offset":160,"width":4,"height":2,"sill":21},{"id":"FN-6","wallId":"wn","kind":"Window","offset":146,"width":4,"height":2,"sill":21},{"id":"FN-7","wallId":"wn","kind":"Window","offset":132,"width":4,"height":2,"sill":21},{"id":"FN-8","wallId":"wn","kind":"Window","offset":118,"width":4,"height":2,"sill":21},{"id":"FN-9","wallId":"wn","kind":"Window","offset":104,"width":4,"height":2,"sill":21},{"id":"FN-10","wallId":"wn","kind":"Window","offset":90,"width":4,"height":2,"sill":21},{"id":"FN-11","wallId":"wn","kind":"Window","offset":76,"width":4,"height":2,"sill":21},{"id":"FN-12","wallId":"wn","kind":"Window","offset":62,"width":4,"height":2,"sill":21},{"id":"FN-13","wallId":"wn","kind":"Window","offset":48,"width":4,"height":2,"sill":21},{"id":"FS-13","wallId":"ws","kind":"Window","offset":173,"width":4,"height":2,"sill":21},{"id":"FN-14","wallId":"wn","kind":"Window","offset":34,"width":4,"height":2,"sill":21},{"id":"FS-14","wallId":"ws","kind":"Window","offset":187,"width":4,"height":2,"sill":21},{"id":"FN-15","wallId":"wn","kind":"Window","offset":20,"width":4,"height":2,"sill":21},{"id":"FS-15","wallId":"ws","kind":"Window","offset":201,"width":4,"height":2,"sill":21},{"id":"FN-16","wallId":"wn","kind":"Window","offset":6,"width":4,"height":2,"sill":21},{"id":"FS-16","wallId":"ws","kind":"Window","offset":215,"width":4,"height":2,"sill":21},{"id":"E1-upper","wallId":"oe","kind":"Window","offset":22.666666666666668,"width":6.5,"height":6,"sill":15},{"id":"E1-lower","wallId":"oe","kind":"Window","offset":22.666666666666668,"width":6.5,"height":6,"sill":3},{"id":"E1-wood","wallId":"oe","kind":"Infill","offset":22.666666666666668,"width":6.5,"height":6,"sill":9},{"id":"E2-upper","wallId":"oe","kind":"Window","offset":36.833333333333336,"width":6.5,"height":6,"sill":15},{"id":"E2-lower","wallId":"oe","kind":"Window","offset":36.833333333333336,"width":6.5,"height":6,"sill":3},{"id":"E2-wood","wallId":"oe","kind":"Infill","offset":36.833333333333336,"width":6.5,"height":6,"sill":9},{"id":"E3-upper","wallId":"oe","kind":"Window","offset":52,"width":9.666666666666666,"height":6,"sill":15},{"id":"E3-lower","wallId":"oe","kind":"Window","offset":52,"width":9.666666666666666,"height":6,"sill":3},{"id":"E3-wood","wallId":"oe","kind":"Infill","offset":52,"width":9.666666666666666,"height":6,"sill":9},{"id":"E4-upper","wallId":"oe","kind":"Window","offset":69.33333333333333,"width":9.666666666666666,"height":6,"sill":15},{"id":"E4-lower","wallId":"oe","kind":"Window","offset":69.33333333333333,"width":9.666666666666666,"height":6,"sill":3},{"id":"E4-wood","wallId":"oe","kind":"Infill","offset":69.33333333333333,"width":9.666666666666666,"height":6,"sill":9},{"id":"S1-upper","wallId":"os","kind":"Window","offset":47.416666666666664,"width":6.5,"height":6,"sill":15},{"id":"S2-upper","wallId":"os","kind":"Window","offset":58.083333333333336,"width":6.5,"height":6,"sill":15},{"id":"S2-lower","wallId":"os","kind":"Window","offset":58.083333333333336,"width":6.5,"height":6,"sill":3},{"id":"S2-wood","wallId":"os","kind":"Infill","offset":58.083333333333336,"width":6.5,"height":6,"sill":9},{"id":"S3-upper","wallId":"os","kind":"Window","offset":68.75,"width":6.5,"height":6,"sill":15},{"id":"S3-lower","wallId":"os","kind":"Window","offset":68.75,"width":6.5,"height":6,"sill":3},{"id":"S3-wood","wallId":"os","kind":"Infill","offset":68.75,"width":6.5,"height":6,"sill":9},{"id":"N1-upper","wallId":"on","kind":"Window","offset":6.5,"width":16,"height":6,"sill":15},{"id":"N1-lower","wallId":"on","kind":"Window","offset":6.5,"width":16,"height":9,"sill":0},{"id":"N1-wood","wallId":"on","kind":"Infill","offset":6.5,"width":16,"height":6,"sill":9},{"id":"103A","wallId":"on","kind":"Door","offset":28.5,"width":6,"height":7,"sill":0},{"id":"103A-transom","wallId":"on","kind":"Window","offset":28.333333333333332,"width":6.333333333333333,"height":2,"sill":7},{"id":"103A-wood","wallId":"on","kind":"Infill","offset":28.333333333333332,"width":6.333333333333333,"height":6,"sill":9},{"id":"103A-upper","wallId":"on","kind":"Window","offset":28.25,"width":6.5,"height":6,"sill":15},{"id":"103B","wallId":"oe","kind":"Door","offset":94,"width":6,"height":7,"sill":0},{"id":"103B-transom","wallId":"oe","kind":"Window","offset":94,"width":6,"height":2,"sill":7},{"id":"103B-left","wallId":"oe","kind":"Window","offset":87.5,"width":6.5,"height":9,"sill":0},{"id":"103B-right","wallId":"oe","kind":"Window","offset":100,"width":6.5,"height":9,"sill":0},{"id":"103B-wood","wallId":"oe","kind":"Infill","offset":87.5,"width":19,"height":6,"sill":9},{"id":"103B-upper","wallId":"oe","kind":"Window","offset":87.5,"width":19,"height":6,"sill":15}],"wallFinishes":[{"wallId":"wn","material":"masonry","height":2.8333333333333335},{"wallId":"wwn","material":"masonry","height":2.8333333333333335},{"wallId":"wws","material":"masonry","height":2.8333333333333335},{"wallId":"ws","material":"masonry","height":2.8333333333333335},{"wallId":"wr","material":"masonry","height":2.8333333333333335}],"wallPanels":{"show":true,"width":16,"maxLength":35,"allowance":0,"color":"#d4d8d2","overrides":[{"wallId":"on","profileId":"smoothwall-1-5","width":12,"panStyle":"flat","color":"#788990","colorName":"Zinc gray (study)","gauge":"24 ga"},{"wallId":"oe","profileId":"smoothwall-1-5","width":12,"panStyle":"flat","color":"#788990","colorName":"Zinc gray (study)","gauge":"24 ga"},{"wallId":"os","profileId":"smoothwall-1-5","width":12,"panStyle":"flat","color":"#788990","colorName":"Zinc gray (study)","gauge":"24 ga"},{"wallId":"pw1","reference":true},{"wallId":"pw2","reference":true},{"wallId":"cn","reference":true},{"wallId":"ce","reference":true},{"wallId":"cw","reference":true},{"wallId":"cs","reference":true},{"wallId":"cln","reference":true},{"wallId":"cle","reference":true}],"profileId":"board-batten","panStyle":"light-striated","gauge":"24 ga","colorName":"Light gray (study)"},"version":16,"address":"4951 Logistics St SE, Salem, OR 97317","origin":{"lat":0,"lng":0},"outlines":[],"faces":[{"id":"ms-n","name":"Warehouse north - MS200","type":"Main roof","pitch":1,"bearing":0,"eave":27.25,"points":[{"lat":0.00004107097478994453,"lng":-0.00043398330028041374},{"lat":0.00004107097478994453,"lng":0.00018208132156875408},{"lat":0.0002190451988797041,"lng":0.00018208132156875408},{"lat":0.0002190451988797041,"lng":-0.00043398330028041374}],"edges":["Ridge","Flashing","Eave","Rake"]},{"id":"ms-s","name":"Warehouse south and projection - MS200","type":"Main roof","pitch":1,"bearing":180,"eave":23.5,"points":[{"lat":-0.0002190451988797041,"lng":-0.00043398330028041374},{"lat":-0.0002190451988797041,"lng":-0.0003584583410833491},{"lat":-0.00026011617366964866,"lng":-0.0003584583410833491},{"lat":-0.00026011617366964866,"lng":0.00002715247777779663},{"lat":-0.0002190451988797041,"lng":0.00002715247777779663},{"lat":-0.0002190451988797041,"lng":0.00018208132156875408},{"lat":-0.00013690324929981507,"lng":0.00018208132156875408},{"lat":0.00004107097478994453,"lng":0.00018208132156875408},{"lat":0.00004107097478994453,"lng":-0.00043398330028041374}],"edges":["Eave","Rake","Eave","Rake","Eave","Rake","Flashing","Ridge","Rake"]},{"covering":"membrane","independent":true,"id":"office-n","name":"Office north - membrane","type":"Main roof","pitch":1,"bearing":0,"eave":27.25,"points":[{"lat":0.00004107097478994453,"lng":0.00018208132156875408},{"lat":0.00004107097478994453,"lng":0.00043398330028041374},{"lat":0.0002190451988797041,"lng":0.00043398330028041374},{"lat":0.0002190451988797041,"lng":0.00018208132156875408}],"edges":["Unlabeled","Unlabeled","Unlabeled","Unlabeled"]},{"covering":"membrane","independent":true,"id":"office-s","name":"Office south - membrane","type":"Main roof","pitch":1,"bearing":180,"eave":27.25,"points":[{"lat":-0.00013690324929981507,"lng":0.00018208132156875408},{"lat":-0.00013690324929981507,"lng":0.00043398330028041374},{"lat":0.00004107097478994453,"lng":0.00043398330028041374},{"lat":0.00004107097478994453,"lng":0.00018208132156875408}],"edges":["Unlabeled","Unlabeled","Unlabeled","Unlabeled"]},{"covering":"membrane","independent":true,"id":"can-l","name":"Upper entry canopy - membrane","type":"Porch","pitch":0,"bearing":0,"eave":24.5,"points":[{"lat":0.0002190451988797041,"lng":0.0003180718825399038},{"lat":0.0002190451988797041,"lng":0.00043398330028041374},{"lat":0.00008305463790855448,"lng":0.00043398330028041374},{"lat":0.00008305463790855448,"lng":0.0004476736252103953},{"lat":0.00023273552380968565,"lng":0.0004476736252103953},{"lat":0.00023273552380968565,"lng":0.0003180718825399038}],"edges":["Unlabeled","Unlabeled","Unlabeled","Unlabeled","Unlabeled","Unlabeled"]},{"covering":"deck","independent":true,"id":"can-n","name":"North entry - painted deck","type":"Porch","pitch":0.25,"bearing":0,"eave":11.583333333333334,"points":[{"lat":0.0002190451988797041,"lng":0.000337922853688377},{"lat":0.0002190451988797041,"lng":0.0004173267382822697},{"lat":0.00022999745882368932,"lng":0.0004173267382822697},{"lat":0.00022999745882368932,"lng":0.000337922853688377}],"edges":["Unlabeled","Unlabeled","Unlabeled","Unlabeled"]},{"covering":"deck","independent":true,"id":"can-e","name":"East entry - painted deck","type":"Porch","pitch":0.25,"bearing":90,"eave":11.583333333333334,"points":[{"lat":0.00010130840448186316,"lng":0.00043398330028041374},{"lat":0.00010130840448186316,"lng":0.000444935560224399},{"lat":0.0001560697042017892,"lng":0.000444935560224399},{"lat":0.0001560697042017892,"lng":0.00043398330028041374}],"edges":["Unlabeled","Unlabeled","Unlabeled","Unlabeled"]}],"building":null,"settings":{"groupPanelLengths":false,"width":18,"maxLength":60,"allowance":0,"color":"#516571","autoSnap":true,"snapTolerance":6,"gridSnap":true,"profileId":"ms-200","panStyle":"flat"},"materials":{"panelType":"MS-200","gauge":"24 ga","colorName":"Slate gray (study)"},"customer":{"name":"","company":"","phone":"","email":""},"quote":{"projectName":"Woodcrafters 24076 - Exterior Takeoff","number":"","date":"2026-12-21","validUntil":"","taxRate":0,"materialPricePerSqFt":0,"trimPrices":{"Ridge":0,"Hip":0,"Valley":0,"Rake":0,"Eave":0},"accessories":[],"notes":"PRELIMINARY TAKEOFF  /  No pricing. Architectural set 24076, sheets A2.1 to A3.4, A8.1, A8.2 and A9.1. Dimensions in feet. The model uses a local origin, not survey coordinates. Warehouse 225 x 160. Office 92 x 130. Total footprint 47,960 sq ft. Metal roofing is limited to the warehouse and its south projection. Both main roof slopes are 1:12. Confirm the projection depth, estimated at 15 ft, with the building supplier. 18 in MS200 full roof runs exceed the 60 ft planning limit. Review field forming, transport, end joints, hems and allowances with the supplier before ordering. No lap splits or added end allowance are included. Warehouse 16 in Board and Batten per client, with a 34 in CMU base. Office 12 in SmoothWall, 1.5 in deep. Check long wall panels and verify the north overhead door 100A and window above 103A. Door 103A uses nominal leaves. Check frame deductions. The 24 ga selections, flat roof pan, other pan finishes and colors are provisional. Office roof and upper canopy are membrane. Two entrance canopies are deck. Wood accents are excluded from net metal. Trim stock assumes 10 ft and 2 in laps for budgeting. Only the ridge, eaves and rakes are counted. Allow separately for the 22 ga vertical canopy fascia on A8.2. Check edge details, laps and cuts. Parapet caps, gutters, downspouts, fins, soffits, cladding returns, casing and accessory flashings are excluded."},"panelOverrides":[],"ui":{"step":5,"view":"three","showPanels":true,"selectedFaceId":"ms-n","selectedOutlineId":null,"selectedEdge":null,"map":null,"camera":{"target":{"x":0,"y":5,"z":0},"radius":232.3076923076923,"theta":2.55,"phi":1.21}}};
+const sharedProject={"trim":{"ridgeCap":true,"casing":false,"eave":true,"rake":true,"fascia":false,"ridgeWing":6,"casingWidth":3,"eaveDepth":2,"rakeDepth":4,"rakeWing":3,"fasciaDepth":6,"stockLength":10,"color":"#384a54","lapInches":2},"walls":[{"id":"fb902fee-7681-470e-b673-e9e216bdf3b7","name":"Transition parapet / North","height":34,"a":{"lat":0.0002190451988797041,"lng":0.00018208132156875408},"b":{"lat":0.00004107097478994453,"lng":0.00018208132156875408},"baseHeight":27.25,"endBaseHeight":32.666666666666664},{"id":"1a8a1c82-7f3e-4f38-9460-003adc7cb16c","name":"Transition parapet / South","height":34,"a":{"lat":0.00004107097478994453,"lng":0.00018208132156875408},"b":{"lat":-0.00013690324929981507,"lng":0.00018208132156875408},"baseHeight":32.666666666666664,"endBaseHeight":27.249999999999996},{"id":"0b3ddb34-59d8-4a74-8680-d65c42594001","name":"Canopy edge / North","height":24.5,"a":{"lat":0.00023273552380968565,"lng":0.0004476736252103953},"b":{"lat":0.00023273552380968565,"lng":0.0003180718825399038},"baseHeight":23,"endBaseHeight":23},{"id":"c5c68dfa-2a18-4c9f-94ea-a01a50db1825","name":"Canopy edge / East","height":24.5,"a":{"lat":0.00008305463790855448,"lng":0.0004476736252103953},"b":{"lat":0.00023273552380968565,"lng":0.0004476736252103953},"baseHeight":23,"endBaseHeight":23},{"id":"d8b71af3-c159-4035-896b-7e74e00122f1","name":"Canopy return / West","height":24.5,"a":{"lat":0.00023273552380968565,"lng":0.0003180718825399038},"b":{"lat":0.0002190451988797041,"lng":0.0003180718825399038},"baseHeight":23,"endBaseHeight":23},{"id":"9e1aeb2b-98ce-4b4d-a29c-1c67ef1be00e","name":"Canopy return / South","height":24.5,"a":{"lat":0.00008305463790855448,"lng":0.00043398330028041374},"b":{"lat":0.00008305463790855448,"lng":0.0004476736252103953},"baseHeight":23,"endBaseHeight":23},{"id":"38cfe0cd-4dbc-4f40-a16d-2eef25111851","name":"Lower canopy edge / North","height":11.583333333333334,"a":{"lat":0.00022999745882368932,"lng":0.0004173267382822697},"b":{"lat":0.00022999745882368932,"lng":0.000337922853688377},"baseHeight":11,"endBaseHeight":11},{"id":"daacc145-9d4a-48e4-b3f0-9a2cbe6b08ec","name":"Lower canopy edge / East","height":11.583333333333334,"a":{"lat":0.00010130840448186316,"lng":0.000444935560224399},"b":{"lat":0.0001560697042017892,"lng":0.000444935560224399},"baseHeight":11,"endBaseHeight":11}],"wallOpenings":[{"id":"6b6c84cb-4045-418d-ba35-b95f54f84ba5","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:7","kind":"Garage door","offset":71.33333333333334,"width":20,"height":20,"sill":0},{"id":"3c9ed2d9-21aa-4466-a020-61e3be2ec713","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:0","kind":"Door","offset":4.666666666666657,"width":3,"height":7,"sill":0},{"id":"76bf93e7-c36b-43ef-b3b0-cfc12b187199","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:0","kind":"Garage door","offset":61,"width":20,"height":20,"sill":0},{"id":"1d5c708e-99cc-4d31-bd48-675a91c0c252","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:0","kind":"Door","offset":86.16666666666666,"width":3,"height":7,"sill":0},{"id":"89b0ae47-877f-4aff-932b-49ab2ef89b84","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:0","kind":"Garage door","offset":173,"width":20,"height":20,"sill":0},{"id":"3b8485d1-ad95-408d-b50d-14c70b120f1c","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:0","kind":"Door","offset":198.16666666666666,"width":3,"height":7,"sill":0},{"id":"085fd880-821e-4fc0-ae28-9c7039beeead","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:1","kind":"Garage door","offset":23.5,"width":8,"height":10,"sill":0},{"id":"d7dfb759-a93a-4dba-82d1-5281871fbada","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:1","kind":"Garage door","offset":34.166666666666664,"width":8,"height":10,"sill":0},{"id":"495c6169-6f6b-4529-a828-9c1b5112433c","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:1","kind":"Garage door","offset":44.833333333333336,"width":8,"height":10,"sill":0},{"id":"46a5ab86-aa5d-403e-a199-0724eb4e570e","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:1","kind":"Garage door","offset":55.5,"width":8,"height":10,"sill":0},{"id":"374c55f8-3966-49fc-b6cd-9ef4ae1d816d","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:2","kind":"Garage door","offset":1.1666666666666714,"width":8,"height":10,"sill":0},{"id":"a01e36d3-43f9-4a29-b34b-63b907519870","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:2","kind":"Garage door","offset":11.833333333333329,"width":8,"height":10,"sill":0},{"id":"1109b54d-4942-4c6a-925d-2dff4f21e89b","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:2","kind":"Garage door","offset":22.5,"width":8,"height":10,"sill":0},{"id":"96ee37dd-b35b-4e50-ad5a-26f644c2353a","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:2","kind":"Garage door","offset":33.16666666666667,"width":8,"height":10,"sill":0},{"id":"75eba577-cf91-4656-ab70-e3fd07c47376","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:2","kind":"Garage door","offset":43.83333333333333,"width":8,"height":10,"sill":0},{"id":"74255489-28b5-4637-aa49-f1d9cc96b555","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:2","kind":"Garage door","offset":54.5,"width":8,"height":10,"sill":0},{"id":"b2af5591-a389-421e-808f-b3d419e81e02","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:3","kind":"Garage door","offset":32,"width":20,"height":20,"sill":0},{"id":"26323859-5286-4efa-b972-f5f04001b6bd","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:3","kind":"Door","offset":57.166666666666664,"width":3,"height":7,"sill":0},{"id":"3b030420-c938-4723-9497-bab3391349f2","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:3","kind":"Door","offset":135.83333333333334,"width":3,"height":7,"sill":0},{"id":"5e995fce-08fb-4ddf-b5eb-b2941dea4e83","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:3","kind":"Garage door","offset":144,"width":20,"height":20,"sill":0},{"id":"206a420f-fdcb-4646-be87-302b4e42c509","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:3","kind":"Door","offset":217.33333333333334,"width":3,"height":7,"sill":0},{"id":"08c3c866-0ced-4145-93dc-31826f2693db","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:4","kind":"Garage door","offset":5.5,"width":8,"height":10,"sill":0},{"id":"000911d5-a56f-4e27-ac70-1af4b9cce547","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:4","kind":"Garage door","offset":16.5,"width":8,"height":10,"sill":0},{"id":"f79de444-92ea-452f-812a-cc35cc0f9833","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:7","kind":"Door","offset":28.5,"width":6,"height":7,"sill":0},{"id":"acfd2afa-713f-45f3-b2fb-fa108ca2719d","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:6","kind":"Door","offset":94,"width":6,"height":7,"sill":0},{"id":"fb4ec647-4462-41a0-9912-2671d08c0228","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:0","kind":"Window","offset":216,"width":4,"height":2,"sill":21},{"id":"05d84540-bad7-403c-91af-d30b427ee7a2","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:0","kind":"Window","offset":202,"width":4,"height":2,"sill":21},{"id":"c0ae3c70-fe35-4522-9775-9f52abd4733c","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:0","kind":"Window","offset":188,"width":4,"height":2,"sill":21},{"id":"fdebb211-5de3-4ddb-9bad-ca6d7d9546b5","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:0","kind":"Window","offset":160,"width":4,"height":2,"sill":21},{"id":"afd8034a-ce2c-4795-bb69-bce08f8b7175","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:0","kind":"Window","offset":174,"width":4,"height":2,"sill":21},{"id":"150940e5-1e5d-497d-8237-a385e0b1f71b","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:0","kind":"Window","offset":146,"width":4,"height":2,"sill":21},{"id":"96a59c5a-ffef-49e0-82ad-bbb164f2eb71","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:0","kind":"Window","offset":132,"width":4,"height":2,"sill":21},{"id":"e1e78008-7a36-41a2-b233-241474107bee","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:0","kind":"Window","offset":118,"width":4,"height":2,"sill":21},{"id":"0c5b74e3-9612-413e-9416-d3de1a7ddd9a","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:0","kind":"Window","offset":104,"width":4,"height":2,"sill":21},{"id":"718cd481-6ffc-4d6a-bae6-e94dced7b98c","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:0","kind":"Window","offset":90,"width":4,"height":2,"sill":21},{"id":"3e55d46c-64fb-4392-9e61-d6e473244ca6","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:0","kind":"Window","offset":6,"width":4,"height":2,"sill":21},{"id":"90623e52-a89b-4fbc-b823-f84bdb2c3ff9","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:0","kind":"Window","offset":20,"width":4,"height":2,"sill":21},{"id":"44742b8e-2b1c-4740-8bb2-c474ef60cce5","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:0","kind":"Window","offset":34,"width":4,"height":2,"sill":21},{"id":"2ee91d93-2efa-4a22-955e-18208ba2b042","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:0","kind":"Window","offset":48,"width":4,"height":2,"sill":21},{"id":"3a6fe816-5e0d-4754-a6b7-aef9d28dec72","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:0","kind":"Window","offset":62,"width":4,"height":2,"sill":21},{"id":"b372fbe6-9221-4c6d-bc0b-de6b0c98e13a","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:0","kind":"Window","offset":76,"width":4,"height":2,"sill":21},{"id":"f0840aef-0170-4b6f-960a-8864cb541607","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:7","kind":"Window","offset":6.5,"width":16,"height":9,"sill":0},{"id":"298a6177-2976-4c8e-8178-ce893a0038be","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:7","kind":"Window","offset":6.5,"width":16,"height":6,"sill":15},{"id":"492a71a5-e734-4bef-a8f0-475c98e0b1de","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:7","kind":"Window","offset":28.333333333333353,"width":6.333333333333333,"height":2,"sill":7},{"id":"0e8075e7-9b60-472c-938f-d947c89db7ea","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:7","kind":"Window","offset":28.25,"width":6.5,"height":6,"sill":15},{"id":"7a348492-60d7-4a26-a39f-352ddb56e415","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:7","kind":"Infill","offset":6.5,"width":16,"height":6,"sill":9},{"id":"27cc828f-3a8b-4d0e-8124-9694707b3f53","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:7","kind":"Infill","offset":28.333333333333353,"width":6.333333333333333,"height":6,"sill":9},{"id":"211956f7-a023-49a3-9db6-11b470a42d03","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:5","kind":"Window","offset":68.75,"width":6.5,"height":6,"sill":15},{"id":"a037b38b-0d7c-4dcc-9c61-56807ae35b49","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:5","kind":"Window","offset":68.75,"width":6.5,"height":6,"sill":3},{"id":"009a8949-408a-4d86-bc5d-b98db818648b","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:5","kind":"Window","offset":58.083333333333314,"width":6.5,"height":6,"sill":15},{"id":"160a4f2e-4380-4050-af54-63a46104aa78","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:5","kind":"Window","offset":58.083333333333314,"width":6.5,"height":6,"sill":3},{"id":"cde3253f-0b82-48c1-bbbe-972a69eab0b4","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:5","kind":"Window","offset":47.416666666666686,"width":6.5,"height":6,"sill":15},{"id":"32c77f29-db7a-4eea-b150-0f58fe66ad48","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:3","kind":"Window","offset":5,"width":4,"height":2,"sill":21},{"id":"aa41139e-0518-41be-ad07-1d85fdf15182","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:3","kind":"Window","offset":19,"width":4,"height":2,"sill":21},{"id":"32175123-cb3d-4568-ab80-b0e78da79b6a","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:3","kind":"Window","offset":215,"width":4,"height":2,"sill":21},{"id":"2719fb0d-45b1-4718-b9aa-6cc8ee6aac95","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:3","kind":"Window","offset":201,"width":4,"height":2,"sill":21},{"id":"087b58c8-b53b-4092-b39a-b668c7f61db6","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:3","kind":"Window","offset":187,"width":4,"height":2,"sill":21},{"id":"1683d362-dce9-435e-83ce-06cb102e1ad9","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:3","kind":"Window","offset":173,"width":4,"height":2,"sill":21},{"id":"dcab8bfd-20b7-497d-bd09-69382ff02402","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:5","kind":"Infill","offset":68.75,"width":6.5,"height":6,"sill":9},{"id":"91bfcaf4-9b90-452d-805a-99f3cafb8f81","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:5","kind":"Infill","offset":58.083333333333314,"width":6.5,"height":6,"sill":9},{"id":"1511d37c-50e4-456c-9523-c217dca06172","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:6","kind":"Window","offset":100,"width":6.5,"height":9,"sill":0},{"id":"9946dfe9-1b7c-410e-bb00-664b5fdc1d59","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:6","kind":"Window","offset":87.5,"width":6.5,"height":9,"sill":0},{"id":"f76a5e81-4e95-44da-8586-90ab7300eb91","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:6","kind":"Window","offset":94,"width":6,"height":2,"sill":7},{"id":"48245ac4-4ac8-4b15-9fd8-c58c69063b4c","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:6","kind":"Window","offset":87.5,"width":19,"height":6,"sill":15},{"id":"74f144d7-e063-457b-9b93-55bc94067fc4","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:6","kind":"Window","offset":69.33333333333333,"width":9.666666666666666,"height":6,"sill":15},{"id":"d01f62ad-f586-44b3-a875-27b64a570097","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:6","kind":"Window","offset":36.83333333333333,"width":6.5,"height":6,"sill":15},{"id":"ebd790c7-af1f-4f70-8f13-b76ae637ad03","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:6","kind":"Window","offset":22.66666666666667,"width":6.5,"height":6,"sill":15},{"id":"b284f457-497c-4033-92b9-a426acd6492f","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:6","kind":"Window","offset":22.66666666666667,"width":6.5,"height":6,"sill":3},{"id":"1cdc9c28-33ab-4b36-b54a-e58b56ebfaf0","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:6","kind":"Window","offset":36.83333333333333,"width":6.5,"height":6,"sill":3},{"id":"338bcc8f-3b73-4cae-a391-7229edd11cc9","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:6","kind":"Window","offset":52.00000000000001,"width":9.666666666666666,"height":6,"sill":15},{"id":"1e289f82-6ace-4dd4-8311-0cee80d282b6","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:6","kind":"Window","offset":52.00000000000001,"width":9.666666666666666,"height":6,"sill":3},{"id":"27c5131b-5052-4113-9a9e-4c33aa6df187","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:6","kind":"Window","offset":69.33333333333333,"width":9.666666666666666,"height":6,"sill":3},{"id":"8e240526-db6a-4093-87ae-a8e29a3189d8","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:6","kind":"Infill","offset":87.5,"width":19,"height":6,"sill":9},{"id":"37598bef-5464-41ad-9991-d8019f6ef0e2","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:6","kind":"Infill","offset":22.66666666666667,"width":6.5,"height":6,"sill":9},{"id":"b66e13ee-bc40-496d-a55d-0b79d1864574","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:6","kind":"Infill","offset":36.83333333333333,"width":6.5,"height":6,"sill":9},{"id":"2fcfd6a1-5f09-4e5b-bd72-b0b272720ba5","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:6","kind":"Infill","offset":52.00000000000001,"width":9.666666666666666,"height":6,"sill":9},{"id":"6423b2e7-fc2c-480c-9521-cf8c5dd755da","wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:6","kind":"Infill","offset":69.33333333333333,"width":9.666666666666666,"height":6,"sill":9}],"wallFinishes":[{"wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:0","material":"masonry","height":2.8333333333333335},{"wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:1","material":"masonry","height":2.8333333333333335},{"wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:2","material":"masonry","height":2.8333333333333335},{"wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:3","material":"masonry","height":2.8333333333333335},{"wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:4","material":"masonry","height":2.8333333333333335}],"wallPanels":{"show":true,"width":16,"maxLength":35,"allowance":0,"color":"#d4d8d2","overrides":[{"wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:5","profileId":"smoothwall-1-5","width":12,"panStyle":"flat","color":"#788990","colorName":"Zinc gray (study)","gauge":"24 ga"},{"wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:6","profileId":"smoothwall-1-5","width":12,"panStyle":"flat","color":"#788990","colorName":"Zinc gray (study)","gauge":"24 ga"},{"wallId":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf:7","profileId":"smoothwall-1-5","width":12,"panStyle":"flat","color":"#788990","colorName":"Zinc gray (study)","gauge":"24 ga"},{"wallId":"fb902fee-7681-470e-b673-e9e216bdf3b7","reference":true},{"wallId":"1a8a1c82-7f3e-4f38-9460-003adc7cb16c","reference":true},{"wallId":"0b3ddb34-59d8-4a74-8680-d65c42594001","reference":true},{"wallId":"c5c68dfa-2a18-4c9f-94ea-a01a50db1825","reference":true},{"wallId":"d8b71af3-c159-4035-896b-7e74e00122f1","reference":true},{"wallId":"9e1aeb2b-98ce-4b4d-a29c-1c67ef1be00e","reference":true},{"wallId":"38cfe0cd-4dbc-4f40-a16d-2eef25111851","reference":true},{"wallId":"daacc145-9d4a-48e4-b3f0-9a2cbe6b08ec","reference":true}],"profileId":"board-batten","panStyle":"light-striated","gauge":"24 ga","colorName":"Light gray (study)"},"version":16,"address":"4951 LOGISTICS ST SE, SALEM, OR 97317","origin":{"lat":0,"lng":0},"outlines":[],"faces":[{"id":"43f06f4e-9bec-4669-856a-3187f6c432e3","name":"Warehouse north","type":"Main roof","pitch":1,"bearing":0,"eave":27.25,"points":[{"lat":0.00004107097478994453,"lng":-0.00043398330028041374},{"lat":0.00004107097478994453,"lng":0.00018208132156875408},{"lat":0.0002190451988797041,"lng":0.00018208132156875408},{"lat":0.0002190451988797041,"lng":-0.00043398330028041374}],"edges":["Ridge","Flashing","Eave","Rake"]},{"id":"3327dfd5-aae0-4387-9b86-4ad48235719b","name":"Warehouse south and projection","type":"Main roof","pitch":1,"bearing":180,"eave":23.5,"points":[{"lat":-0.0002190451988797041,"lng":-0.00043398330028041374},{"lat":-0.0002190451988797041,"lng":-0.0003584583410833491},{"lat":-0.00026011617366964866,"lng":-0.0003584583410833491},{"lat":-0.00026011617366964866,"lng":0.00002715247777779671},{"lat":-0.0002190451988797041,"lng":0.00002715247777779671},{"lat":-0.0002190451988797041,"lng":0.00018208132156875408},{"lat":-0.00013690324929981507,"lng":0.00018208132156875408},{"lat":0.00004107097478994453,"lng":0.00018208132156875408},{"lat":0.00004107097478994453,"lng":-0.00043398330028041374}],"edges":["Eave","Rake","Eave","Rake","Eave","Rake","Flashing","Ridge","Rake"]},{"covering":"membrane","independent":true,"id":"740cfafa-1416-40d1-ab33-5f82b61aea64","name":"Office north · membrane","type":"Main roof","pitch":1,"bearing":0,"eave":27.25,"points":[{"lat":0.00004107097478994453,"lng":0.00018208132156875408},{"lat":0.00004107097478994453,"lng":0.00043398330028041374},{"lat":0.0002190451988797041,"lng":0.00043398330028041374},{"lat":0.0002190451988797041,"lng":0.00018208132156875408}],"edges":["Unlabeled","Unlabeled","Unlabeled","Unlabeled"]},{"covering":"membrane","independent":true,"id":"e41544c7-c3ef-474e-bb3f-2dea6b34f829","name":"Office south · membrane","type":"Main roof","pitch":1,"bearing":180,"eave":27.249999999999996,"points":[{"lat":-0.00013690324929981507,"lng":0.00018208132156875408},{"lat":-0.00013690324929981507,"lng":0.00043398330028041374},{"lat":0.00004107097478994453,"lng":0.00043398330028041374},{"lat":0.00004107097478994453,"lng":0.00018208132156875408}],"edges":["Unlabeled","Unlabeled","Unlabeled","Unlabeled"]},{"covering":"membrane","independent":true,"id":"7a657dc6-96ab-49db-b034-270f567320d8","name":"Upper entry canopy · membrane","type":"Porch","pitch":0,"bearing":0,"eave":24.5,"points":[{"lat":0.0002190451988797041,"lng":0.0003180718825399038},{"lat":0.0002190451988797041,"lng":0.00043398330028041374},{"lat":0.00008305463790855448,"lng":0.00043398330028041374},{"lat":0.00008305463790855448,"lng":0.0004476736252103953},{"lat":0.00023273552380968565,"lng":0.0004476736252103953},{"lat":0.00023273552380968565,"lng":0.0003180718825399038}],"edges":["Unlabeled","Unlabeled","Unlabeled","Unlabeled","Unlabeled","Unlabeled"]},{"covering":"deck","independent":true,"id":"f18e7a0a-507b-4ab2-8666-50493be445d9","name":"North entry · painted deck","type":"Porch","pitch":0.25,"bearing":0,"eave":11.583333333333334,"points":[{"lat":0.0002190451988797041,"lng":0.000337922853688377},{"lat":0.0002190451988797041,"lng":0.0004173267382822697},{"lat":0.00022999745882368932,"lng":0.0004173267382822697},{"lat":0.00022999745882368932,"lng":0.000337922853688377}],"edges":["Unlabeled","Unlabeled","Unlabeled","Unlabeled"]},{"covering":"deck","independent":true,"id":"59a2504f-8897-46b6-9ff6-dc5daa47db56","name":"East entry · painted deck","type":"Porch","pitch":0.25,"bearing":90,"eave":11.583333333333334,"points":[{"lat":0.00010130840448186316,"lng":0.00043398330028041374},{"lat":0.00010130840448186316,"lng":0.000444935560224399},{"lat":0.0001560697042017892,"lng":0.000444935560224399},{"lat":0.0001560697042017892,"lng":0.00043398330028041374}],"edges":["Unlabeled","Unlabeled","Unlabeled","Unlabeled"]}],"building":{"kind":"multi-gable","parts":[{"id":"c0eb4606-24e7-40d0-9a9c-32976f06bdbf","name":"WOODCRAFTERS","wallHeight":34,"footprint":[{"lat":0.0002190451988797041,"lng":0.00018208132156875408},{"lat":0.0002190451988797041,"lng":-0.00043398330028041374},{"lat":0.00004107097478994453,"lng":-0.00043398330028041374},{"lat":-0.0002190451988797041,"lng":-0.00043398330028041374},{"lat":-0.0002190451988797041,"lng":0.00018208132156875408},{"lat":-0.00013690324929981507,"lng":0.00018208132156875408},{"lat":-0.00013690324929981507,"lng":0.00043398330028041374},{"lat":0.0002190451988797041,"lng":0.00043398330028041374}],"wallNames":["Warehouse / North","Warehouse / West - north slope","Warehouse / West - south slope","Warehouse / South","Warehouse / East return","Office / South","Office / East","Office / North"],"porchWalls":[5,6,7],"roofFaceIds":["43f06f4e-9bec-4669-856a-3187f6c432e3","3327dfd5-aae0-4387-9b86-4ad48235719b"],"planSource":{"file":"Architectural plans · 25 sheets","notes":["Automatic draft · 7 roof planes · 43 windows · 8 doors · 17 garage doors","South projection about 15 ft deep. Confirm with the building manufacturer. Review long roof runs.","Warehouse 225 × 160 ft · office 92 × 130 ft · main pitch 1/12","Canopies · North 29′ × 4′ · East 20′ × 4′ · Upper L 5′ deep","Floor sheet 6 · roof sheet 10 · elevation sheet 11","Editable defaults · 18″ MS200 on warehouse roof, 16″ Board and Batten on warehouse walls and 12″ × 1½″ SmoothWall on office walls. Confirm gauges, pan finishes and colors.","Lengths are continuous roof runs. Review runs above the panel limit for field forming or approved end laps. No splices or end allowances included.","Trim estimate covers ridge, rake and eave only. Allow separately for parapet caps, drainage, canopy fascia, fins, casings, soffits and flashings.","Ridge 65 ft from north. Office parapet 34 ft. Membrane and deck surfaces excluded from metal roofing.","Masonry starts at grade and extends 34 inches on the warehouse.","A2.3 (sheet 10) · South projection 140'-10\" wide, 27'-7\" from the west end and 56'-7\" from the east end.","South projection depth about 15' from the outline only. The roof plan defers depth to the metal building manufacturer.","A2.3 (sheet 10) and A6.2.1 (sheet 20) · Upper L canopy projects 5' on both sides. Outside runs 47'-4\" north and 54'-8\" east, including the corner.","A6.1.1 (sheet 18) · North lower canopy 29' by 4', starting 6'-1\" west of the northeast corner.","A6.1.1 (sheet 18) · East lower canopy 20' by 4', starting 23' south of the northeast corner.","Sheet 11 · Canopy undersides 23 ft upper and 11 ft lower. Lower deck pitch 1/4:12.","Fascia heights are estimated from elevations. Upper membrane shown level. Check framing and tapered insulation before ordering.","Door schedule on sheet 25 matched 25 exterior symbols. Check nominal sizes, jambs and plotted offsets. Printed setbacks and spacing take precedence over conflicting symbols.","Sheet 11 · 43 window units including sidelights and transoms. Positions and frames measured from plotted glazing. Check rough openings with the window supplier.","Check the differing upper and lower frame widths at 1 stacked opening. The infill uses the lower width.","9 wood infills identified from horizontal hatching between stacked windows and excluded from metal siding."],"openings":[{"id":"6b6c84cb-4045-418d-ba35-b95f54f84ba5","detail":"North · 100A · 225.667 ft from west datum"},{"id":"3c9ed2d9-21aa-4466-a020-61e3be2ec713","detail":"North · 100B · 217.333 ft from west datum"},{"id":"76bf93e7-c36b-43ef-b3b0-cfc12b187199","detail":"North · 100C · 144 ft from west datum"},{"id":"1d5c708e-99cc-4d31-bd48-675a91c0c252","detail":"North · 100D · 135.833 ft from west datum"},{"id":"89b0ae47-877f-4aff-932b-49ab2ef89b84","detail":"North · 100E · 32 ft from west datum"},{"id":"3b8485d1-ad95-408d-b50d-14c70b120f1c","detail":"North · 100F · 23.833 ft from west datum"},{"id":"085fd880-821e-4fc0-ae28-9c7039beeead","detail":"West · 100G · 23.5 ft from north datum"},{"id":"d7dfb759-a93a-4dba-82d1-5281871fbada","detail":"West · 100H · 34.167 ft from north datum"},{"id":"495c6169-6f6b-4529-a828-9c1b5112433c","detail":"West · 100J · 44.833 ft from north datum"},{"id":"46a5ab86-aa5d-403e-a199-0724eb4e570e","detail":"West · 100K · 55.5 ft from north datum"},{"id":"374c55f8-3966-49fc-b6cd-9ef4ae1d816d","detail":"West · 100L · 66.167 ft from north datum"},{"id":"a01e36d3-43f9-4a29-b34b-63b907519870","detail":"West · 100M · 76.833 ft from north datum"},{"id":"1109b54d-4942-4c6a-925d-2dff4f21e89b","detail":"West · 100N · 87.5 ft from north datum"},{"id":"96ee37dd-b35b-4e50-ad5a-26f644c2353a","detail":"West · 100P · 98.167 ft from north datum"},{"id":"75eba577-cf91-4656-ab70-e3fd07c47376","detail":"West · 100Q · 108.833 ft from north datum"},{"id":"74255489-28b5-4637-aa49-f1d9cc96b555","detail":"West · 100R · 119.5 ft from north datum"},{"id":"b2af5591-a389-421e-808f-b3d419e81e02","detail":"South · 100S · 32 ft from west datum"},{"id":"26323859-5286-4efa-b972-f5f04001b6bd","detail":"South · 100T · 57.167 ft from west datum"},{"id":"3b030420-c938-4723-9497-bab3391349f2","detail":"South · 100U · 135.833 ft from west datum"},{"id":"5e995fce-08fb-4ddf-b5eb-b2941dea4e83","detail":"South · 100V · 144 ft from west datum"},{"id":"206a420f-fdcb-4646-be87-302b4e42c509","detail":"South · 100W · 217.333 ft from west datum"},{"id":"08c3c866-0ced-4145-93dc-31826f2693db","detail":"Return · 100X · 146.5 ft from north datum"},{"id":"000911d5-a56f-4e27-ac70-1af4b9cce547","detail":"Return · 100Y · 135.5 ft from north datum"},{"id":"f79de444-92ea-452f-812a-cc35cc0f9833","detail":"North · 103A · 282.5 ft from west datum"},{"id":"acfd2afa-713f-45f3-b2fb-fa108ca2719d","detail":"East · 103B · 30 ft from north datum"},{"id":"fb4ec647-4462-41a0-9912-2671d08c0228","detail":"North · North-Window-1 · 5 ft from west datum"},{"id":"05d84540-bad7-403c-91af-d30b427ee7a2","detail":"North · North-Window-2 · 19 ft from west datum"},{"id":"c0ae3c70-fe35-4522-9775-9f52abd4733c","detail":"North · North-Window-3 · 33 ft from west datum"},{"id":"fdebb211-5de3-4ddb-9bad-ca6d7d9546b5","detail":"North · North-Window-4 · 61 ft from west datum"},{"id":"afd8034a-ce2c-4795-bb69-bce08f8b7175","detail":"North · North-Window-5 · 47 ft from west datum"},{"id":"150940e5-1e5d-497d-8237-a385e0b1f71b","detail":"North · North-Window-6 · 75 ft from west datum"},{"id":"96a59c5a-ffef-49e0-82ad-bbb164f2eb71","detail":"North · North-Window-7 · 89 ft from west datum"},{"id":"e1e78008-7a36-41a2-b233-241474107bee","detail":"North · North-Window-8 · 103 ft from west datum"},{"id":"0c5b74e3-9612-413e-9416-d3de1a7ddd9a","detail":"North · North-Window-9 · 117 ft from west datum"},{"id":"718cd481-6ffc-4d6a-bae6-e94dced7b98c","detail":"North · North-Window-10 · 131 ft from west datum"},{"id":"3e55d46c-64fb-4392-9e61-d6e473244ca6","detail":"North · North-Window-11 · 215 ft from west datum"},{"id":"90623e52-a89b-4fbc-b823-f84bdb2c3ff9","detail":"North · North-Window-12 · 201 ft from west datum"},{"id":"44742b8e-2b1c-4740-8bb2-c474ef60cce5","detail":"North · North-Window-13 · 187 ft from west datum"},{"id":"2ee91d93-2efa-4a22-955e-18208ba2b042","detail":"North · North-Window-14 · 173 ft from west datum"},{"id":"3a6fe816-5e0d-4754-a6b7-aef9d28dec72","detail":"North · North-Window-15 · 159 ft from west datum"},{"id":"b372fbe6-9221-4c6d-bc0b-de6b0c98e13a","detail":"North · North-Window-16 · 145 ft from west datum"},{"id":"f0840aef-0170-4b6f-960a-8864cb541607","detail":"North · North-Window-17 · 294.5 ft from west datum"},{"id":"298a6177-2976-4c8e-8178-ce893a0038be","detail":"North · North-Window-18 · 294.5 ft from west datum"},{"id":"492a71a5-e734-4bef-a8f0-475c98e0b1de","detail":"North · North-Window-19 · 282.333 ft from west datum"},{"id":"0e8075e7-9b60-472c-938f-d947c89db7ea","detail":"North · North-Window-20 · 282.25 ft from west datum"},{"id":"7a348492-60d7-4a26-a39f-352ddb56e415","detail":"North · North-Infill-21 · 294.5 ft from west datum"},{"id":"27cc828f-3a8b-4d0e-8124-9694707b3f53","detail":"North · North-Infill-22 · 282.333 ft from west datum"},{"id":"211956f7-a023-49a3-9db6-11b470a42d03","detail":"South · South-Window-23 · 293.75 ft from west datum"},{"id":"a037b38b-0d7c-4dcc-9c61-56807ae35b49","detail":"South · South-Window-24 · 293.75 ft from west datum"},{"id":"009a8949-408a-4d86-bc5d-b98db818648b","detail":"South · South-Window-25 · 283.083 ft from west datum"},{"id":"160a4f2e-4380-4050-af54-63a46104aa78","detail":"South · South-Window-26 · 283.083 ft from west datum"},{"id":"cde3253f-0b82-48c1-bbbe-972a69eab0b4","detail":"South · South-Window-27 · 272.417 ft from west datum"},{"id":"32c77f29-db7a-4eea-b150-0f58fe66ad48","detail":"South · South-Window-28 · 5 ft from west datum"},{"id":"aa41139e-0518-41be-ad07-1d85fdf15182","detail":"South · South-Window-29 · 19 ft from west datum"},{"id":"32175123-cb3d-4568-ab80-b0e78da79b6a","detail":"South · South-Window-30 · 215 ft from west datum"},{"id":"2719fb0d-45b1-4718-b9aa-6cc8ee6aac95","detail":"South · South-Window-31 · 201 ft from west datum"},{"id":"087b58c8-b53b-4092-b39a-b668c7f61db6","detail":"South · South-Window-32 · 187 ft from west datum"},{"id":"1683d362-dce9-435e-83ce-06cb102e1ad9","detail":"South · South-Window-33 · 173 ft from west datum"},{"id":"dcab8bfd-20b7-497d-bd09-69382ff02402","detail":"South · South-Infill-34 · 293.75 ft from west datum"},{"id":"91bfcaf4-9b90-452d-805a-99f3cafb8f81","detail":"South · South-Infill-35 · 283.083 ft from west datum"},{"id":"1511d37c-50e4-456c-9523-c217dca06172","detail":"East · East-Window-36 · 23.5 ft from north datum"},{"id":"9946dfe9-1b7c-410e-bb00-664b5fdc1d59","detail":"East · East-Window-37 · 36 ft from north datum"},{"id":"f76a5e81-4e95-44da-8586-90ab7300eb91","detail":"East · East-Window-38 · 30 ft from north datum"},{"id":"48245ac4-4ac8-4b15-9fd8-c58c69063b4c","detail":"East · East-Window-39 · 23.5 ft from north datum"},{"id":"74f144d7-e063-457b-9b93-55bc94067fc4","detail":"East · East-Window-40 · 51 ft from north datum"},{"id":"d01f62ad-f586-44b3-a875-27b64a570097","detail":"East · East-Window-41 · 86.667 ft from north datum"},{"id":"ebd790c7-af1f-4f70-8f13-b76ae637ad03","detail":"East · East-Window-42 · 100.833 ft from north datum"},{"id":"b284f457-497c-4033-92b9-a426acd6492f","detail":"East · East-Window-43 · 100.833 ft from north datum"},{"id":"1cdc9c28-33ab-4b36-b54a-e58b56ebfaf0","detail":"East · East-Window-44 · 86.667 ft from north datum"},{"id":"338bcc8f-3b73-4cae-a391-7229edd11cc9","detail":"East · East-Window-45 · 68.333 ft from north datum"},{"id":"1e289f82-6ace-4dd4-8311-0cee80d282b6","detail":"East · East-Window-46 · 68.333 ft from north datum"},{"id":"27c5131b-5052-4113-9a9e-4c33aa6df187","detail":"East · East-Window-47 · 51 ft from north datum"},{"id":"8e240526-db6a-4093-87ae-a8e29a3189d8","detail":"East · East-Infill-48 · 23.5 ft from north datum"},{"id":"37598bef-5464-41ad-9991-d8019f6ef0e2","detail":"East · East-Infill-49 · 100.833 ft from north datum"},{"id":"b66e13ee-bc40-496d-a55d-0b79d1864574","detail":"East · East-Infill-50 · 86.667 ft from north datum"},{"id":"2fcfd6a1-5f09-4e5b-bd72-b0b272720ba5","detail":"East · East-Infill-51 · 68.333 ft from north datum"},{"id":"6423b2e7-fc2c-480c-9521-cf8c5dd755da","detail":"East · East-Infill-52 · 51 ft from north datum"}],"southProjection":{"faceId":"3327dfd5-aae0-4387-9b86-4ad48235719b","depth":15,"confirmed":false}}}]},"settings":{"groupPanelLengths":false,"width":18,"maxLength":60,"allowance":0,"color":"#516571","autoSnap":true,"snapTolerance":6,"gridSnap":true,"profileId":"ms-200","panStyle":"flat"},"materials":{"panelType":"MS-200™","gauge":"24 ga","colorName":"Slate gray (study)"},"customer":{"name":"","company":"","phone":"","email":""},"quote":{"projectName":"Woodcrafters 24076 - Exterior Takeoff","number":"","date":"2026-12-21","validUntil":"","taxRate":0,"materialPricePerSqFt":0,"trimPrices":{"Ridge":0,"Hip":0,"Valley":0,"Rake":0,"Eave":0},"accessories":[],"notes":"Preliminary estimate. Verify at the site. Floor sheet 6 · roof sheet 10 · elevation sheet 11. Warehouse 225 × 160 ft · office 92 × 130 ft · main pitch 1/12. South projection about 15 ft deep. Confirm with the building manufacturer. Review long roof runs. A2.3 (sheet 10) · South projection 140'-10\" wide, 27'-7\" from the west end and 56'-7\" from the east end. South projection depth about 15' from the outline only. The roof plan defers depth to the metal building manufacturer. A2.3 (sheet 10) and A6.2.1 (sheet 20) · Upper L canopy projects 5' on both sides. Outside runs 47'-4\" north and 54'-8\" east, including the corner. A6.1.1 (sheet 18) · North lower canopy 29' by 4', starting 6'-1\" west of the northeast corner. A6.1.1 (sheet 18) · East lower canopy 20' by 4', starting 23' south of the northeast corner. Sheet 11 · Canopy undersides 23 ft upper and 11 ft lower. Lower deck pitch 1/4:12. Fascia heights are estimated from elevations. Upper membrane shown level. Check framing and tapered insulation before ordering. Door schedule on sheet 25 matched 25 exterior symbols. Check nominal sizes, jambs and plotted offsets. Printed setbacks and spacing take precedence over conflicting symbols. Sheet 11 · 43 window units including sidelights and transoms. Positions and frames measured from plotted glazing. Check rough openings with the window supplier. Check the differing upper and lower frame widths at 1 stacked opening. The infill uses the lower width. 9 wood infills identified from horizontal hatching between stacked windows and excluded from metal siding. Editable defaults · 18″ MS200 on warehouse roof, 16″ Board and Batten on warehouse walls and 12″ × 1½″ SmoothWall on office walls. Confirm gauges, pan finishes and colors. Lengths are continuous roof runs. Review runs above the panel limit for field forming or approved end laps. No splices or end allowances included. Trim estimate covers ridge, rake and eave only. Allow separately for parapet caps, drainage, canopy fascia, fins, casings, soffits and flashings."},"panelOverrides":[],"ui":{"step":5,"view":"three","showPanels":true,"selectedFaceId":"43f06f4e-9bec-4669-856a-3187f6c432e3","selectedOutlineId":null,"selectedEdge":null,"map":null,"camera":{"target":{"x":0,"y":5,"z":0},"radius":232.3076923076923,"theta":2.55,"phi":1.21}}};
 const title=sharedProject.quote.projectName;
 let publicReport;
 function refreshShareContext(state){
