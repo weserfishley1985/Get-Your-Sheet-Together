@@ -1,5 +1,6 @@
 // This path accepts only displayed sheets. No model attachments, project
 // identifiers, saved geometry, file hashes or network services are consulted.
+import {analyzeDwg} from './dwg-geometry.mjs';
 import {analyzeRevit} from './revit-project.mjs';
 import {isPlannerReport} from './report.mjs';
 import {readWallFinishes} from './auto-finishes.mjs';
@@ -53,7 +54,14 @@ export async function analyzeBlueprint(doc,filename,{signal,onProgress}={}){
   function step(msg){signal?.throwIfAborted();onProgress?.(msg);}
   if(doc.pages[0]?.revit){
     step('Validating native roof surfaces and hosted openings…');
-    return analyzeRevit(doc.pages[0].revit,filename);
+    return analyzeRevit(doc.pages[0].revit,doc.pages[0].sourceFile||filename);
+  }
+  const host=doc.pages.find(p=>p.dwg);
+  if(host&&doc.pages.length===1){
+    filename=host.sourceFile||filename;
+    step('Checking 3D roof faces, exterior walls and drawing links…');
+    const native=analyzeDwg(host,recognizePlan(doc.pages),filename);
+    if(native)return native;
   }
   step('Reading dimensions and elevation labels…');
   if(doc.pages.some(page=>isPlannerReport(page.lines||[])))

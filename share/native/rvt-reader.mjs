@@ -1,4 +1,4 @@
-import {revitRoofs} from './rvt-roofs.mjs';
+import {revitRoofs} from './rvt-roofs.mjs?v=2';
 
 // rvt-rs reports project coordinates in feet, including metric Revit projects.
 // Intersect actual wall centre lines at joins. A bounding box is never a footprint.
@@ -146,13 +146,13 @@ function cutOpenings(model,hosts,base){
   return {openings,estimated,skipped};
 }
 
-export function readRevit(model,diagnostics={}){
+export function readRevit(model,diagnostics={},measuredRoof){
   const entities=model?.entities;
   if(!Array.isArray(entities)||entities.length>250000)throw Error('The Revit project is too complex for this browser.');
   const walls=wallsOf(entities);
   if(walls.length>8000)throw Error('Select a smaller Revit model containing just the exterior.');
-  const roof=revitRoofs(model);
-  if(!walls.length&&!roof.faces.length)throw Error('No readable walls or roof surfaces in this RVT. Open a building project containing the exterior.');
+  const roof=measuredRoof??revitRoofs(model);
+  if(!walls.length&&!roof.faces.length&&!measuredRoof)throw Error('No readable walls or roof surfaces in this RVT. Open a building project containing the exterior.');
   const year=Number(diagnostics.input?.revit_version)||0;
   const notes=['Native Revit '+(year||'project')+' · Wall centerlines and roof top surfaces in project coordinates. Check exterior face offsets and wall finishes.',...roof.notes];
   const candidates=walls.filter(w=>w.outside!==false&&w.reliable);
@@ -180,5 +180,5 @@ export function readRevit(model,diagnostics={}){
   const faces=roof.faces.map(f=>({...f,points:f.points.map(({x,y,z})=>({x,y,z:z-base}))}));
   const paths=walls.map(w=>({layer:'Wall',points:[w.a,w.b]}));
   for(const f of faces)paths.push({layer:'Roof',points:[...f.points,f.points[0]]});
-  return {paths,notes,ring,faces,height,openings,year,reviewOnly:!!roof.partial||unresolved||![2023,2024,2025].includes(year)};
+  return {base,paths,notes,ring,faces,height,openings,year,reviewOnly:!!roof.partial||unresolved||![2023,2024,2025].includes(year)};
 }

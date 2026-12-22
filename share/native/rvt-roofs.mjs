@@ -21,6 +21,52 @@ function onEdge(a,b,p) {
   return Math.abs(cross(a,b,p))<=epsilon*dist(a,b)&&
     (p.x-a.x)*(p.x-b.x)+(p.y-a.y)*(p.y-b.y)<=epsilon*epsilon;
 }
+
+// Segment a long ridge or valley where a shorter roof lands on it.
+// Require agreement in height as well as plan, so an unrelated lower
+// canopy cannot change a high roof's edge labels or measured length.
+export function splitRoofEdges(faces) {
+  requireShape(Array.isArray(faces)&&faces.length<=100,'too many roof planes');
+  const vertices=[];
+  for(const face of faces){
+    requireShape(face.points?.length>=3&&face.points.length<=300,'unsupported roof perimeter');
+    for(const p of face.points){
+      requireShape(finite(p.x)&&finite(p.y)&&finite(p.z??0),'invalid roof corner');
+      vertices.push(p);
+    }
+  }
+  requireShape(vertices.length<=4800,'roof junction complexity');
+  let total=0;
+  return faces.map(face=>{
+    const points=[],edgeKinds=[],ring=face.points;
+    for(let i=0;i<ring.length;i++){
+      const a=ring[i],b=ring[(i+1)%ring.length],length=dist(a,b);
+      const kind=face.edgeKinds?.[i]||'';
+      requireShape(length>epsilon,'zero length roof edge');
+      const xmin=Math.min(a.x,b.x)-epsilon,xmax=Math.max(a.x,b.x)+epsilon;
+      const ymin=Math.min(a.y,b.y)-epsilon,ymax=Math.max(a.y,b.y)+epsilon;
+      const splits=[];
+      for(const p of vertices){
+        if(p===a||p===b||p.x<xmin||p.x>xmax||p.y<ymin||p.y>ymax)continue;
+        if(Math.abs(cross(a,b,p))>epsilon*length)continue;
+        const d=((p.x-a.x)*(b.x-a.x)+(p.y-a.y)*(b.y-a.y))/length;
+        if(d<=epsilon||length-d<=epsilon)continue;
+        const h=(a.z??0)+d/length*((b.z??0)-(a.z??0));
+        if(Math.abs(h-(p.z??0))<=epsilon)splits.push({p,d});
+      }
+      points.push(a);edgeKinds.push(kind);
+      let last=0;
+      for(const {p,d} of splits.sort((a,b)=>a.d-b.d)){
+        if(d-last<=epsilon)continue;
+        points.push(p);edgeKinds.push(kind);last=d;
+      }
+      requireShape(points.length<=300,'too many roof edge junctions');
+    }
+    total+=points.length;
+    requireShape(total<=4800,'roof junction complexity');
+    return {...face,points,edgeKinds};
+  });
+}
 function intersects(a,b,c,d) {
   return (cross(a,b,c)>0)!==(cross(a,b,d)>0)&&(cross(c,d,a)>0)!==(cross(c,d,b)>0);
 }
@@ -68,7 +114,95 @@ function overlap(a,b) {
   return false;
 }
 
-function meshPlanes(mesh,place) {
+// Separate the oriented boundary loops without bridging across a skylight.
+function boundaryLoops(next,points){
+  const loops=[];
+  while(next.size){
+    const start=next.keys().next().value,loop=[];
+    let u=start;
+    do{
+      requireShape(next.has(u),'open roof edges');
+      loop.push(points[u]);const last=u;u=next.get(u);next.delete(last);
+    }while(u!==start);
+    requireShape(loops.length<=32,'too many roof openings');
+    loops.push(loop);
+  }
+  return loops;
+}
+
+// The project schema stores simple polygons. Slice across the roof at each
+// change of profile, using cut lines parallel to the fall so that remaining
+// panel runs stay continuous. Coalesce adjacent strips with matching ends.
+function partition(outer,holes,dx,dy){
+  const loops=[outer,...holes];
+  requireShape(holes.length<=32&&loops.reduce((n,r)=>n+r.length,0)<=1200,'roof opening complexity');
+  for(let i=1;i<loops.length;i++){
+    for(let j=0;j<i;j++){
+      const a=loops[i],b=loops[j];
+      requireShape(inside(a[0],b)===(j===0)&&!inside(b[0],a),'nested or exterior roof openings');
+      for(let k=0;k<a.length;k++)for(let l=0;l<b.length;l++){
+        const v=a[k],w=a[(k+1)%a.length],p=b[l],q=b[(l+1)%b.length];
+        requireShape(!(onEdge(v,w,p)||onEdge(p,q,v)||intersects(v,w,p,q)),'touching roof openings');
+      }
+    }
+  }
+  const rise=Math.hypot(dx,dy),origin=outer[0];
+  let ux=1,uy=0;
+  if(rise>epsilon){ux=dy/rise;uy=-dx/rise;}
+  else{
+    let longest=0;
+    for(let i=0;i<outer.length;i++){
+      const a=outer[i],b=outer[(i+1)%outer.length],d=dist(a,b);
+      if(d>longest){longest=d;ux=(b.x-a.x)/d;uy=(b.y-a.y)/d;}
+    }
+  }
+  const u=p=>ux*(p.x-origin.x)+uy*(p.y-origin.y);
+  const v=p=>ux*(p.y-origin.y)-uy*(p.x-origin.x);
+  const breaks=[],edges=[];
+  for(const ring of loops)for(let i=0;i<ring.length;i++){
+    const a=ring[i],b=ring[(i+1)%ring.length],start=u(a),end=u(b);
+    breaks.push(start);
+    if(Math.abs(start-end)<epsilon)continue;
+    const at=x=>{
+      if(Math.abs(x-start)<epsilon)return a;
+      if(Math.abs(x-end)<epsilon)return b;
+      const t=(x-start)/(end-start);
+      return {x:a.x+t*(b.x-a.x),y:a.y+t*(b.y-a.y),z:a.z+t*(b.z-a.z)};
+    };
+    edges.push({left:Math.min(start,end),right:Math.max(start,end),at});
+  }
+  const cuts=breaks.sort((a,b)=>a-b).filter((t,i,all)=>!i||t-all[i-1]>epsilon);
+  const bands=[];
+  let previous=[],visits=0;
+  for(let i=1;i<cuts.length;i++){
+    const left=cuts[i-1],right=cuts[i],mid=(left+right)/2;
+    const active=edges.filter(e=>e.left<mid&&e.right>mid).map(e=>({at:e.at,y:v(e.at(mid))})).sort((a,b)=>a.y-b.y);
+    requireShape(active.length%2===0&&(visits+=active.length)<=12000,'ambiguous roof opening contours');
+    const current=[];
+    for(let j=0;j<active.length;j+=2){
+      const a=active[j].at(left),b=active[j].at(right),c=active[j+1].at(right),d=active[j+1].at(left);
+      const prior=dist(a,d)>epsilon&&previous.find(prev=>dist(prev.low.at(-1),a)<epsilon&&dist(prev.high.at(-1),d)<epsilon);
+      const band=prior||{low:[a],high:[d],witness:{
+        x:(a.x+b.x+c.x+d.x)/4,y:(a.y+b.y+c.y+d.y)/4}};
+      if(!prior)bands.push(band);
+      requireShape(bands.length<=100,'too many sections around openings');
+      band.low.push(b);band.high.push(c);current.push(band);
+    }
+    previous=current;
+  }
+  const pieces=bands.map(({low,high,witness})=>{
+    const p=low.concat(high.reverse());
+    const ring=outline(p.filter((a,i)=>dist(a,p[(i+1)%p.length])>epsilon));
+    requireShape(signedArea(ring)>.001,'small fragments beside a roof opening');
+    return {ring,witness,outer};
+  });
+  const full=signedArea(outer)-holes.reduce((sum,h)=>sum+signedArea(h),0);
+  const actual=pieces.reduce((sum,b)=>sum+signedArea(b.ring),0);
+  requireShape(full>0&&Math.abs(full-actual)<Math.max(.0001,full*1e-6),'roof opening area mismatch');
+  return pieces;
+}
+
+function meshPlanes(mesh,place,voidCount) {
   const vertices=mesh.vertices_feet,triangles=mesh.triangles;
   requireShape(Array.isArray(vertices)&&Array.isArray(triangles)&&vertices.length<=120000&&triangles.length<=80000,
     'unsupported mesh size');
@@ -104,7 +238,7 @@ function meshPlanes(mesh,place) {
     }
   }
   requireShape(tops.length&&Math.abs(high-allHigh)<epsilon,'ambiguous top surfaces');
-  const result=[];
+  const result=[],holes=[];
   let corners=0;
   for(const seed of tops) {
     if(seed.visited)continue;
@@ -127,63 +261,177 @@ function meshPlanes(mesh,place) {
         }
       }
     }
-    const start=next.keys().next().value,loop=[];
-    let u=start;
-    do{
-      requireShape(next.has(u),'open roof edges');
-      loop.push(p[u]);const last=u;u=next.get(u);next.delete(last);
-    }while(u!==start);
-    requireShape(!next.size,'roof voids or multiple loops');
-    const ring=outline(loop);
-    requireShape(Math.abs(signedArea(ring)-area)<Math.max(.001,area*1e-5),'inconsistent projected area');
-    corners+=ring.length;
-    requireShape(corners<=1200,'too many roof corners');
+    const loops=boundaryLoops(next,p);
+    const outer=loops.filter(loop=>signedArea(loop)>0);
+    requireShape(outer.length===1,'ambiguous outer roof boundary');
+    const ring=outline(outer[0]);
+    const inner=loops.filter(loop=>loop!==outer[0]).map(loop=>outline(loop.reverse()));
+    holes.push(...inner);
+    requireShape(holes.length<=voidCount,'unconfirmed roof openings');
     const [a,b,c]=seed.edges.map(edge=>p[edge.u]);
     const witness={x:(a.x+b.x+c.x)/3,y:(a.y+b.y+c.y)/3};
-    for(const other of result)requireShape(!(inside(witness,other.ring)||inside(other.witness,ring)||
-      overlap(ring,other.ring)||overlap(other.ring,ring)),'overlapping roof surfaces');
-    result.push({ring,witness});
-    requireShape(result.length<=100,'too many roof planes');
+    const pieces=inner.length?partition(ring,inner,seed.dx,seed.dy):[{ring,witness}];
+    const projected=pieces.reduce((sum,piece)=>sum+signedArea(piece.ring),0);
+    requireShape(Math.abs(projected-area)<Math.max(.001,area*1e-5),'inconsistent projected area');
+    for(const piece of pieces){
+      corners+=piece.ring.length;
+      requireShape(corners<=1200&&result.length<100,'roof complexity limit');
+      for(const other of result)requireShape(!(inside(piece.witness,other.ring)||inside(other.witness,piece.ring)||
+        overlap(piece.ring,other.ring)||overlap(other.ring,piece.ring)),'overlapping roof surfaces');
+      result.push(piece);
+    }
   }
-  return result.map(item=>item.ring);
+  // A penetration straddling a ridge leaves a notch in each plane rather
+  // than a separate inner loop on either plane. Check its perimeter on the
+  // complete top mesh, demanding the number of voids declared by Revit.
+  if(holes.length<voidCount||result.length>1){
+    const perimeter=new Map();
+    let manifold=true;
+    for(const edge of edges.values())if(!edge.twin){
+      // Distinct bodies can meet only at an isolated vertex, or leave a
+      // T junction. That is not enough evidence for a new through-hole.
+      if(perimeter.has(edge.u)){manifold=false;break;}
+      perimeter.set(edge.u,edge.v);
+    }
+    requireShape(manifold||holes.length===voidCount,'ambiguous roof opening perimeter');
+    if(manifold){
+      const cutouts=boundaryLoops(perimeter,p).filter(loop=>signedArea(loop)<0);
+      requireShape(cutouts.length===voidCount,'missing or unmatched roof openings');
+      if(holes.length<voidCount){
+        requireShape(cutouts.reduce((sum,loop)=>sum+loop.length,0)<=1200,'roof opening complexity');
+        holes.splice(0,holes.length,...cutouts.map(loop=>loop.reverse()));
+      }
+    }
+  }
+  return {pieces:result,holes};
+}
+
+// A triangular drawing mesh often contains thousands of edges that are
+// internal to the same plane. Remove those diagonals before measuring seams.
+// Only split convex polygons whose fan is fully inside the face.
+export function dwgRoofPlanes(faces){
+  if(faces.length<2||faces.some(({points})=>points.length>4||
+      points.some((p,i)=>cross(p,points[(i+1)%points.length],points[(i+2)%points.length])<=epsilon)))
+    return splitRoofEdges(faces);
+  const vertices_feet=[],triangles=[];
+  for(const {points} of faces){
+    const start=vertices_feet.length;
+    vertices_feet.push(...points);
+    triangles.push([start,start+1,start+2]);
+    if(points.length===4){
+      const [a,b,c,d]=points;
+      const h=cross(a,b,c);
+      const gx=((b.z-a.z)*(c.y-a.y)-(c.z-a.z)*(b.y-a.y))/h;
+      const gy=((c.z-a.z)*(b.x-a.x)-(b.z-a.z)*(c.x-a.x))/h;
+      requireShape(Math.abs(d.z-a.z-gx*(d.x-a.x)-gy*(d.y-a.y))<.001,'warped DWG surface');
+      triangles.push([start,start+2,start+3]);
+    }
+  }
+  const {pieces}=meshPlanes({vertices_feet,triangles},p=>p,0);
+  return splitRoofEdges(pieces.map(({ring})=>({source:'DWG roof mesh',points:ring})));
 }
 
 function roofPlanes(entity,model) {
   const place=transform(entity);
   const prop=name=>entity.property_set?.properties?.find(p=>p.name===name)?.value?.value;
-  requireShape(!(prop('ProfileVoidCount')>0),'roof openings or shaft voids');
+  const extrusion=entity.extrusion,override=extrusion?.profile_override;
+  const profile=override?.ArbitraryWithVoids||override?.ArbitraryClosed;
+  const voids=profile?.voids||[];
+  const count=prop('ProfileVoidCount')??voids.length;
+  requireShape(Number.isInteger(count)&&count>=0&&count<=32&&(!voids.length||voids.length===count),'unconfirmed roof openings');
   const body=entity.solid_shape;
   const mesh=body?.FacetedBrep||body?.TriangulatedFaceSet;
-  if(mesh)return meshPlanes(mesh,place);
+  if(mesh)return meshPlanes(mesh,place,count);
   // An unresolved record box can have exactly the same plan dimensions
   // as a pitched roof. Accept a flat extrusion only with independent
   // confirmation that the full height is the material build-up.
-  const extrusion=entity.extrusion,profile=extrusion?.profile_override?.ArbitraryClosed?.points;
   const layers=model.material_layer_sets?.[entity.material_layer_set_index]?.layers;
   const h=extrusion?.height_feet;
-  requireShape(!body&&Array.isArray(profile)&&profile.length<=1200&&prop('ProfileResolved')===true&&
+  requireShape(!body&&profile&&Array.isArray(voids)&&voids.length===count&&prop('ProfileResolved')===true&&
     Array.isArray(layers)&&layers.length>0&&layers.every(l=>finite(l.thickness_feet)&&l.thickness_feet>=0)&&
     finite(h)&&h>0&&Math.abs(h-layers.reduce((sum,l)=>sum+l.thickness_feet,0))<epsilon,'missing measured roof surfaces');
-  const points=profile.map(([x,y])=>place([x,y,h]));
-  if(points.length>1&&dist(points[0],points.at(-1))<epsilon)points.pop();
-  if(signedArea(points)<0)points.reverse();
-  return [outline(points)];
+  const loop=coords=>{
+    requireShape(Array.isArray(coords)&&coords.length<=1200,'unsupported roof profile');
+    const points=coords.map(([x,y])=>place([x,y,h]));
+    if(points.length>1&&dist(points[0],points.at(-1))<epsilon)points.pop();
+    if(signedArea(points)<0)points.reverse();
+    return outline(points);
+  };
+  const ring=loop(profile.points),holes=voids.map(loop);
+  return {pieces:holes.length?partition(ring,holes,0,0):[{ring}],holes};
+}
+
+const onBoundary=(ring,p)=>ring.some((a,i)=>{
+  const b=ring[(i+1)%ring.length];
+  if(!onEdge(a,b,p))return false;
+  const ratio=dist(a,p)/dist(a,b);
+  return Math.abs(a.z+ratio*(b.z-a.z)-p.z)<epsilon;
+});
+
+function roofFaces(entity,model,source){
+  const {pieces,holes}=roofPlanes(entity,model);
+  const faces=pieces.map(piece=>({points:piece.ring,source}));
+  if(!holes.length)return faces;
+  const split=splitRoofEdges(faces),joins=[];
+  let flashing=0;
+  for(const [n,face] of split.entries()){
+    const outer=pieces[n].outer;
+    face.edgeKinds=face.points.map((a,i)=>{
+      const b=face.points[(i+1)%face.points.length];
+      const mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2,z:(a.z+b.z)/2};
+      if(holes.some(h=>onBoundary(h,mid))){flashing+=dist(a,b);return 'void';}
+      if(!outer||onBoundary(outer,mid))return '';
+      // Both halves of a partition seam must exist. Never treat a
+      // projected cut across a void as a real exposed roof edge.
+      const match=joins.findIndex(pair=>dist(a,pair.b)<epsilon&&dist(b,pair.a)<epsilon&&
+        Math.abs(a.z-pair.b.z)<epsilon&&Math.abs(b.z-pair.a.z)<epsilon);
+      if(match===-1)joins.push({a,b});else joins.splice(match,1);
+      return 'join';
+    });
+  }
+  requireShape(joins.length===0,'unmatched partition cuts');
+  const perimeter=holes.reduce((sum,h)=>sum+h.reduce((n,a,i)=>n+dist(a,h[(i+1)%h.length]),0),0);
+  requireShape(Math.abs(perimeter-flashing)<Math.max(.0001,perimeter*1e-6),'incomplete opening perimeter');
+  return split;
+}
+
+// Grouped roofs can own slab children through either an aggregate record or
+// a body-pieces map. Each piece keeps its own project placement, never the
+// parent's record box. Never import a slab identified as a floor.
+function roofElements(model){
+  const items=model.entities||[],owners=new Set(),children=new Set();
+  const include=(owner,indices)=>{
+    if(items[owner]?.ifc_type!=='IFCROOF'||!Array.isArray(indices))return;
+    for(const i of indices){
+      if(i===owner||!Number.isInteger(i))continue;
+      const e=items[i];
+      if(e?.ifc_type==='IFCROOF'||(e?.ifc_type==='IFCSLAB'&&['ROOF','NOTDEFINED',undefined].includes(e.predefined_type))){
+        owners.add(owner);children.add(i);
+      }
+    }
+  };
+  for(const item of items)if(item?.kind==='Aggregate')include(item.whole,item.parts);
+  if(model.body_pieces instanceof Map)for(const [owner,parts] of model.body_pieces)include(owner,parts);
+  return items.filter((item,i)=>item&&!(owners.has(i)&&!item.solid_shape&&!item.extrusion?.profile_override)&&
+    (children.has(i)||item.ifc_type==='IFCROOF'||(item.ifc_type==='IFCSLAB'&&item.predefined_type==='ROOF')));
 }
 
 export function revitRoofs(model) {
   const faces=[],notes=[];
-  let skipped=0,seen=0,remaining=160000;
-  for(const e of model.entities||[]) {
-    if(e?.ifc_type!=='IFCROOF'&&!(e?.ifc_type==='IFCSLAB'&&e.predefined_type==='ROOF'))continue;
+  let skipped=0,seen=0,remaining=160000,openings=false,facets=false;
+  for(const e of roofElements(model)) {
     const source='Revit roof '+(/^\d{1,20}$/.test(e.type_guid)?e.type_guid:'#'+(seen+1));
     seen++;
     try{
       const mesh=e.solid_shape?.FacetedBrep||e.solid_shape?.TriangulatedFaceSet;
       remaining-=(mesh?.triangles?.length||0)+(mesh?.vertices_feet?.length||0);
       requireShape(seen<=100&&remaining>=0,'roof complexity limit');
-      const rings=roofPlanes(e,model);
-      requireShape(faces.length+rings.length<=100,'too many roof planes');
-      for(const points of rings)faces.push({points,source});
+      const recovered=roofFaces(e,model,source);
+      requireShape(faces.length+recovered.length<=100,'too many roof planes');
+      const penetrated=recovered.some(face=>face.edgeKinds?.includes('void'));
+      openings||=penetrated;
+      facets||=(!penetrated&&recovered.length>8)||recovered.some(f=>f.points.length>40);
+      faces.push(...recovered);
     }catch(error){
       skipped++;
       if(skipped<=4)notes.push(source+' needs review ('+error.message+'). Its planes were omitted.');
@@ -191,5 +439,11 @@ export function revitRoofs(model) {
   }
   if(skipped>4)notes.push((skipped-4)+' additional roofs were omitted. Check all roof sections.');
   if(!seen)notes.push('No roof elements were identified in this Revit model.');
-  return {faces,notes,partial:skipped>0};
+  if(openings)notes.push('Roof openings excluded using measured contours. Check flashing, panel runs and joints between split sections.');
+  if(facets)notes.push('Complex roof surfaces use the measured planar facets. Verify curved sections and seams before ordering.');
+  try{return {faces:splitRoofEdges(faces),notes,partial:skipped>0||openings||facets};}
+  catch{
+    notes.push('Too many roof junctions to align safely. Check unsplit boundaries before building.');
+    return {faces,notes,partial:true};
+  }
 }

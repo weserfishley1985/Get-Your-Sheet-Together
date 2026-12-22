@@ -1,6 +1,6 @@
 import {plannerFileKind} from './file-import.mjs';
 import {readPlanPdf} from './plan-reader.mjs';
-import {readNativeDrawing} from './native-reader.mjs';
+import {readNativeSet} from './native-reader.mjs';
 import {readPlanDxf} from './plan-dxf.mjs';
 import {openTiff} from './plan-tiff.mjs';
 import {unpackPlans} from './plan-archive.mjs';
@@ -11,7 +11,12 @@ const kindOf=async file=>plannerFileKind(new Uint8Array(await file.slice(0,1024)
 
 export async function collectPlanFiles(input,{signal,onProgress}={}) {
   const files=input.sheets||[input],plans=[];
-  if(files.length===1&&await kindOf(files[0])==='rvt')return [{file:files[0],kind:'rvt'}];
+  // Pass directly selected native sets straight to a worker. Keep archive
+  // expansion on the original (smaller) budget, even for RVT files.
+  if(files.length<=8&&input.size<=256*1024*1024&&files.every(f=>/\.(?:rvt|dwg)$/i.test(f.name))){
+    const direct=await Promise.all(files.map(async file=>({file,kind:await kindOf(file)})));
+    if(direct.every(p=>p.kind==='dwg'||p.kind==='rvt'))return direct;
+  }
   if(files.length>32 || input.size>budget)throw Error('Choose up to 32 files totaling at most 64 MB.');
   let left=budget,slots=32;
   for(const file of files){
@@ -33,7 +38,8 @@ export async function collectPlanFiles(input,{signal,onProgress}={}) {
     }
   }
   if(!plans.length)throw Error('No drawing sheets found. Choose the original floor, roof or elevation plans.');
-  if(plans.length>1&&plans.some(p=>p.kind==='rvt'))throw Error('Choose one RVT project at a time. Linked models and separate drawings cannot be merged automatically.');
+  if(plans.some(p=>p.kind==='rvt')&&plans.some(p=>!['dwg','rvt'].includes(p.kind)))
+    throw Error('Select Revit with its RVT and DWG links only. Import other sheets separately.');
   const order=new Intl.Collator('en',{numeric:true,sensitivity:'base'});
   return plans.sort((a,b)=>order.compare(a.file.name,b.file.name));
 }
@@ -77,19 +83,26 @@ async function imageDoc(file,kind,signal){
 }
 
 // One document for one building. Maintain original page indices for both rendering and vector lookup.
-export async function readPlanSet(input,{signal,onProgress}={}){
+export async function readPlanSet(input,{signal,onProgress,placements}={}){
   const plans=await collectPlanFiles(input,{signal,onProgress});
   const docs=[],pages=[],lookup=[];
   const destroy=()=>Promise.allSettled(docs.splice(0).map(d=>Promise.resolve().then(()=>d.destroy?.())));
   let characters=0,lines=0,points=0;
   try{
-    for(const {file,kind} of plans){
+    const native=plans.filter(({kind})=>kind==='dwg'||kind==='rvt');
+    let imported=[];
+    if(native.length){
+      imported=await readNativeSet(native,{signal,onProgress,placements});
+      docs.push(...imported.map(item=>item.doc));
+    }
+    const queue=plans.filter(row=>!native.includes(row)).concat(imported);
+    queue.sort((a,b)=>a.file.name.localeCompare(b.file.name,undefined,{numeric:true}));
+    for(const {file,kind,doc:prepared} of queue){
       signal?.throwIfAborted();
       onProgress?.('Reading '+file.name+'…');
-      const doc=kind==='pdf'?await readPlanPdf(file,{signal,onProgress:(i,n)=>onProgress?.(file.name+' · Sheet '+i+' of '+n+'…')}):
-        kind==='dwg'||kind==='rvt'?await readNativeDrawing(file,kind,{signal,onProgress}):
+      const doc=prepared?prepared:kind==='pdf'?await readPlanPdf(file,{signal,onProgress:(i,n)=>onProgress?.(file.name+' · Sheet '+i+' of '+n+'…')}):
         kind==='dxf'?readPlanDxf(new Uint8Array(await file.arrayBuffer())):await imageDoc(file,kind,signal);
-      docs.push(doc);
+      if(!prepared)docs.push(doc);
       signal?.throwIfAborted();
       for(const page of doc.pages){
         points+=page.dxf?.pointCount||0;

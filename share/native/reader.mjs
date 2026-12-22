@@ -1,35 +1,48 @@
-// One short-lived worker per drawing. Dependencies are local to the planner.
-// Never resolve external links, fonts or textures mentioned in project files.
+// One short-lived worker per selection. Resolve references only within that selection.
 self.onmessage=async({data})=>{
-  const {kind,bytes}=data;
+  const {files,placements}=data;
+  const revit=files.some(f=>f.kind==='rvt');
   const status=message=>self.postMessage({message});
   try{
-    let result;
-    if(kind==='dwg'){
-      status('Reading AutoCAD model space, layers and blocks…');
-      const [acad,{readDwg}]=await Promise.all([import('./acad.mjs'),import('./dwg-reader.mjs')]);
-      result=readDwg(bytes,acad);
-    }else if(kind==='rvt'){
+    const dwgs=files.filter(f=>f.kind==='dwg');
+    let result=[];
+    if(dwgs.length){
+      status('Reading drawing layers, 3D faces and external references…');
+      const [acad,{readDwgSet}]=await Promise.all([import('./acad.mjs'),import('./dwg-reader.mjs?v=2')]);
+      result=readDwgSet(dwgs,acad).map(row=>({...row,kind:'dwg'}));
+      if(result.some(row=>row.packet.faces?.length)){
+        const {dwgRoofPlanes}=await import('./rvt-roofs.mjs?v=2');
+        for(const {packet} of result)if(packet.faces?.length){
+          try{
+            const before=packet.faces.length;
+            packet.faces=dwgRoofPlanes(packet.faces);
+            if(before>packet.faces.length)packet.notes.push('Combined '+before+' mesh faces into '+packet.faces.length+' roof planes.');
+            if(packet.faces.length>8){
+              packet.reviewOnly=true;
+              packet.notes.push('Review individual roof facets and check the seams on curved surfaces.');
+            }
+          }
+          catch{packet.reviewOnly=true;packet.meshFailed=true;packet.faces=[];packet.notes.push('The roof mesh could not be validated. Review the projected linework.');}
+        }
+      }
+    }
+    if(revit){
       status('Loading the Revit reader in this browser…');
-      const [parser,{readRevit},res]=await Promise.all([
-        import('./revit.mjs'),import('./rvt-reader.mjs'),
+      const [parser,{readRvtSet},res]=await Promise.all([
+        import('./revit.mjs'),import('./rvt-set.mjs'),
         fetch(new URL('./rvt.bin',import.meta.url),{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'})
       ]);
       if(!res.ok||!res.body)throw Error('The Revit reader could not load. Check your connection and retry.');
       const wasm=await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
       await parser.default({module_or_path:wasm});
-      status('Reading Revit elements, levels and wall openings…');
-      const {model,diagnostics}=parser.openRvtBytesWithDiagnosticsModeAndOpenLimits(bytes,'scaffold',
-        {maxStreamBytes:192*1024*1024,maxInflateBytes:512*1024*1024});
-      status('Fitting exterior walls to the measured Revit roof surfaces…');
-      result=readRevit(model,diagnostics);
-    }else throw Error('Unsupported drawing.');
+      result=readRvtSet(files,parser,result,placements,status);
+    }
     self.postMessage({result});
   }catch(e){
     // Parser diagnostics may contain local paths or private project metadata.
-    const safe=/^(The Revit reader could not load|No readable walls|Select a smaller Revit|The Revit project is too complex|This DWG|Unsupported DWG|Choose a DWG|No supported DWG)/;
-    self.postMessage({error:safe.test(e?.message)?e.message:kind==='rvt'
+    const safe=/^(Linked models ·|The Revit reader could not load|No readable walls|Select a smaller Revit|The Revit project is too complex|This DWG|Unsupported DWG|Choose a DWG|No supported DWG)/;
+    self.postMessage({error:safe.test(e?.message)?e.message:revit
       ?'This RVT could not be decoded. Use a local, unencrypted Revit building project. Releases 2023–2025 have the best support.'
-      :'This DWG could not be decoded. Use a local model-space drawing with its external references bound.'});
+      :'This DWG could not be decoded. Use a local model-space drawing and select its referenced drawings together.'});
   }
 };

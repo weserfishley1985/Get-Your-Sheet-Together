@@ -4617,7 +4617,11 @@ function readPlanDxf(bytes){
 // Native readers supply numeric paths directly. All CAD previews share the
 // same fitted coordinate transform and measurement checks, with no interchange file.
 function nativeDrawing(packet,kind){
-  if(!packet?.paths?.length&&!packet?.texts?.length)throw Error('No supported geometry found. Check model space, visible layers and referenced files.');
+  if(!packet?.paths?.length&&!packet?.texts?.length){
+    const missing=packet?.references?.filter(r=>r.status!=='loaded').map(r=>r.name).slice(0,5);
+    if(missing?.length)throw Error('Select the host together with its missing drawings · '+missing.join(', '));
+    throw Error('No supported geometry found. Check model space, visible layers and referenced files.');
+  }
   const drawing={paths:packet.paths.map(({points,layer})=>Object.assign(points,{layer})),
     labels:packet.texts||[],omitted:new Set(packet.omitted),unusable:new Set((packet.unusableLayers||[]).map(role))};
   if(kind==='rvt'){
@@ -4628,7 +4632,17 @@ function nativeDrawing(packet,kind){
   const unit=unitTable.get(packet.unit),result=measure(drawing,unit);
   result.notes=[...packet.notes,...result.notes.map(s=>s.replaceAll('DXF','DWG'))];
   for(const k in result.sources)result.sources[k]=result.sources[k].replaceAll('DXF','DWG');
-  return drawingDocument(drawing,unit,result);
+  const doc=drawingDocument(drawing,unit,result);
+  const roles={wall:[],roof:[],ridge:[],valley:[],hip:[]};
+  if(unit)for(const path of drawing.paths){
+    const type=role(path.layer);
+    if(type)roles[type].push(path.map(p=>({x:p.x*unit[1],y:p.y*unit[1]})));
+  }
+  const refs=packet.references||[];
+  result.notes.unshift(...refs.slice(0,24).map(r=>'External drawing · '+r.name+' · '+r.status));
+  doc.pages[0].dwg={roles,faces:packet.faces||[],meshFailed:packet.meshFailed,reviewOnly:packet.reviewOnly,
+    references:refs,unsupported:[...drawing.unusable].filter(Boolean)};
+  return doc;
 }
 
 function drawingDocument(drawing,unit,dxf){
@@ -5194,7 +5208,7 @@ return {unpackPlans};
 factories["plan-set"]=function(){
 const {plannerFileKind}=use("file-import");
 const {readPlanPdf}=use("plan-reader");
-const {readNativeDrawing}=use("native-reader");
+const {readNativeSet}=use("native-reader");
 const {readPlanDxf}=use("plan-dxf");
 const {openTiff}=use("plan-tiff");
 const {unpackPlans}=use("plan-archive");
@@ -5205,7 +5219,12 @@ const kindOf=async file=>plannerFileKind(new Uint8Array(await file.slice(0,1024)
 
 async function collectPlanFiles(input,{signal,onProgress}={}) {
   const files=input.sheets||[input],plans=[];
-  if(files.length===1&&await kindOf(files[0])==='rvt')return [{file:files[0],kind:'rvt'}];
+  // Pass directly selected native sets straight to a worker. Keep archive
+  // expansion on the original (smaller) budget, even for RVT files.
+  if(files.length<=8&&input.size<=256*1024*1024&&files.every(f=>/\.(?:rvt|dwg)$/i.test(f.name))){
+    const direct=await Promise.all(files.map(async file=>({file,kind:await kindOf(file)})));
+    if(direct.every(p=>p.kind==='dwg'||p.kind==='rvt'))return direct;
+  }
   if(files.length>32 || input.size>budget)throw Error('Choose up to 32 files totaling at most 64 MB.');
   let left=budget,slots=32;
   for(const file of files){
@@ -5227,7 +5246,8 @@ async function collectPlanFiles(input,{signal,onProgress}={}) {
     }
   }
   if(!plans.length)throw Error('No drawing sheets found. Choose the original floor, roof or elevation plans.');
-  if(plans.length>1&&plans.some(p=>p.kind==='rvt'))throw Error('Choose one RVT project at a time. Linked models and separate drawings cannot be merged automatically.');
+  if(plans.some(p=>p.kind==='rvt')&&plans.some(p=>!['dwg','rvt'].includes(p.kind)))
+    throw Error('Select Revit with its RVT and DWG links only. Import other sheets separately.');
   const order=new Intl.Collator('en',{numeric:true,sensitivity:'base'});
   return plans.sort((a,b)=>order.compare(a.file.name,b.file.name));
 }
@@ -5271,19 +5291,26 @@ async function imageDoc(file,kind,signal){
 }
 
 // One document for one building. Maintain original page indices for both rendering and vector lookup.
-async function readPlanSet(input,{signal,onProgress}={}){
+async function readPlanSet(input,{signal,onProgress,placements}={}){
   const plans=await collectPlanFiles(input,{signal,onProgress});
   const docs=[],pages=[],lookup=[];
   const destroy=()=>Promise.allSettled(docs.splice(0).map(d=>Promise.resolve().then(()=>d.destroy?.())));
   let characters=0,lines=0,points=0;
   try{
-    for(const {file,kind} of plans){
+    const native=plans.filter(({kind})=>kind==='dwg'||kind==='rvt');
+    let imported=[];
+    if(native.length){
+      imported=await readNativeSet(native,{signal,onProgress,placements});
+      docs.push(...imported.map(item=>item.doc));
+    }
+    const queue=plans.filter(row=>!native.includes(row)).concat(imported);
+    queue.sort((a,b)=>a.file.name.localeCompare(b.file.name,undefined,{numeric:true}));
+    for(const {file,kind,doc:prepared} of queue){
       signal?.throwIfAborted();
       onProgress?.('Reading '+file.name+'…');
-      const doc=kind==='pdf'?await readPlanPdf(file,{signal,onProgress:(i,n)=>onProgress?.(file.name+' · Sheet '+i+' of '+n+'…')}):
-        kind==='dwg'||kind==='rvt'?await readNativeDrawing(file,kind,{signal,onProgress}):
+      const doc=prepared?prepared:kind==='pdf'?await readPlanPdf(file,{signal,onProgress:(i,n)=>onProgress?.(file.name+' · Sheet '+i+' of '+n+'…')}):
         kind==='dxf'?readPlanDxf(new Uint8Array(await file.arrayBuffer())):await imageDoc(file,kind,signal);
-      docs.push(doc);
+      if(!prepared)docs.push(doc);
       signal?.throwIfAborted();
       for(const page of doc.pages){
         points+=page.dxf?.pointCount||0;
@@ -5516,38 +5543,44 @@ return {MM_PER_FOOT};
 factories["native-reader"]=function(){
 const {nativeDrawing}=use("plan-dxf");
 
-async function readNativeDrawing(file,kind,{signal,onProgress}={}){
-  const label=kind==='rvt'?'Revit':'AutoCAD';
+async function readNativeSet(plans,{signal,onProgress,placements}={}){
+  const revit=plans.some(p=>p.kind==='rvt'),label=revit?'Revit':'AutoCAD';
+  if(plans.length>8||plans.reduce((sum,p)=>sum+p.file.size,0)>256*1024*1024)
+    throw Error('Select up to 8 native drawings totaling at most 256 MB.');
   if(!/^https?:$/.test(globalThis.location?.protocol))throw Error('Open the hosted planner to use native '+label+' import.');
   if(typeof Worker==='undefined')throw Error('Use a current browser with worker support for '+label+' files.');
   signal?.throwIfAborted();
-  const bytes=new Uint8Array(await file.arrayBuffer());
+  const files=[];
+  for(const {file,kind} of plans){
+    signal?.throwIfAborted();
+    files.push({name:file.name,kind,bytes:new Uint8Array(await file.arrayBuffer())});
+  }
   signal?.throwIfAborted();
   const root=/\/(?:dist|share)\/(?:index\.html)?$/.test(location.pathname)?'../share/':'./share/';
-  const url=new URL(root+'native/reader.mjs',location.href);
+  const url=new URL(root+'native/reader.mjs?v=2',location.href);
   const worker=new Worker(url,{type:'module',name:label+' plan reader'});
   let cancel,timer;
   try{
     const data=await new Promise((resolve,reject)=>{
       cancel=()=>reject(signal.reason||new DOMException('Cancelled','AbortError'));
       signal?.addEventListener('abort',cancel,{once:true});
-      timer=setTimeout(()=>reject(Error('The '+label+' reader timed out. Select a smaller model with only the required exterior.')),120000);
+      timer=setTimeout(()=>reject(Error('The '+label+' reader timed out. Select a smaller model with only the required exterior.')),Math.min(240000,120000+30000*(files.length-1)));
       worker.onerror=event=>{event.preventDefault();reject(Error('The '+label+' reader stopped. Check your connection, available memory and file version.'));};
       worker.onmessage=({data})=>{
         if(data.message)onProgress?.(data.message);
         else if(data.error)reject(Error(data.error));
         else resolve(data.result);
       };
-      worker.postMessage({kind,bytes},[bytes.buffer]);
+      worker.postMessage({files,placements},files.map(f=>f.bytes.buffer));
     });
     signal?.throwIfAborted();
-    return nativeDrawing(data,kind);
+    return data.map(({packet,name,kind})=>({file:{name},kind,doc:nativeDrawing(packet,kind)}));
   }finally{
     clearTimeout(timer);signal?.removeEventListener('abort',cancel);worker.terminate();
   }
 }
 
-return {readNativeDrawing};
+return {readNativeSet};
 };
 factories["revit-project"]=function(){
 const {FT,unproject}=use("geometry");
@@ -5558,11 +5591,53 @@ const round=n=>Number(n.toFixed(3));
 const pointKey=p=>[p.x,p.y,p.z].map(v=>Math.round(v*1000)).join(',');
 const edgeKey=(a,b)=>[pointKey(a),pointKey(b)].sort().join('|');
 
+// Refuse overlapping roof footprints rather than double-counting panels.
+// Touching edges and T-junctions are allowed. Geometry here is in feet.
+function side(a,b,p){return (b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);}
+function inside(points,p,inclusive=false){
+  let hit=false;
+  for(let i=0,j=points.length-1;i<points.length;j=i++){
+    const a=points[j],b=points[i];
+    if(Math.abs(side(a,b,p))<1e-6*Math.hypot(a.x-b.x,a.y-b.y)&&
+       (p.x-a.x)*(p.x-b.x)+(p.y-a.y)*(p.y-b.y)<1e-6)return inclusive;
+    if((a.y>p.y)!==(b.y>p.y)&&p.x<a.x+(p.y-a.y)*(b.x-a.x)/(b.y-a.y))hit=!hit;
+  }
+  return hit;
+}
+function overlaps(a,b){
+  for(let i=0;i<a.length;i++){
+    const p=a[i],q=a[(i+1)%a.length];
+    if(inside(b,p)||inside(b,{x:(p.x+q.x)/2,y:(p.y+q.y)/2}))return true;
+    for(let j=0;j<b.length;j++){
+      const r=b[j],s=b[(j+1)%b.length];
+      const x=side(p,q,r),y=side(p,q,s),u=side(r,s,p),v=side(r,s,q);
+      if(x*y<0&&u*v<0&&Math.min(Math.abs(x),Math.abs(y),Math.abs(u),Math.abs(v))>1e-6)return true;
+      if(Math.max(Math.abs(x),Math.abs(y))<1e-6){
+        const dx=q.x-p.x,dy=q.y-p.y,l=(dx*dx+dy*dy);
+        const lo=dx*(r.x-p.x)+dy*(r.y-p.y),hi=dx*(s.x-p.x)+dy*(s.y-p.y);
+        if(Math.min(l,hi)-Math.max(0,lo)>1e-6)return true; // common edge in same direction
+      }
+    }
+  }
+  return false;
+}
+function validateLayout(parts){
+  const polygons=parts.flatMap(p=>p.faces.map(f=>f.points));
+  if(polygons.length>100||polygons.reduce((s,p)=>s+p.length,0)>4800)throw Error('Select a smaller group of roof surfaces.');
+  for(const rows of [polygons,parts.map(p=>p.ring)])for(let i=0;i<rows.length;i++)
+    for(let j=0;j<i;j++)if(overlaps(rows[i],rows[j])||overlaps(rows[j],rows[i]))
+      throw Error('Overlapping surfaces or buildings. Check linked file positions and duplicate elements.');
+  for(const {ring,faces} of parts){
+    if(!ring.some(p=>faces.some(f=>inside(f.points,p,true)))&&
+      !faces.some(f=>f.points.some(p=>inside(ring,p,true))))throw Error('The roof and walls do not align. Check coordinates.');
+  }
+}
+
 // Recover z = gx*x + gy*y + c from a planar top skin. The planner stores
 // the low-edge elevation and the compass direction of decreasing height.
 function slopes(faces){
   const byEdge=new Map();
-  const planes=faces.map(({points,source},index)=>{
+  const planes=faces.map(({points,source,edgeKinds},index)=>{
     let nx=0,ny=0,nz=0;
     const o=points[0];
     for(let i=1;i<points.length-1;i++){
@@ -5579,6 +5654,8 @@ function slopes(faces){
     const bearing=pitch?(Math.atan2(-gx,-gy)*180/Math.PI+360)%360:0;
     const edges=points.map((p,i)=>{
       const q=points[(i+1)%points.length],key=edgeKey(p,q);
+      if(edgeKinds?.[i]==='join')return 'Unlabeled';
+      if(edgeKinds?.[i]==='void')return 'Flashing';
       if(!byEdge.has(key))byEdge.set(key,[]);
       const inward=(p.y-q.y)*gx+(q.x-p.x)*gy;
       byEdge.get(key).push({index,i,inward,level:Math.abs(p.z-q.z)<.01});
@@ -5588,6 +5665,7 @@ function slopes(faces){
   });
   for(const sides of byEdge.values()){
     if(sides.length<2)continue;
+    if(sides.length>2)throw Error('More than two roof faces use the same edge.');
     const key=sides.every(s=>s.inward<-.0001)?(sides.every(s=>s.level)?'Ridge':'Hip'):
       sides.every(s=>s.inward>.0001)?'Valley':'Unlabeled';
     for(const {index,i} of sides)planes[index].edges[i]=key;
@@ -5602,22 +5680,26 @@ function envelope(ring){
 }
 
 function buildRevitProject(current,review,center,newId){
-  if(!review.newProject||current.faces.length||current.building||current.walls?.length)throw Error('Open the Revit model in a new project.');
-  const {ring,faces,height}=review.revit;
-  const {cx,cy}=envelope(ring);
+  if(!review.newProject||current.faces.length||current.building||current.walls?.length)throw Error('Open the native model in a new project.');
+  const sections=review.revit.sections||[review.revit];
+  const {cx,cy}=envelope(sections.flatMap(s=>s.ring));
   const geo=p=>unproject({x:(p.x-cx)*FT,y:(p.y-cy)*FT},center);
   const candidate=structuredClone(current);
   candidate.origin={lat:center.lat,lng:center.lng};
-  candidate.faces=faces.map((f,i)=>({
+  candidate.faces=review.revit.faces.map((f,i)=>({
     id:newId(),name:'Roof '+(i+1)+' · '+f.source,type:'Main roof',pitch:f.pitch,eave:f.eave,
     bearing:f.bearing,points:f.points.map(geo),edges:f.edges
   }));
-  const part={id:newId(),name:review.name,wallHeight:height,footprint:ring.map(geo),
-    roofFaceIds:candidate.faces.map(f=>f.id),stepped:true,
-    planSource:{file:review.fileName,notes:review.notes.slice(0,60),openings:[]}};
-  candidate.building={kind:'multi-gable',parts:[part]};
-  candidate.wallOpenings=review.openings.map(({wallIndex,kind,width,height,sill,offset,source})=>{
-    const id=newId();
+  let start=0;
+  const parts=sections.map(({ring,height,faces,name})=>{
+    const ids=candidate.faces.slice(start,start+faces.length).map(f=>f.id);
+    start+=faces.length;
+    return {id:newId(),name:name||review.name,wallHeight:height,footprint:ring.map(geo),
+      roofFaceIds:ids,stepped:true,planSource:{file:review.fileName,notes:review.notes.slice(0,60),openings:[]}};
+  });
+  candidate.building={kind:'multi-gable',parts};
+  candidate.wallOpenings=review.openings.map(({wallIndex,section=0,kind,width,height,sill,offset,source})=>{
+    const id=newId(),part=parts[section];
     part.planSource.openings.push({id,detail:source});
     return {id,kind,width,height,sill,offset,wallId:part.id+':'+wallIndex};
   });
@@ -5625,15 +5707,17 @@ function buildRevitProject(current,review,center,newId){
 }
 
 function analyzeRevit(packet,filename){
-  const {ring,height,faces,year}=packet;
+  const {ring,height,year}=packet;
+  const parts=packet.parts||[packet],faces=parts.flatMap(p=>p.faces),outline=parts.flatMap(p=>p.ring||[]);
+  const label=packet.cad?'DWG':'Revit';
   const notes=packet.notes.slice();
-  const name=filename.replace(/\.rvt$/i,'').replace(/[\x00-\x1f]/g,' ').trim().slice(0,46)||'Revit project';
+  const name=filename.replace(/\.(rvt|dwg)$/i,'').replace(/[\x00-\x1f]/g,' ').trim().slice(0,46)||'Revit project';
   const values={name},openings=[];
   const review=reason=>({reason,newProject:true,ready:null,values,openings,notes:[reason,...notes]});
   if(!ring)return review('The Revit walls do not form one confirmed exterior. Review the model-space preview and supply the missing measurements.'+
     (faces.length?'':' No roof surfaces were found.'));
-  const {width,depth}=envelope(ring);
-  if(ring.length===4&&ring.every((p,i)=>{
+  const {width,depth}=envelope(outline);
+  if(parts.length===1&&ring.length===4&&ring.every((p,i)=>{
     const q=ring[(i+1)%4];
     return Math.abs(i%2?p.x-q.x:p.y-q.y)<.001;
   })){
@@ -5642,15 +5726,18 @@ function analyzeRevit(packet,filename){
   }
   if(!faces.length)return review('No measured roof surfaces were available. Check the Revit exterior, roof shape, pitch and direction before building.');
   try{
-    const roofs=slopes(faces);
+    validateLayout(parts);
+    const sections=parts.map(p=>({ring:p.ring,height:p.height,name:p.name,faces:slopes(p.faces)}));
+    const roofs=sections.flatMap(s=>s.faces);
     const draft={newProject:true,automatic:true,name,fileName:filename,openings:[],notes:[],
-      revit:{ring,height,faces:roofs,reviewOnly:packet.reviewOnly}};
+      revit:{ring,height,sections,faces:roofs,reviewOnly:packet.reviewOnly}};
     const initial=createProjectState(),center={lat:0,lng:0};
     const preview=buildRevitProject(initial,draft,center,()=>crypto.randomUUID());
     const walls=getWalls(preview),placed=[];
     let omitted=0;
-    for(const row of packet.openings){
-      const wall=walls[row.wallIndex];
+    for(const [section,part] of parts.entries())for(const opening of part.openings){
+      const row={...opening,section};
+      const wall=walls.find(w=>w.id===preview.building.parts[section].id+':'+row.wallIndex);
       if(!wall||placed.length>=200){omitted++;continue;}
       const instance={...row,wallId:wall.id};
       try{validateOpening(wall,instance,placed);placed.push(instance);draft.openings.push(row);}
@@ -5665,11 +5752,11 @@ function analyzeRevit(packet,filename){
       return n+' '+label+(n===1?'':'s');
     };
     const pitch=[...new Set(roofs.map(f=>round(f.pitch)+'/12'))].join(', ');
-    draft.notes=['Automatic draft · '+roofs.length+' roof plane'+(roofs.length===1?'':'s')+' · '+ring.length+' walls · '+
+    draft.notes=['Automatic draft · '+roofs.length+' roof plane'+(roofs.length===1?'':'s')+' · '+outline.length+' walls · '+
       count('Window','window')+' · '+count('Door','door')+' · '+count('Garage door','garage door'),
-      draft.revit.reviewOnly?'Partial or experimental import. Review all omissions and dimensions before building.':
+      draft.revit.reviewOnly?(packet.placements?.length?'Verify link placement and check omitted elements before building.':'Check incomplete or approximated surfaces and dimensions before building.'): 
         'Check wall centerlines, rough openings, roof build-up and materials before ordering.',
-      'Revit '+(year||'')+' · '+round(width)+' × '+round(depth)+' ft wall bounds · pitch '+pitch,
+      label+(year?' '+year:'')+' · '+round(width)+' × '+round(depth)+' ft wall bounds · pitch '+pitch,
       ...notes,'Panel profiles and finishes use planner defaults. Check the native material specifications and exclude nonmetal surfaces.',
       ...roofs.map((f,i)=>f.source+' · Plane '+(i+1)+' · '+round(f.pitch)+'/12 · low edge '+round(f.eave)+' ft')].slice(0,60);
     buildRevitProject(initial,draft,center,()=>crypto.randomUUID());
@@ -5679,9 +5766,152 @@ function analyzeRevit(packet,filename){
 
 return {buildRevitProject,analyzeRevit};
 };
+factories["dwg-geometry"]=function(){
+const {analyzeRevit}=use("revit-project");
+
+// All coordinates are in drawing feet. Build cycles from actual vertices,
+// including end points landing on a longer segment, never from a bounding box.
+const key=p=>[p.x,p.y].map(x=>Math.round(x*10000)).join('/');
+const cross=(a,b,p)=>(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);
+const dist=(a,b)=>Math.hypot(b.x-a.x,b.y-a.y);
+const area=r=>r.reduce((s,p,i)=>s+cross(r[0],p,r[(i+1)%r.length]),0)/2;
+function requireFit(ok){if(!ok)throw Error('Check the DWG wall and roof layers, pitch, eaves and line joins.');}
+function graph(groups){
+  const nodes=new Map(),edges=[];
+  function node(p){
+    const k=key(p);
+    if(!nodes.has(k))nodes.set(k,{x:p.x,y:p.y,links:new Map()});
+    return nodes.get(k);
+  }
+  for(const [type,paths] of Object.entries(groups))for(const path of paths)for(let i=1;i<path.length;i++){
+    const a=node(path[i-1]),b=node(path[i]);
+    if(a!==b)edges.push({a,b,type});
+    requireFit(edges.length<=900);
+  }
+  for(const {a,b,type} of edges){
+    const length=dist(a,b),at=p=>((p.x-a.x)*(b.x-a.x)+(p.y-a.y)*(b.y-a.y))/length;
+    const points=[...nodes.values()].filter(p=>Math.abs(cross(a,b,p))<=length*.0001&&at(p)>=-.0001&&at(p)<=length+.0001)
+      .sort((p,q)=>at(p)-at(q));
+    for(let i=1;i<points.length;i++){
+      const u=points[i-1],v=points[i];
+      requireFit(!u.links.has(v)||u.links.get(v)===type);
+      u.links.set(v,type);v.links.set(u,type);
+    }
+  }
+  for(const p of nodes.values()){
+    requireFit(p.links.size>=2&&p.links.size<=16);
+    p.order=[...p.links.keys()].sort((a,b)=>Math.atan2(a.y-p.y,a.x-p.x)-Math.atan2(b.y-p.y,b.x-p.x));
+    p.seen=new Set();
+  }
+  const faces=[],outer=[];
+  for(const p of nodes.values())for(const next of p.order){
+    if(p.seen.has(next))continue;
+    let a=p,b=next;
+    const ring=[];
+    do{
+      requireFit(!a.seen.has(b)&&ring.length<300);
+      a.seen.add(b);ring.push(a);
+      [a,b]=[b,b.order[(b.order.indexOf(a)+b.order.length-1)%b.order.length]];
+    }while(a!==p||b!==next);
+    requireFit(new Set(ring).size===ring.length&&Math.abs(area(ring))>.01);
+    (area(ring)>0?faces:outer).push(ring);
+  }
+  requireFit(outer.length===1&&faces.length>0&&faces.length<=64);
+  const boundary=outer[0];
+  requireFit(boundary.every((p,i)=>p.links.get(boundary[(i+1)%boundary.length])==='edge'));
+  return faces;
+}
+
+function perimeter(paths){
+  const rings=graph({edge:paths});
+  requireFit(rings.length===1);
+  const ring=rings[0].filter((p,i,r)=>Math.abs(cross(r[(i+r.length-1)%r.length],p,r[(i+1)%r.length]))>.00001);
+  requireFit(ring.length>=3);
+  const first=ring.reduce((a,p)=>p.y<a.y-.0001||Math.abs(a.y-p.y)<.0001&&p.x<a.x?p:a);
+  const i=ring.indexOf(first);
+  return ring.slice(i).concat(ring.slice(0,i)).map(({x,y})=>({x,y}));
+}
+
+function fromEdges(roles,height,pitch){
+  const {roof,ridge,hip,valley}=roles;
+  requireFit(roof.length&&Number.isFinite(height)&&Number.isFinite(pitch));
+  const cells=graph({edge:roof,ridge,hip,valley});
+  if(!pitch&&cells.length===1)return [{source:'DWG flat outline',points:perimeter(roof).map(p=>({...p,z:height}))}];
+  requireFit(pitch>0&&cells.length>1);
+  const heights=new Map();
+  return cells.map(ring=>{
+    const segments=ring.map((p,i)=>{
+      const q=ring[(i+1)%ring.length];
+      return {p,q,type:p.links.get(q)};
+    });
+    // One common pitch and eave. A ridge must be level and high, a hip
+    // or valley runs uphill, and adjoining faces must meet at the same Z.
+    const options=[];
+    for(const {p:a,q:b,type} of segments){
+      if(type!=='edge')continue;
+      const run=p=>cross(a,b,p)/dist(a,b);
+      const u=(b.x-a.x)/dist(a,b),v=(b.y-a.y)/dist(a,b);
+      if(ring.some(p=>run(p)<-.001))continue;
+      const valid=segments.every(({p,q,type})=>{
+        const diff=Math.abs(run(p)-run(q)),dot=u*(q.x-p.x)+v*(q.y-p.y);
+        if(type==='ridge')return diff<.001&&run(p)>.01&&dot<0;
+        if(type==='hip'||type==='valley')return diff>.001&&(type==='hip'?dot<0:dot>0);
+        return Math.max(run(p),run(q))<.001||Math.abs(dot)<.001;
+      });
+      if(valid)options.push(ring.map(p=>height+Math.max(0,run(p))*pitch/12));
+    }
+    requireFit(options.length&&options.every(values=>values.every((z,i)=>Math.abs(z-options[0][i])<.001)));
+    return {source:'DWG roof edges',points:ring.map((p,i)=>{
+      const z=options[0][i];
+      requireFit(!heights.has(p)||Math.abs(z-heights.get(p))<.001);
+      heights.set(p,z);
+      return {x:p.x,y:p.y,z};
+    })};
+  });
+}
+
+function analyzeDwg(page,scan,filename){
+  const {roles,faces,unsupported,reviewOnly}=page.dwg;
+  const {values:v}=scan;
+  const fallback=reason=>({...scan,newProject:true,ready:null,notes:[reason,...scan.notes],reason});
+  if(page.dwg.meshFailed)return fallback('Review the projected mesh. The roof faces could not be validated.');
+  if(scan.conflict)return fallback('Check conflicting dimensions in the DWG.');
+  if(v.roofType==='flat'&&v.pitch==null)v.pitch=0;
+  if(!faces.length&&(!roles.wall.length||v.width&&v.depth&&v.roofType&&!roles.valley.length&&roles.ridge.length<=1))return null;
+  if(!faces.length&&!(roles.roof.length&&(roles.ridge.length||roles.hip.length||v.pitch===0)))return null;
+  try{
+    requireFit(!unsupported.includes('wall')&&(faces.length||!unsupported.length));
+    const ring=perimeter(roles.wall);
+    const measured=faces.length?faces.map(f=>({...f,points:area(f.points)>0?f.points:f.points.slice().reverse()})):
+      fromEdges(roles,v.wallHeight,v.pitch);
+    const notes=scan.notes.slice(),openings=[];
+    for(const o of scan.openings){
+      const matches=[];
+      for(const [i,a] of ring.entries()){
+        const b=ring[(i+1)%ring.length];
+        const side=Math.abs(a.y-b.y)<.001?(a.x<b.x?'South':'North'):Math.abs(a.x-b.x)<.001?(a.y<b.y?'East':'West'):'';
+        if(side&&o.side===side)matches.push(i);
+      }
+      if(matches.length===1&&[o.width,o.height,o.offset,o.sill].every(Number.isFinite))
+        openings.push({...o,wallIndex:matches[0]});
+    }
+    const ambiguous=scan.openings.length>openings.length;
+    if(ambiguous)notes.unshift('Some opening labels have multiple possible walls and were omitted.');
+    const height=v.wallHeight??Math.min(...measured.flatMap(f=>f.points.map(p=>p.z)));
+    requireFit(height>0&&height<=200);
+    notes.unshift(faces.length?'Using native XYZ roof surfaces, with drawing Z = 0 as the wall base. Verify elevations.':
+      'Roof planes follow the drawing network. Confirm the common pitch and eave height.');
+    return analyzeRevit({cad:true,notes,faces:measured,ring,height,openings,
+      reviewOnly:reviewOnly||ambiguous||unsupported.length>0||v.wallHeight==null},filename);
+  }catch(e){return fallback(e.message);}
+}
+
+return {analyzeDwg};
+};
 factories["auto-building"]=function(){
 // This path accepts only displayed sheets. No model attachments, project
 // identifiers, saved geometry, file hashes or network services are consulted.
+const {analyzeDwg}=use("dwg-geometry");
 const {analyzeRevit}=use("revit-project");
 const {isPlannerReport}=use("report");
 const {readWallFinishes}=use("auto-finishes");
@@ -5735,7 +5965,14 @@ async function analyzeBlueprint(doc,filename,{signal,onProgress}={}){
   function step(msg){signal?.throwIfAborted();onProgress?.(msg);}
   if(doc.pages[0]?.revit){
     step('Validating native roof surfaces and hosted openings…');
-    return analyzeRevit(doc.pages[0].revit,filename);
+    return analyzeRevit(doc.pages[0].revit,doc.pages[0].sourceFile||filename);
+  }
+  const host=doc.pages.find(p=>p.dwg);
+  if(host&&doc.pages.length===1){
+    filename=host.sourceFile||filename;
+    step('Checking 3D roof faces, exterior walls and drawing links…');
+    const native=analyzeDwg(host,recognizePlan(doc.pages),filename);
+    if(native)return native;
   }
   step('Reading dimensions and elevation labels…');
   if(doc.pages.some(page=>isPlannerReport(page.lines||[])))
@@ -12002,9 +12239,11 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
   fromPlans.id='buildFromPdf';
   const hint=el('small','PDF · DWG · RVT · DXF · ZIP');
   hint.style.cssText='display:block;font-size:.72rem;font-weight:500;line-height:1.4';
-  fromPlans.append(hint);
+  const refsHint=el('small','Select linked files together');
+  refsHint.style.cssText='display:block;font-size:.7rem;font-weight:500;line-height:1.3;white-space:normal';
+  fromPlans.append(hint,refsHint);
   fromPlans.style.display='block';
-  fromPlans.title='Select a Revit project or PDF, DWG, DXF, image or compressed sheets for one building. Undo restores the previous project.';
+  fromPlans.title='Choose the host and its linked DWG or RVT files together, or select PDF, DXF, images or a ZIP. Undo restores the previous project.';
   const compact=matchMedia('(max-width:880px)');
   function positionAction(){
     const actions=document.querySelector('.header-actions');
@@ -12013,7 +12252,7 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
   }
   positionAction();compact.addEventListener('change',positionAction);
   document.body.append(pdfPicker);
-  const style=el('style',".pi-dialog{box-sizing:border-box;width:min(1120px,96vw);max-width:96vw;max-height:92vh;padding:0;overflow:auto;background:#10283c;color:#edf5fb;border:1px solid #47718c;border-radius:12px}\n.pi-dialog [hidden]{display:none!important}.pi-dialog::backdrop{background:#061321bd}.pi-dialog h2,.pi-dialog h3{margin:0;color:#f4fbff}\n.pi-dialog>header{position:static;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;background:#0d2234;height:auto;min-height:0;border-bottom:1px solid #335369}\n.pi-body{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:20px;padding:18px}\n.pi-body section{min-width:0}.pi-body section>*,.pi-body details>*{margin:0 0 12px}\n.pi-dialog label{display:block;margin:0;color:#c9dfec;font-size:13px;line-height:1.4}\n.pi-dialog button,.pi-dialog select,.pi-dialog input{font:inherit;box-sizing:border-box}\n.pi-dialog input:not([type=checkbox]),.pi-dialog select{margin-top:3px;padding:7px;min-height:38px;width:100%;color:#f0f8ff;background:#112738;border:1px solid #527082;border-radius:5px}\n.pi-dialog button,.pi-dialog summary{cursor:pointer}.pi-dialog button{min-height:38px;white-space:normal}\n.pi-dialog button:disabled{opacity:.55;cursor:default}\n.pi-dialog :focus-visible{outline:3px solid #5be3ff;outline-offset:2px}\n.pi-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.pi-opening-fields{grid-template-columns:repeat(3,minmax(0,1fr))}\n.pi-help,.pi-ref,.pi-status,.pi-error{line-height:1.4;overflow-wrap:anywhere}.pi-help,.pi-ref{font-size:12px;color:#b6cddc}\n.pi-ref{color:#a0def2}.pi-status{color:#a9f0e5}.pi-error{color:#ffd1ab}\n.pi-dialog ul{padding-left:19px}.pi-dialog li{font-size:13px;margin:5px 0}\n.pi-dialog summary{font-weight:650;color:#a9edff;padding:6px 0}.pi-actions{display:flex;gap:6px;flex-wrap:wrap}\n.pi-scroll{max-width:100%;overflow:auto;margin:6px 0}\n.pi-sheet{width:100%;position:relative;line-height:0;background:#fff}\n.pi-large .pi-sheet{width:1100px}.pi-sheet canvas{width:100%;height:auto;display:block;max-width:none}\n.pi-sheet svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}\n.pi-rows{display:grid;gap:8px}.pi-rows fieldset{margin:0;min-width:0;padding:10px;border:1px solid #39596f;border-radius:6px}\n.pi-dialog .pi-use{display:inline-flex;gap:5px;align-items:center}.pi-dialog .pi-check{display:flex;gap:8px;align-items:flex-start;padding:10px 0}\n.pi-dialog input[type=checkbox]{width:18px;height:18px;flex-shrink:0;accent-color:#47cbf0}\n@media(max-width:760px){.pi-body{grid-template-columns:minmax(0,1fr);padding:12px}.pi-dialog{max-height:94dvh}.pi-dialog>header{padding:10px}.pi-dialog button{min-height:44px}}\n@media(max-width:410px){.pi-opening-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}");document.head.append(style);
+  const style=el('style',".pi-dialog{box-sizing:border-box;width:min(1120px,96vw);max-width:96vw;max-height:92vh;padding:0;overflow:auto;background:#10283c;color:#edf5fb;border:1px solid #47718c;border-radius:12px}\n.pi-dialog [hidden]{display:none!important}.pi-dialog::backdrop{background:#061321bd}.pi-dialog h2,.pi-dialog h3{margin:0;color:#f4fbff}\n.pi-dialog>header{position:static;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:14px 18px;background:#0d2234;height:auto;min-height:0;border-bottom:1px solid #335369}\n.pi-body{display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:20px;padding:18px}\n.pi-body section{min-width:0}.pi-body section>*,.pi-body details>*{margin:0 0 12px}\n.pi-dialog label{display:block;margin:0;color:#c9dfec;font-size:13px;line-height:1.4}\n.pi-dialog button,.pi-dialog select,.pi-dialog input{font:inherit;box-sizing:border-box}\n.pi-dialog input:not([type=checkbox]),.pi-dialog select{margin-top:3px;padding:7px;min-height:38px;width:100%;color:#f0f8ff;background:#112738;border:1px solid #527082;border-radius:5px}\n.pi-dialog button,.pi-dialog summary{cursor:pointer}.pi-dialog button{min-height:38px;white-space:normal}\n.pi-dialog button:disabled{opacity:.55;cursor:default}\n.pi-dialog :focus-visible{outline:3px solid #5be3ff;outline-offset:2px}\n.pi-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}.pi-opening-fields{grid-template-columns:repeat(3,minmax(0,1fr))}\n.pi-help,.pi-ref,.pi-status,.pi-error{line-height:1.4;overflow-wrap:anywhere}.pi-help,.pi-ref{font-size:12px;color:#b6cddc}\n.pi-ref{color:#a0def2}.pi-status{color:#a9f0e5}.pi-error{color:#ffd1ab}\n.pi-links{background:#0c2030;border:1px solid #385f77;border-radius:8px;padding:12px;overflow-wrap:anywhere}.pi-links .pi-fields{margin-bottom:12px}.pi-links ul{max-height:160px;overflow:auto}.pi-dialog ul{padding-left:19px}.pi-dialog li{font-size:13px;margin:5px 0}\n.pi-dialog summary{font-weight:650;color:#a9edff;padding:6px 0}.pi-actions{display:flex;gap:6px;flex-wrap:wrap}\n.pi-scroll{max-width:100%;overflow:auto;margin:6px 0}\n.pi-sheet{width:100%;position:relative;line-height:0;background:#fff}\n.pi-large .pi-sheet{width:1100px}.pi-sheet canvas{width:100%;height:auto;display:block;max-width:none}\n.pi-sheet svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}\n.pi-rows{display:grid;gap:8px}.pi-rows fieldset{margin:0;min-width:0;padding:10px;border:1px solid #39596f;border-radius:6px}\n.pi-dialog .pi-use{display:inline-flex;gap:5px;align-items:center}.pi-dialog .pi-check{display:flex;gap:8px;align-items:flex-start;padding:10px 0}\n.pi-dialog input[type=checkbox]{width:18px;height:18px;flex-shrink:0;accent-color:#47cbf0}\n@media(max-width:760px){.pi-body{grid-template-columns:minmax(0,1fr);padding:12px}.pi-dialog{max-height:94dvh}.pi-dialog>header{padding:10px}.pi-dialog button{min-height:44px}}\n@media(max-width:410px){.pi-opening-fields{grid-template-columns:repeat(2,minmax(0,1fr))}}");document.head.append(style);
   const dialog=el('dialog',undefined,'pi-dialog');
   dialog.setAttribute('aria-labelledby','pi-title');
   const head=el('header'),heading=el('h2','Import building plans');heading.id='pi-title';
@@ -12029,9 +12268,72 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
     helper.textContent=mode==='build'?
       'The planner reads the sheets in this browser and creates an editable exterior draft. It skips saved models. Undo restores the previous project.':
       'Choose the original drawings or a complete project PDF for review.';
-    helper.textContent+=' Choose one Revit project (.rvt up to 192 MB), or select AutoCAD (.dwg up to 32 MB), PDF, ASCII DXF or image sheets for one building. ZIP, gzip and zlib sets support up to 32 files and 64 MB unpacked. Check roof planes, linked elements and opening sizes before ordering.';
+    helper.textContent+=' Select the main drawing and its linked files together. Choose up to 8 native files (DWG up to 32 MB each, RVT up to 192 MB each, 256 MB total). PDF, DXF, image and compressed sets support up to 32 files and 64 MB unpacked. Check link placement and sizes before ordering.';
   }
   const status=el('p',undefined,'pi-status');status.setAttribute('role','status');source.append(status);
+  const linkPanel=el('section',undefined,'pi-links');
+  source.append(linkPanel);
+  function showLinks(input,kind,action,pages){
+    const files=pages.map(p=>p.revit||p.dwg).filter(Boolean);
+    const refs=files.flatMap(f=>f.references||[]);
+    const placements=files.flatMap(f=>f.placements||[]);
+    if(!refs.length&&!placements.length)return;
+    linkPanel.hidden=false;
+    const caption=el('h3','Linked drawings');
+    linkPanel.append(caption);
+    const list=el('ul');
+    const states=new Map([['cycle','circular link skipped'],['ambiguous','duplicate names · choose one'],['overlay','nested overlay skipped'],['failed','could not read'],['unsupported','unsupported placement']]);
+    for(const item of refs){
+      const row=el('li',(item.from?item.from+' → ':'')+item.name+' · '+(states.get(item.status)||item.status)+(item.file&&item.file!==item.name?' ('+item.file+')':''));
+      if(!['loaded','already included','overlay'].includes(item.status))row.className='pi-error';
+      list.append(row);
+    }
+    if(refs.length)linkPanel.append(list);
+    if(refs.some(r=>['missing','failed','ambiguous'].includes(r.status))){
+      linkPanel.append(el('p','Add the missing file or reselect the host and its drawings together. The app only reads files you select.','pi-help'));
+      const extra=el('input');extra.type='file';extra.multiple=true;extra.accept='.dwg,.rvt,.zip';extra.hidden=true;
+      extra.addEventListener('change',()=>{
+        if(extra.files.length)void routeFile(planSelection([...(input.sheets||[input]),...extra.files]),action);
+      });
+      linkPanel.append(button('Add reference files',()=>extra.click()),extra);
+    }
+    const host=placements.find(p=>p.root);
+    if(!host||placements.length<2)return;
+    linkPanel.append(el('p','Main file · '+host.name+' · Check alignment in the preview. Files initially share the same origin. Adjust offsets and rotation as needed.','pi-help'));
+    const rows=[];
+    for(const p of placements.filter(p=>!p.root)){
+      const label=el('label',undefined,'pi-check'),box=el('input');
+      box.type='checkbox';box.checked=p.enabled;
+      label.append(box,document.createTextNode(p.name+(p.unmatched?' · No matching link':' ')));
+      const fields=el('div',undefined,'pi-fields');
+      const row={...p,box,fields:{}};
+      for(const [k,title] of [['x','East (ft)'],['y','North (ft)'],['z','Up (ft)'],['angle','Counterclockwise (°)']]){
+        const input=field(fields,title,'number');
+        input.min=k==='angle'?'-360':'-100000';input.max=k==='angle'?'360':'100000';input.value=p[k];input.required=true;
+        row.fields[k]=input;
+      }
+      fields.hidden=!box.checked;
+      box.addEventListener('change',()=>{fields.hidden=!box.checked;});
+      rows.push(row);linkPanel.append(label,fields);
+    }
+    const apply=button('Update link preview',()=>{
+      const settings=[];
+      for(const {box,fields,index,name} of rows){
+        const entry={index,name,enabled:box.checked};
+        for(const [key,f] of Object.entries(fields)){
+          if(box.checked&&!f.reportValidity())return;
+          entry[key]=box.checked?Number(f.value):0;
+        }
+        settings.push(entry);
+      }
+      void selectFile(input,kind,action,settings);
+    });
+    linkPanel.oninput=()=>{
+      openDraft.disabled=true;reviewReady=false;syncControls();
+      setStatus('Update the preview to use the changed link positions.');
+    };
+    linkPanel.append(apply);
+  }
   const localDrawing=el('a','View the original PDF','pi-ref');
   localDrawing.target='_blank';localDrawing.rel='noopener noreferrer';source.append(localDrawing);
   let savedExample=null,drawnDraft=null;
@@ -12206,7 +12508,8 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
   function reset() {
     scanMode=manualTrace=false;scanPoints=[];scanCandidate=null;scanBox.hidden=toggleScan.hidden=true;
     toggleScan.textContent='Enter measurements instead';scanShape.value='hip';scanPitch.value='4';scanPitch.disabled=false;scanEave.value='10';
-    drawnDraft=null;openDraft.hidden=true;
+    drawnDraft=null;openDraft.hidden=true;openDraft.disabled=false;
+    linkPanel.hidden=true;linkPanel.replaceChildren();linkPanel.oninput=null;
     releaseSource();activeFile=null;savedExample=null;openExample.hidden=true;rows=[];notes=[];rowsArea.replaceChildren();evidenceList.replaceChildren();pagePicker.replaceChildren();
     file.parentElement.hidden=false;changeFile.hidden=true;
     modelInfo.hidden=true;body.classList.remove('pi-report');calibrate.hidden=false;
@@ -12286,7 +12589,7 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
     evidence.open=Boolean(shedLayout);
     roofFields();reviewed.checked=false;review.hidden=false;reviewReady=true;syncControls();
   }
-  async function selectFile(input,kind,action) {
+  async function selectFile(input,kind,action,placements) {
     reset();if(!input)return;
     mode=action;modeHelp(mode);
     const fromSheets=mode==='build';
@@ -12295,7 +12598,7 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
     const token=generation;controller=new AbortController();
     const alive=()=>dialog.open&&token===generation;
     try {
-      if(input.size<1 || (kind!=='rvt'&&input.size>64*1024*1024)) throw Error('Select a drawing between 1 byte and 64 MB.');
+      if(input.size<1 || (kind!=='rvt'&&kind!=='set'&&input.size>64*1024*1024)) throw Error('Select a drawing between 1 byte and 64 MB.');
       const isPdf=kind==='pdf';
       setStatus('Reading the drawing…');
       let reviewedPlan=null;
@@ -12314,9 +12617,10 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
         try {
           const loaded=isPdf
             ?await readPlanPdf(input,{signal:controller.signal,onProgress:(p,n)=>setProgress((matched?summary+' ':'')+'Reading sheet '+p+' of '+n+'…',token)})
-            :await readPlanSet(input,{signal:controller.signal,onProgress:msg=>setProgress(msg,token)});
+            :await readPlanSet(input,{placements,signal:controller.signal,onProgress:msg=>setProgress(msg,token)});
           if(!alive()){await loaded.destroy();return;}
           doc=loaded;
+          showLinks(input,kind,action,doc.pages);
           if(!matched){
             const report=fromSheets||!isPdf?null:await readReportModel(loaded);
             if(!alive())return;
@@ -12369,13 +12673,17 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
                   }
                 }
                 if(!alive())return;
-                if((mode==='review'&&(recovered.ready?.network||recovered.ready?.metal||recovered.ready?.revit))||recovered.ready?.revit?.reviewOnly){
+                const nativeReview=doc.pages.some(p=>p.dwg?.reviewOnly);
+                if(recovered.ready&&nativeReview){
+                  recovered.ready.notes[1]='Unverified drawing geometry or references. Check the linked files before using this draft.';
+                }
+                if((recovered.ready&&nativeReview)||(mode==='review'&&(recovered.ready?.network||recovered.ready?.metal||recovered.ready?.revit))||recovered.ready?.revit?.reviewOnly){
                   matched=true;drawnDraft=recovered.ready;
                   modelTitle.textContent=drawnDraft.name;
                   modelCounts.textContent=drawnDraft.notes[0]+' · '+drawnDraft.notes[2];
-                  modelHelp.textContent=drawnDraft.revit?'Review the measured exterior and any omitted Revit elements below. Building creates a new editable project. Undo restores the current project.':drawnDraft.metal?'Warehouse and office measured from these sheets. Check the cut list and material assignments after building. Undo restores the previous project.':'This multi-pitch layout starts a new project. Edit the surfaces in 3D. Undo restores your current project.';
+                  modelHelp.textContent=drawnDraft.revit||nativeReview?'Review the measured exterior and any omitted elements below. Building creates a new editable project. Undo restores the current project.':drawnDraft.metal?'Warehouse and office measured from these sheets. Check the cut list and material assignments after building. Undo restores the previous project.':'This multi-pitch layout starts a new project. Edit the surfaces in 3D. Undo restores your current project.';
                   modelInfo.hidden=false;openDraft.hidden=false;calibrate.hidden=true;
-                  listNotes(drawnDraft.notes);
+                  listNotes(drawnDraft.notes);evidence.open=true;
                   summary=drawnDraft.notes[1];
                 }else if(mode==='review'){
                   recovered.newProject=false;

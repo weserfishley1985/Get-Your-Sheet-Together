@@ -16,7 +16,8 @@ assert.equal(plannerFileKind(dwg,1024,'plan.dwg',''),'dwg');
 assert.throws(()=>plannerFileKind(dwg,33*1024*1024,'plan.dwg',''),/32/);
 const file=new File([header,new Uint8Array(1024)],'Building.RVT');
 const drawing=new File([dwg,new Uint8Array(512)],'Details.dwg');
-await assert.rejects(()=>collectPlanFiles(planSelection([file,drawing])),/one RVT/);
+assert.deepEqual((await collectPlanFiles(planSelection([file,drawing]))).map(x=>x.kind),['rvt','dwg']);
+await assert.rejects(()=>collectPlanFiles(planSelection([file,new File(['%PDF-1.7'],'sheet.pdf')])),/links only/);
 for(const [source,kind] of [[file,'rvt'],[drawing,'dwg']]){
   const gz=new File([gzipSync(new Uint8Array(await source.arrayBuffer()))],source.name+'.gz');
   assert.equal((await collectPlanFiles(gz))[0].kind,kind);

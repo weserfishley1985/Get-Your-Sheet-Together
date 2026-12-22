@@ -288,7 +288,11 @@ export function readPlanDxf(bytes){
 // Native readers supply numeric paths directly. All CAD previews share the
 // same fitted coordinate transform and measurement checks, with no interchange file.
 export function nativeDrawing(packet,kind){
-  if(!packet?.paths?.length&&!packet?.texts?.length)throw Error('No supported geometry found. Check model space, visible layers and referenced files.');
+  if(!packet?.paths?.length&&!packet?.texts?.length){
+    const missing=packet?.references?.filter(r=>r.status!=='loaded').map(r=>r.name).slice(0,5);
+    if(missing?.length)throw Error('Select the host together with its missing drawings · '+missing.join(', '));
+    throw Error('No supported geometry found. Check model space, visible layers and referenced files.');
+  }
   const drawing={paths:packet.paths.map(({points,layer})=>Object.assign(points,{layer})),
     labels:packet.texts||[],omitted:new Set(packet.omitted),unusable:new Set((packet.unusableLayers||[]).map(role))};
   if(kind==='rvt'){
@@ -299,7 +303,17 @@ export function nativeDrawing(packet,kind){
   const unit=unitTable.get(packet.unit),result=measure(drawing,unit);
   result.notes=[...packet.notes,...result.notes.map(s=>s.replaceAll('DXF','DWG'))];
   for(const k in result.sources)result.sources[k]=result.sources[k].replaceAll('DXF','DWG');
-  return drawingDocument(drawing,unit,result);
+  const doc=drawingDocument(drawing,unit,result);
+  const roles={wall:[],roof:[],ridge:[],valley:[],hip:[]};
+  if(unit)for(const path of drawing.paths){
+    const type=role(path.layer);
+    if(type)roles[type].push(path.map(p=>({x:p.x*unit[1],y:p.y*unit[1]})));
+  }
+  const refs=packet.references||[];
+  result.notes.unshift(...refs.slice(0,24).map(r=>'External drawing · '+r.name+' · '+r.status));
+  doc.pages[0].dwg={roles,faces:packet.faces||[],meshFailed:packet.meshFailed,reviewOnly:packet.reviewOnly,
+    references:refs,unsupported:[...drawing.unusable].filter(Boolean)};
+  return doc;
 }
 
 function drawingDocument(drawing,unit,dxf){
