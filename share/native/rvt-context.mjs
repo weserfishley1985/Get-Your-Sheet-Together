@@ -124,41 +124,4 @@ export function readContext(model){
   return {paths,landmarks,counts,truncated,floors,ceilings,terminals};
 }
 
-// A wall's extrusion extents can be axis-aligned even when the actual wall
-// is rotated. Use a proven constant-width profile or a local placed solid.
-export function measuredWall(e){
-  if(!['IFCWALL','IFCWALLSTANDARDCASE','IFCCURTAINWALL'].includes(e.ifc_type))return;
-  const [x,y,z]=e.location_feet||[],r=e.rotation_radians??0;
-  if(!finite([x,y,z,r]))return;
-  const place=placed(x,y,z,r);
-  const body=e.solid_shape?.PlacedExtrusion;
-  let pts,height,base;
-  if(body){
-    const {origin_feet:o,axis,ref_direction:d,depth_feet:h}=body;
-    const rect=body.profile?.Rectangle;
-    if(!rect||o?.length!==3||axis?.length!==3||d?.length!==3||
-       !finite([...o,...axis,...d,h,rect.width_feet,rect.depth_feet])||
-       Math.hypot(axis[0],axis[1],d[2])>1e-6||Math.abs(Math.abs(axis[2])-1)>1e-6||
-       Math.abs(Math.hypot(...d)-1)>1e-6)return;
-    const u=rect.width_feet/2,v=rect.depth_feet/2;
-    pts=[[-u,-v],[u,-v],[u,v],[-u,v]].map(([a,b])=>place([o[0]+a*d[0]-b*d[1],o[1]+a*d[1]+b*d[0],o[2]]));
-    base=z+o[2]+Math.min(0,axis[2]*h);height=h;
-  }else{
-    const profile=profileOf(e);
-    if(prop(e,'ProfileResolved')!==true||profile?.voids?.length||!Array.isArray(profile?.points))return;
-    if(profile.points.length<4||profile.points.length>5||!profile.points.every(p=>p.length===2&&finite(p)))return;
-    pts=profile.points.map(place);
-    if(pts.length===5&&key(pts[4])===key(pts[0]))pts.pop();
-    base=z;height=e.extrusion?.height_feet;
-  }
-  if(pts.length!==4||!finite([base,height])||height<1)return;
-  const dx=pts.map((p,i)=>pts[(i+1)%4].x-p.x),dy=pts.map((p,i)=>pts[(i+1)%4].y-p.y);
-  const lengths=dx.map((a,i)=>Math.hypot(a,dy[i]));
-  if(Math.abs(dx[0]*dx[1]+dy[0]*dy[1])>.00001*lengths[0]*lengths[1]||
-     Math.hypot(dx[0]+dx[2],dy[0]+dy[2],dx[1]+dx[3],dy[1]+dy[3])>.001)return;
-  const i=lengths[0]>lengths[1]?0:1;
-  if(lengths[i]<.25||lengths[1-i]<.01||lengths[1-i]>6||lengths[i]<2*lengths[1-i])return;
-  return {location_feet:[(pts[0].x+pts[2].x)/2,(pts[0].y+pts[2].y)/2,base],
-    rotation_radians:Math.atan2(dy[i],dx[i]),measured:true,
-    extrusion:{width_feet:lengths[i],depth_feet:lengths[1-i],height_feet:height}};
-}
+export {measuredWall} from './rvt-walls.mjs?v=4';

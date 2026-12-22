@@ -14,7 +14,7 @@ export async function readNativeSet(plans,{signal,onProgress,placements}={}){
   }
   signal?.throwIfAborted();
   const root=/\/(?:dist|share)\/(?:index\.html)?$/.test(location.pathname)?'../share/':'./share/';
-  const url=new URL(root+'native/reader.mjs?v=3',location.href);
+  const url=new URL(root+'native/reader.mjs?v=4',location.href);
   const worker=new Worker(url,{type:'module',name:label+' plan reader'});
   let cancel,timer;
   try{

@@ -81,7 +81,7 @@ for(const y of [-5,5]){
 const invalid=[
   {Compound:[plain,plain]},
   {Compound:[plain,placed(rectangle,{origin_feet:[0,0,1]})]},
-  {Compound:[plain,placed(rectangle,{origin_feet:[5,1,0]})]},
+  {Compound:[plain,placed(rectangle,{origin_feet:[5,1,1]})]},
   {BooleanResult:{op:'Difference',operand_a:plain,operand_b:adjacent}},
   {ExtrudedArea:{width_feet:10,depth_feet:5,height_feet:8}},
   placed(rectangle,{axis:[0,0,0]}),placed(rectangle,{axis:[1,0,1]}),

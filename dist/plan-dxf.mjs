@@ -307,7 +307,8 @@ export function nativeDrawing(packet,kind){
   const roles={wall:[],roof:[],ridge:[],valley:[],hip:[]};
   if(unit)for(const path of drawing.paths){
     const type=role(path.layer);
-    if(type)roles[type].push(path.map(p=>({x:p.x*unit[1],y:p.y*unit[1]})));
+    if(type)roles[type].push(path.map(p=>({x:p.x*unit[1],y:p.y*unit[1],
+      ...(Number.isFinite(p.z)?{z:p.z*unit[1]}:{})})));
   }
   const refs=packet.references||[];
   result.notes.unshift(...refs.slice(0,24).map(r=>'External drawing · '+r.name+' · '+r.status));

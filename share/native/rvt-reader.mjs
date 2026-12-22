@@ -1,4 +1,5 @@
-import {revitRoofs} from './rvt-roofs.mjs?v=3';
+import {revitRoofs} from './rvt-roofs.mjs?v=4';
+import {measuredWall} from './rvt-walls.mjs?v=4';
 
 // rvt-rs reports project coordinates in feet, including metric Revit projects.
 // Intersect actual wall centre lines at joins. A bounding box is never a footprint.
@@ -12,27 +13,43 @@ const finite=a=>a.every(x=>Number.isFinite(x)&&Math.abs(x)<1e7);
 const prop=(entity,name)=>entity.property_set?.properties?.find(p=>p.name===name)?.value?.value;
 const area=ring=>ring.reduce((s,p,i)=>s+cross(p,ring[(i+1)%ring.length]),0)/2;
 
-function wallsOf(entities){
+function wallsOf(model){
+  const {entities}=model;
   const external=new Map();
   for(const e of entities)if(e.kind==='ElementPropertySet'){
     const flag=e.set?.properties?.find(p=>p.name==='IsExternal')?.value?.value;
     if(typeof flag==='boolean')external.set(e.element,flag);
   }
   const walls=[];
+  let incomplete=false;
   for(const [index,e] of entities.entries()){
     if(!['IFCWALL','IFCWALLSTANDARDCASE','IFCCURTAINWALL'].includes(e.ifc_type))continue;
-    const {width_feet:w,depth_feet:d,height_feet:height}=e.extrusion||{};
-    const [x,y,z]=e.location_feet||[],angle=e.rotation_radians||0;
+    const shape=measuredWall(e,model)??e;
+    const outside=external.get(index)??e.external??(/\bexterior\b/i.test(e.name)?true:/\binterior\b/i.test(e.name)?false:null);
+    if(shape.wallCurve){
+      const {height_feet:height,depth_feet:thickness}=shape.extrusion;
+      const path=shape.wallCurve;
+      if(walls.length+path.length>8001)throw Error('Select a smaller Revit model containing just the exterior.');
+      for(let i=1;i<path.length;i++){
+        const a=path[i-1],b=path[i],length=dist(a,b),mid={x:(a.x+b.x)/2,y:(a.y+b.y)/2};
+        const u={x:(b.x-a.x)/length,y:(b.y-a.y)/length};
+        walls.push({index:index+'/'+i,sourceIndex:index,mid,u,z:a.z,length,height,thickness,outside,
+          reliable:true,cuts:[],curved:true,a,b});
+      }
+      continue;
+    }
+    if(shape.wallUnsupported){incomplete||=outside!==false;continue;}
+    const {width_feet:w,depth_feet:d,height_feet:height}=shape.extrusion||{};
+    const [x,y,z]=shape.location_feet||[],angle=shape.rotation_radians??0;
     const thickness=Math.min(w,d),length=Math.max(w,d);
     if(!finite([x,y,z,w,d,height,angle])||length<.25||height<1||thickness<=0||thickness>6)continue;
     const mid={x,y},u=axis(angle+(d>w?Math.PI/2:0));
-    const outside=external.get(index)??(/\bexterior\b/i.test(e.name)?true:/\binterior\b/i.test(e.name)?false:null);
     const source=String(prop(e,'BodySource')||'');
-    const reliable=e.measured===true||(!/bound|proxy|approx/i.test(source)&&prop(e,'ProfileResolved')!==false);
-    walls.push({index,mid,u,z,length,height,thickness,outside,reliable,
+    const reliable=shape.measured===true||(!/bound|bbox|proxy|approx/i.test(source)&&prop(e,'ProfileResolved')!==false);
+    walls.push({index,mid,u,z,length,height,thickness,outside,reliable,cuts:shape.wallCuts||[],variable:shape.wallVariable,
       a:at(mid,u,-length/2),b:at(mid,u,length/2)});
   }
-  return walls;
+  return {walls,incomplete};
 }
 
 function outline(walls) {
@@ -46,6 +63,9 @@ function outline(walls) {
   let count=0;
   for(const [i,a] of walls.entries())for(let j=i+1;j<walls.length;j++){
     const b=walls[j],den=cross(a.u,b.u);
+    // Extensions of nearby chords can cross within the wall thickness.
+    if(a.curved&&b.curved&&a.sourceIndex===b.sourceIndex&&
+       Math.min(dist(a.a,b.b),dist(a.b,b.a))>1e-5)continue;
     if(Math.abs(den)<1e-5)continue;
     const offset=sub(b.mid,a.mid);
     const t=cross(offset,b.u)/den,s=cross(offset,a.u)/den;
@@ -122,6 +142,7 @@ function fitWalls(ring,walls){
 function cutOpenings(model,hosts,base){
   const openings=[];
   let skipped=0,estimated=0;
+  const used=new Set();
   for(const [id,e] of model.entities.entries()){
     if(!['IFCDOOR','IFCWINDOW'].includes(e.ifc_type))continue;
     const host=hosts.get(e.host_element_index);
@@ -129,27 +150,43 @@ function cutOpenings(model,hosts,base){
     const cut=model.opening_cuts?.get?.(id),size=model.filler_sizes?.get?.(id);
     const [x,y,z]=e.location_feet||[],r=e.rotation_radians||0;
     const [cx,cy]=cut?.centre_feet||[0,0];
-    const centre={x:x+cx*Math.cos(r)-cy*Math.sin(r),y:y+cx*Math.sin(r)+cy*Math.cos(r)};
-    const width=size?.width_feet??cut?.x_dim_feet,height=size?.height_feet;
+    let centre={x:x+cx*Math.cos(r)-cy*Math.sin(r),y:y+cx*Math.sin(r)+cy*Math.cos(r)};
+    // OpeningCut stores [bottom offset, height], not [bottom, top]. Choose
+    // the dimension parallel to the wall if the family axes are swapped.
+    const along=Math.abs(dot(host.wall.u,axis(r)));
+    const span=along>.9999?cut?.x_dim_feet:along<.0001?cut?.y_dim_feet:undefined;
+    let width=size?.width_feet??span,height=size?.height_feet??cut?.z_range_feet?.[1];
+    let floor=z+(cut?.z_range_feet?.[0]??0)-base;
+    let measured=!!(cut&&size?.cut_loop);
+    const station=dot(sub(centre,host.wall.mid),host.wall.u);
+    const matches=host.wall.cuts.filter(hole=>Math.abs(station-hole.station)<hole.width/2+.02&&
+      Math.abs(cross(sub(centre,host.wall.mid),host.wall.u))<=host.wall.thickness+.1&&
+      z>=host.wall.z-.05&&z<=host.wall.z+hole.sill+hole.height+.05);
+    const hole=matches.length===1?matches[0]:null;
+    if(hole&&!measured){
+      centre=at(host.wall.mid,host.wall.u,hole.station);
+      width=hole.width;height=hole.height;floor=host.wall.z+hole.sill-base;measured=true;
+    }
     const delta=sub(centre,host.side.a);
     const offset=dot(delta,host.side.u)-width/2;
-    const floor=z+(cut?.z_range_feet?.[0]??0)-base;
     if(!finite([offset,width,height,floor])||floor<-.04||width<=0||height<=0||offset<-.02||
        offset+width>host.side.length+.02||Math.abs(cross(delta,host.side.u))>host.wall.thickness+.1){
       skipped++;continue;
     }
-    if(!cut||!size?.cut_loop)estimated++;
+    if(hole)used.add(hole);
+    if(!measured)estimated++;
     const kind=e.ifc_type==='IFCWINDOW'?'Window':/garage|overhead|roll.up/i.test(e.name)?'Garage door':'Door';
     openings.push({kind,wallIndex:host.i,offset:Math.max(offset,0),width,height,sill:Math.max(0,floor),
-      source:'Revit '+kind+' '+String(e.type_guid||id).slice(0,48)+' · '+(size?.cut_loop?'wall cut':'estimated family opening')});
+      source:'Revit '+kind+' '+String(e.type_guid||id).slice(0,48)+' · '+(measured?'wall cut':'estimated family opening')});
   }
-  return {openings,estimated,skipped};
+  const unassigned=Array.from(hosts.values()).some(h=>h.wall.cuts.some(c=>!used.has(c)));
+  return {openings,estimated,skipped,unassigned};
 }
 
 export function readRevit(model,diagnostics={},measuredRoof){
   const entities=model?.entities;
   if(!Array.isArray(entities)||entities.length>250000)throw Error('The Revit project is too complex for this browser.');
-  const walls=wallsOf(entities);
+  const {walls,incomplete}=wallsOf(model);
   if(walls.length>8000)throw Error('Select a smaller Revit model containing just the exterior.');
   const roof=measuredRoof??revitRoofs(model);
   if(!walls.length&&!roof.faces.length&&!measuredRoof)throw Error('No readable walls or roof surfaces in this RVT. Open a building project containing the exterior.');
@@ -167,18 +204,24 @@ export function readRevit(model,diagnostics={},measuredRoof){
     const fitted=fitWalls(loop,candidates);
     if(fitted.closed){ring=loop;hosts=fitted.hosts;base=elevation;break;}
   }
-  const {openings,estimated,skipped}=cutOpenings(model,hosts,base);
+  const {openings,estimated,skipped,unassigned}=cutOpenings(model,hosts,base);
+  const variable=Array.from(hosts.values()).some(h=>h.wall.variable);
+  const curved=walls.some(w=>w.curved&&w.outside!==false);
+  if(curved)notes.push('Curved walls use straight segments within ⅛ inch of the centerline. Check panel breaks, trim and openings on the arc.');
+  if(variable)notes.push('Profiled walls use measured centerlines and peak heights. Check sloping tops and wall cuts against the original model.');
+  if(unassigned)notes.push('Some wall cutouts could not be matched to a door or window. Review the original wall openings.');
   if(skipped)notes.push(skipped+' interior, unhosted or unresolved window and door records excluded.');
   if(estimated)notes.push(estimated+' openings use estimated family sizes. Verify the rough openings.');
   if(!ring)notes.push('The walls did not establish one closed exterior. Check wall joins, levels and linked models.');
   if(!roof.faces.length)notes.push('No measured roof faces were recovered. Supply the roof form and pitch or draw the roof separately.');
   if(!exterior.length)notes.push('Exterior walls inferred from connected wall centerlines. Check partitions and changes of level.');
+  if(incomplete)notes.push('Some wall shapes could not be measured as straight sections. Check the exterior outline.');
   const unresolved=exterior.some(w=>!hosts.has(w.index))||walls.some(w=>!w.reliable&&w.outside===true);
   if(unresolved)notes.push('Some exterior walls fall outside the connected perimeter. Check upper floors and setbacks.');
   if(![2023,2024,2025].includes(year))notes.push('Experimental Revit release. Check all geometry and openings.');
   const height=Math.max(0,...Array.from(hosts.values(),h=>h.wall.z+h.wall.height-base));
   const faces=roof.faces.map(f=>({...f,points:f.points.map(({x,y,z})=>({x,y,z:z-base}))}));
-  const paths=walls.map(w=>({layer:'Wall',linked:entities[w.index].linked,points:[w.a,w.b]}));
+  const paths=walls.map(w=>({layer:'Wall',linked:entities[w.sourceIndex??w.index].linked,points:[w.a,w.b]}));
   for(const f of faces)paths.push({layer:'Roof',linked:f.linked,points:[...f.points,f.points[0]]});
-  return {base,paths,notes,ring,faces,height,openings,year,reviewOnly:!!roof.partial||unresolved||![2023,2024,2025].includes(year)};
+  return {base,paths,notes,ring,faces,height,openings,year,reviewOnly:!!roof.partial||unresolved||incomplete||variable||curved||unassigned||![2023,2024,2025].includes(year)};
 }

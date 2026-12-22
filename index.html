@@ -4636,7 +4636,8 @@ function nativeDrawing(packet,kind){
   const roles={wall:[],roof:[],ridge:[],valley:[],hip:[]};
   if(unit)for(const path of drawing.paths){
     const type=role(path.layer);
-    if(type)roles[type].push(path.map(p=>({x:p.x*unit[1],y:p.y*unit[1]})));
+    if(type)roles[type].push(path.map(p=>({x:p.x*unit[1],y:p.y*unit[1],
+      ...(Number.isFinite(p.z)?{z:p.z*unit[1]}:{})})));
   }
   const refs=packet.references||[];
   result.notes.unshift(...refs.slice(0,24).map(r=>'External drawing · '+r.name+' · '+r.status));
@@ -5568,7 +5569,7 @@ async function readNativeSet(plans,{signal,onProgress,placements}={}){
   }
   signal?.throwIfAborted();
   const root=/\/(?:dist|share)\/(?:index\.html)?$/.test(location.pathname)?'../share/':'./share/';
-  const url=new URL(root+'native/reader.mjs?v=3',location.href);
+  const url=new URL(root+'native/reader.mjs?v=4',location.href);
   const worker=new Worker(url,{type:'module',name:label+' plan reader'});
   let cancel,timer;
   try{
@@ -5788,11 +5789,13 @@ const cross=(a,b,p)=>(b.x-a.x)*(p.y-a.y)-(b.y-a.y)*(p.x-a.x);
 const dist=(a,b)=>Math.hypot(b.x-a.x,b.y-a.y);
 const area=r=>r.reduce((s,p,i)=>s+cross(r[0],p,r[(i+1)%r.length]),0)/2;
 function requireFit(ok){if(!ok)throw Error('Check the DWG wall and roof layers, pitch, eaves and line joins.');}
-function graph(groups){
+function graph(groups,elevated=false){
   const nodes=new Map(),edges=[];
   function node(p){
     const k=key(p);
-    if(!nodes.has(k))nodes.set(k,{x:p.x,y:p.y,links:new Map()});
+    if(!nodes.has(k))nodes.set(k,{x:p.x,y:p.y,z:p.z,links:new Map()});
+    if(elevated&&!(Number.isFinite(p.z)&&Math.abs(p.z-nodes.get(k).z)<.001))
+      throw Error('The roof lines have missing or conflicting heights. Check the 3D line endpoints.');
     return nodes.get(k);
   }
   for(const [type,paths] of Object.entries(groups))for(const path of paths)for(let i=1;i<path.length;i++){
@@ -5804,6 +5807,8 @@ function graph(groups){
     const length=dist(a,b),at=p=>((p.x-a.x)*(b.x-a.x)+(p.y-a.y)*(b.y-a.y))/length;
     const points=[...nodes.values()].filter(p=>Math.abs(cross(a,b,p))<=length*.0001&&at(p)>=-.0001&&at(p)<=length+.0001)
       .sort((p,q)=>at(p)-at(q));
+    if(elevated)for(const p of points)if(Math.abs(a.z+(b.z-a.z)*at(p)/length-p.z)>.001)
+      throw Error('A roof junction has conflicting 3D heights. Check intersecting lines.');
     for(let i=1;i<points.length;i++){
       const u=points[i-1],v=points[i];
       requireFit(!u.links.has(v)||u.links.get(v)===type);
@@ -5882,6 +5887,24 @@ function fromEdges(roles,height,pitch){
   });
 }
 
+// Recover a roof directly from XYZ edges. The graph splits T-junctions
+// and rejects conflicting heights before a plane or a pitch can be inferred.
+function spatialRoof({roof:edge,ridge,hip,valley}){
+  const cells=graph({edge,ridge,hip,valley},true),byEdge=new Map();
+  for(const ring of cells)for(const [i,a] of ring.entries()){
+    const b=ring[(i+1)%ring.length];
+    const id=[key(a),key(b)].sort().join(':');
+    byEdge.set(id,(byEdge.get(id)||0)+1);
+  }
+  return cells.map(ring=>{
+    for(const [i,a] of ring.entries()){
+      const b=ring[(i+1)%ring.length],type=a.links.get(b);
+      if(type!=='edge')requireFit(byEdge.get([key(a),key(b)].sort().join(':'))===2);
+      if(type==='ridge')requireFit(Math.abs(a.z-b.z)<.001);
+    }
+    return {source:'DWG 3D roof lines',points:ring.map(({x,y,z})=>({x,y,z}))};
+  });
+}
 function analyzeDwg(page,scan,filename){
   const {roles,faces,unsupported,reviewOnly}=page.dwg;
   const {values:v}=scan;
@@ -5889,12 +5912,18 @@ function analyzeDwg(page,scan,filename){
   if(page.dwg.meshFailed)return fallback('Review the projected mesh. The roof faces could not be validated.');
   if(scan.conflict)return fallback('Check conflicting dimensions in the DWG.');
   if(v.roofType==='flat'&&v.pitch==null)v.pitch=0;
-  if(!faces.length&&(!roles.wall.length||v.width&&v.depth&&v.roofType&&!roles.valley.length&&roles.ridge.length<=1))return null;
-  if(!faces.length&&!(roles.roof.length&&(roles.ridge.length||roles.hip.length||v.pitch===0)))return null;
+  const lines=[...roles.roof,...roles.ridge,...roles.hip,...roles.valley];
+  const datum=roles.roof[0]?.[0]?.z;
+  // A flat drafting plane can be elevated while showing a labeled pitch.
+  // Only prefer XYZ when the levels vary or no positive pitch is specified.
+  const spatial=!faces.length&&Number.isFinite(datum)&&lines.every(path=>path.every(p=>Number.isFinite(p.z)))&&
+    ((!v.pitch&&datum>0)||lines.some(path=>path.some(p=>Math.abs(p.z-datum)>.001)));
+  if(!spatial&&!faces.length&&(!roles.wall.length||v.width&&v.depth&&v.roofType&&!roles.valley.length&&roles.ridge.length<=1))return null;
+  if(!spatial&&!faces.length&&!(roles.roof.length&&(roles.ridge.length||roles.hip.length||v.pitch===0)))return null;
   try{
     requireFit(!unsupported.includes('wall')&&(faces.length||!unsupported.length));
     const ring=perimeter(roles.wall);
-    const measured=faces.length?faces.map(f=>({...f,points:area(f.points)>0?f.points:f.points.slice().reverse()})):
+    const measured=spatial?spatialRoof(roles):faces.length?faces.map(f=>({...f,points:area(f.points)>0?f.points:f.points.slice().reverse()})):
       fromEdges(roles,v.wallHeight,v.pitch);
     const notes=scan.notes.slice(),openings=[];
     for(const o of scan.openings){
@@ -5911,15 +5940,39 @@ function analyzeDwg(page,scan,filename){
     if(ambiguous)notes.unshift('Some opening labels have multiple possible walls and were omitted.');
     const height=v.wallHeight??Math.min(...measured.flatMap(f=>f.points.map(p=>p.z)));
     requireFit(height>0&&height<=200);
-    notes.unshift(faces.length?'Using native XYZ roof surfaces, with drawing Z = 0 as the wall base. Verify elevations.':
+    if(spatial)notes.unshift('Roof heights come from the 3D line endpoints. Check layer names, slopes and wall base.');
+    else notes.unshift(faces.length?'Using native XYZ roof surfaces, with drawing Z = 0 as the wall base. Verify elevations.':
       'Roof planes follow the drawing network. Confirm the common pitch and eave height.');
-    return analyzeRevit({cad:true,notes,faces:measured,ring,height,openings,
+    const result=analyzeRevit({cad:true,notes,faces:measured,ring,height,openings,
       reviewOnly:reviewOnly||ambiguous||unsupported.length>0||v.wallHeight==null},filename);
+    if(spatial&&result.ready){
+      const planes=result.ready.revit.faces;
+      for(const [name,kind] of [['ridge','Ridge'],['hip','Hip'],['valley','Valley']]){
+        for(const path of roles[name])for(let i=1;i<path.length;i++){
+          const a=path[i-1],b=path[i],l=dist(a,b);
+          if(l<.0001)continue;
+          let found=0;
+          for(const plane of planes)for(const [j,p] of plane.points.entries()){
+            const q=plane.points[(j+1)%plane.points.length];
+            if(plane.edges[j]!==kind||Math.max(Math.abs(cross(a,b,p)),Math.abs(cross(a,b,q)))>l*.0001)continue;
+            const along=t=>((t.x-a.x)*(b.x-a.x)+(t.y-a.y)*(b.y-a.y))/l;
+            if(Math.min(along(p),along(q))>=-.0001&&Math.max(along(p),along(q))<=l+.0001)found+=dist(p,q);
+          }
+          if(Math.abs(found-2*l)>.001)return fallback('The '+name+' layer conflicts with the measured slopes. Check line heights and edge labels.');
+        }
+      }
+      if(v.pitch!=null&&planes.some(f=>Math.abs(v.pitch-f.pitch)>.02)){
+        result.ready.revit.reviewOnly=true;
+        result.ready.notes[1]='The pitch label differs from the measured slopes. Check each 3D plane.';
+      }
+    }
+    return result;
   }catch(e){return fallback(e.message);}
 }
 
 return {analyzeDwg};
 };
+
 
 factories["auto-building"]=function(){
 // This path accepts only displayed sheets. No model attachments, project
@@ -12705,8 +12758,16 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
                 }
                 if(!alive())return;
                 const nativeReview=doc.pages.some(p=>p.dwg?.reviewOnly);
-                if(recovered.ready&&nativeReview){
-                  recovered.ready.notes[1]='Unverified drawing geometry or references. Check the linked files before using this draft.';
+                if(recovered.ready&&(nativeReview||recovered.ready.revit?.reviewOnly)){
+                  const messages=recovered.ready.notes;
+                  const check=messages.find(note=>/planes were omitted|could not be measured|could not be read|pitch label differs/i.test(note))||
+                    messages.find(note=>/Excluded \d+ measured roof|Roof openings excluded|Smooth mesh surfaces|Curved boundary segments|Circular and elliptical|Multilines use|closed hatch boundaries|Curved roof outlines|Curved walls use|Profiled walls use|Some wall shapes/.test(note));
+                  if(check){
+                    const i=messages.indexOf(check);
+                    if(i>2)messages.splice(i,1);
+                    messages[1]=check;
+                  }
+                  else if(nativeReview)messages[1]='Check the drawing notes for unverified geometry or references before using this draft.';
                 }
                 if((recovered.ready&&nativeReview)||(mode==='review'&&(recovered.ready?.network||recovered.ready?.metal||recovered.ready?.revit))||recovered.ready?.revit?.reviewOnly){
                   matched=true;drawnDraft=recovered.ready;
@@ -12714,7 +12775,7 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
                   modelCounts.textContent=drawnDraft.notes[0]+' · '+drawnDraft.notes[2];
                   modelHelp.textContent=drawnDraft.revit||nativeReview?'Review the measured exterior and any omitted elements below. Building creates a new editable project. Undo restores the current project.':drawnDraft.metal?'Warehouse and office measured from these sheets. Check the cut list and material assignments after building. Undo restores the previous project.':'This multi-pitch layout starts a new project. Edit the surfaces in 3D. Undo restores your current project.';
                   modelInfo.hidden=false;openDraft.hidden=false;calibrate.hidden=true;
-                  listNotes(drawnDraft.notes);evidence.open=true;
+                  listNotes([...new Set(drawnDraft.notes)]);evidence.open=true;
                   summary=drawnDraft.notes[1];
                 }else if(mode==='review'){
                   recovered.newProject=false;

@@ -1,7 +1,7 @@
-import {readContext,measuredWall} from './rvt-context.mjs';
+import {readContext,measuredWall} from './rvt-context.mjs?v=4';
 import {alignReferences,transformed} from './rvt-align.mjs';
-import {readRevit} from './rvt-reader.mjs?v=3';
-import {revitRoofs,splitRoofEdges} from './rvt-roofs.mjs?v=3';
+import {readRevit} from './rvt-reader.mjs?v=4';
+import {revitRoofs,splitRoofEdges} from './rvt-roofs.mjs?v=4';
 import {rvtBasename,readRvtLinks} from './rvt-links.mjs?v=3';
 
 const lower=s=>s.normalize('NFC').toLowerCase();
@@ -15,13 +15,17 @@ export function exteriorSource({model,diagnostics},info){
   if(!Array.isArray(model?.entities)||model.entities.length>250000)throw dataError('Choose smaller exterior models.');
   const roof=revitRoofs(model),context=readContext(model);
   const rows=[],indices=new Map();
+  let wallPoints=0;
   for(const [i,e] of model.entities.entries()){
     if(!['IFCWALL','IFCWALLSTANDARDCASE','IFCCURTAINWALL','IFCDOOR','IFCWINDOW'].includes(e?.ifc_type))continue;
     const {name,ifc_type,type_guid,location_feet,rotation_radians,host_element_index,property_set}=e;
     const {width_feet,depth_feet,height_feet}=e.extrusion||{};
+    const measured=measuredWall(e,model,i);
+    wallPoints+=measured?.wallCurve?.length||1;
+    if(wallPoints>32000)throw dataError('Too many wall segments. Choose smaller exterior models.');
     indices.set(i,rows.length);
     rows.push({name,ifc_type,type_guid,location_feet,rotation_radians,host_element_index,property_set,
-      extrusion:{width_feet,depth_feet,height_feet},...measuredWall(e),cut:model.opening_cuts?.get?.(i),size:model.filler_sizes?.get?.(i)});
+      extrusion:{width_feet,depth_feet,height_feet},...measured,cut:model.opening_cuts?.get?.(i),size:model.filler_sizes?.get?.(i)});
     if(rows.length>16000)throw dataError('Too many walls and openings. Choose smaller exterior models.');
   }
   for(const e of rows)e.host_element_index=indices.get(e.host_element_index);
@@ -78,6 +82,7 @@ function place(source,t,merged){
     const i=merged.entities.length;
     const angle=row.rotation_radians||0;
     const e={...row,linked:!t.root,rotation_radians:(t.mirrorX?Math.PI-angle:angle)+t.angle*Math.PI/180};
+    if(row.wallCurve)e.wallCurve=row.wallCurve.map(p=>transformed(p,t));
     if(row.location_feet){
       const [x,y,z]=row.location_feet,v=transformed({x,y,z},t);
       e.location_feet=[v.x,v.y,v.z];

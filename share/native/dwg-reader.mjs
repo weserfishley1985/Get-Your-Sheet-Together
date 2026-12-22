@@ -1,4 +1,5 @@
-import {planarBody} from './dwg-body.mjs';
+import {planarBody} from './dwg-body.mjs?v=4';
+import {readExtraEntity} from './dwg-extra.mjs?v=4';
 
 const modelers=new Set(['3DSOLID','BODY','REGION','PLANESURFACE','SURFACE','EXTRUDEDSURFACE']);
 const cross=(a,b)=>({x:a.y*b.z-a.z*b.y,y:a.z*b.x-a.x*b.z,z:a.x*b.y-a.y*b.x});
@@ -67,7 +68,7 @@ function geometry(root,resolve,open){
   const {doc,unit}=root,notes=[...root.notes],feet=toFeet[unit];
   const paths=[],texts=[],faces=[],references=[],omitted=new Set(),unusableLayers=new Set(),stack=new Set();
   const linked=new Set([root]),reported=new Set();
-  let total=0,visited=0,characters=0,curved=false,reviewOnly=false,cells=0,controlCount=0,bodyBytes=0,usedBody=false;
+  let total=0,visited=0,characters=0,curved=false,reviewOnly=false,cells=0,controlCount=0,bodyBytes=0,usedBody=false,voidCount=0,curvedBodies=false;
   function reference(name,status){
     if(status!=='loaded'&&status!=='overlay')reviewOnly=true;
     const key=fold(name)+'|'+status;
@@ -131,37 +132,57 @@ function geometry(root,resolve,open){
         unusableLayers.add(layer);
         curved=true;
       };
-      const face=(vertices,planar=false)=>{
-        if(++cells>40000||vertices.length>4096)throw limit();
-        const pts=[];
-        for(const v of vertices){
-          if(!v){skip();return;}
-          const t=transform(v.x,v.y,v.z??0),q=pts.at(-1);
-          if(!q||q.x!==t.x||q.y!==t.y||q.z!==t.z)pts.push(t);
+      const face=(vertices,planar=false,holes=[])=>{
+        if(++cells>40000||vertices.length>4096||holes.length>32)throw limit();
+        const lift=ring=>{
+          if(ring.length>4096)throw limit();
+          const pts=[];
+          for(const v of ring){
+            if(!v)return [];
+            const t=transform(v.x,v.y,v.z??0),q=pts.at(-1);
+            if(!q||q.x!==t.x||q.y!==t.y||q.z!==t.z)pts.push(t);
+          }
+          const first=pts[0],last=pts.at(-1);
+          if(last&&last.x===first.x&&last.y===first.y&&last.z===first.z)pts.pop();
+          return pts;
+        };
+        const loops=[lift(vertices),...holes.map(lift)];
+        if(loops.some(r=>r.length<3)){skip();return;}
+        for(const ring of loops){
+          const xy=ring.map(({x,y})=>({x,y}));
+          addPath(layer,[...xy,xy[0]]);
         }
-        const first=pts[0],last=pts.at(-1);
-        if(last&&last.x===first.x&&last.y===first.y&&last.z===first.z)pts.pop();
-        if(pts.length<3){skip();return;}
-        const xy=pts.map(({x,y})=>({x,y}));
-        addPath(layer,[...xy,xy[0]]);
-        if(planar&&pts.every(p=>p.z===0))return;
+        if(planar&&loops[0].every(p=>p.z===0)){
+          if(holes.length){reviewOnly=true;unusableLayers.add(layer);}
+          return;
+        }
         if(!/(^|[^A-Z])(?:ROOFS?|ROOFING|RF)(?:[^A-Z]|$)/i.test(layer))return;
         if(!feet){reviewOnly=true;unusableLayers.add(layer);return;}
-        const area=pts.reduce((sum,a,i)=>{
-          const b=pts[(i+1)%pts.length];
-          return sum+(a.x-first.x)*(b.y-first.y)-(a.y-first.y)*(b.x-first.x);
-        },0);
-        if(Math.abs(area)*feet*feet<1e-6)return;
-        if(area<0)pts.reverse();
-        faces.push({layer,source:'DWG '+type+' '+layer,points:pts.map(p=>point(p.x*feet,p.y*feet,p.z*feet))});
+        for(const [index,pts] of loops.entries()){
+          const first=pts[0];
+          const area=pts.reduce((sum,a,i)=>{
+            const b=pts[(i+1)%pts.length];
+            return sum+(a.x-first.x)*(b.y-first.y)-(a.y-first.y)*(b.x-first.x);
+          },0);
+          if(Math.abs(area)*feet*feet<1e-6){
+            if(holes.length){skip();reviewOnly=true;}
+            return;
+          }
+          if((area<0)===(index===0))pts.reverse();
+        }
+        const [points,...voids]=loops.map(ring=>ring.map(p=>point(p.x*feet,p.y*feet,p.z*feet)));
+        if(voids.length)voidCount+=voids.length;
+        faces.push({layer,source:'DWG '+type+' '+layer,points,...(voids.length?{holes:voids}:{})});
       };
       // LINE, mesh and spline coordinates are already expressed in world space.
-      if(e.normal&&!['LINE','3DFACE','SPLINE','ELLIPSE'].includes(type)&&
+      if(e.normal&&!['LINE','3DFACE','SPLINE','ELLIPSE','MLINE'].includes(type)&&
          (e.normal.x!==0||e.normal.y!==0||e.normal.z!==1)){
-        if(['INSERT','MINSERT','LWPOLYLINE','POLYLINE','TEXT','ATTRIB','CIRCLE','ARC','SOLID','TRACE'].includes(type)){
-          transform=objectSpace(parent,e.normal,e.elevation??e.center?.z??e.insertPoint?.z??0);
+        if(['HATCH','INSERT','MINSERT','LWPOLYLINE','POLYLINE','TEXT','ATTRIB','CIRCLE','ARC','SOLID','TRACE'].includes(type)){
+          transform=objectSpace(parent,e.normal,e.elevation?.z??e.elevation??e.center?.z??e.insertPoint?.z??0);
         }else{skip();continue;}
       }
+      if(readExtraEntity(e,{type,layer,transform,dimension,feet,face,addPath,splinePoints,skip,limit,
+        review:()=>{reviewOnly=true;},notes}))continue;
       if(type==='INSERT'||type==='MINSERT'||type==='DIMENSION'){
         const block=e.block;
         if(!block){skip();continue;}
@@ -210,13 +231,17 @@ function geometry(root,resolve,open){
         if(external)linked.delete(child);
         stack.delete(block);
       }else if(type==='LINE'){
-        addPath(layer,[pos(e.startPoint),pos(e.endPoint)]);
+        const line=[e.startPoint,e.endPoint].map(p=>transform(scalar(p.x),scalar(p.y),scalar(p.z??0)));
+        addPath(layer,line.some(p=>p.z!==0)?line:line.map(({x,y})=>({x,y})));
       }else if(modelers.has(type)){
         if((bodyBytes+=e.binaryData?.length||0)>32*1024*1024)throw limit();
-        const rings=planarBody(e.binaryData,transform,type==='3DSOLID'||type==='BODY'||type==='EXTRUDEDSURFACE');
+        const rings=planarBody(e.binaryData,transform,type==='3DSOLID'||type==='BODY'||type==='EXTRUDEDSURFACE',feet);
         if(!rings){skip();continue;}
         usedBody=true;
-        for(const ring of rings)face(ring,true);
+        for(const ring of rings){
+          if(ring.curved){curvedBodies=true;reviewOnly=true;}
+          face(ring.points,true,ring.holes);
+        }
       }else if((type==='SOLID'||type==='TRACE')&&!dimension){
         if(e.thickness){skip();continue;}
         // Unlike 3DFACE, SOLID stores the last two corners in strip order.
@@ -257,8 +282,10 @@ function geometry(root,resolve,open){
           vertices.push(v);
         }
         if(vertices.length<2){skip();continue;}
-        if(type==='POLYLINE'&&(e.flags&8)&&e.isClosed&&vertices.length>=3){
-          face(vertices.map(v=>v.location));continue;
+        if(type==='POLYLINE'&&(e.flags&8)){
+          if(e.isClosed&&vertices.length>=3)face(vertices.map(v=>v.location));
+          else addPath(layer,vertices.map(({location:p})=>transform(scalar(p.x),scalar(p.y),scalar(p.z??0))));
+          continue;
         }
         const pts=[pos(vertices[0].location)];
         let bulged=false;
@@ -327,7 +354,9 @@ function geometry(root,resolve,open){
   }
   visit(doc.modelSpace.entities,point,'0',0);
   if(!paths.length&&!texts.length&&!reviewOnly)throw Error('No supported DWG lines or labels are visible. Enable the relevant model-space layers and select the linked DWGs together.');
-  if([...omitted].some(name=>modelers.has(name)))notes.push('Some DWG bodies could not be measured. Curved edges, holes and incomplete or unsupported body records are excluded.');
+  if([...omitted].some(name=>modelers.has(name)))notes.push('Some DWG bodies could not be measured. Unsupported surfaces, broken loops and incomplete records are excluded.');
+  if(voidCount)notes.push('DWG roof openings · '+voidCount+'. Check opening positions and perimeter flashing.');
+  if(curvedBodies)notes.push('Circular and elliptical body edges use sampled points. Check curved surfaces and opening sizes before ordering.');
   if(usedBody)notes.push('DWG planar regions and upper solid surfaces use their stored boundaries. Verify roof layers, levels and any omitted objects.');
   if(curved)notes.push('Curves use sampled points for viewing. Fit-only splines connect their fit points. Verify these edges before using measurements.');
   if(references.some(r=>r.status==='overlay'))notes.push('Nested DWG overlays are not displayed in the host drawing.');

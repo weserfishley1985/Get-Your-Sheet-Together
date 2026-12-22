@@ -512,8 +512,16 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
                 }
                 if(!alive())return;
                 const nativeReview=doc.pages.some(p=>p.dwg?.reviewOnly);
-                if(recovered.ready&&nativeReview){
-                  recovered.ready.notes[1]='Unverified drawing geometry or references. Check the linked files before using this draft.';
+                if(recovered.ready&&(nativeReview||recovered.ready.revit?.reviewOnly)){
+                  const messages=recovered.ready.notes;
+                  const check=messages.find(note=>/planes were omitted|could not be measured|could not be read|pitch label differs/i.test(note))||
+                    messages.find(note=>/Excluded \d+ measured roof|Roof openings excluded|Smooth mesh surfaces|Curved boundary segments|Circular and elliptical|Multilines use|closed hatch boundaries|Curved roof outlines|Curved walls use|Profiled walls use|Some wall shapes/.test(note));
+                  if(check){
+                    const i=messages.indexOf(check);
+                    if(i>2)messages.splice(i,1);
+                    messages[1]=check;
+                  }
+                  else if(nativeReview)messages[1]='Check the drawing notes for unverified geometry or references before using this draft.';
                 }
                 if((recovered.ready&&nativeReview)||(mode==='review'&&(recovered.ready?.network||recovered.ready?.metal||recovered.ready?.revit))||recovered.ready?.revit?.reviewOnly){
                   matched=true;drawnDraft=recovered.ready;
@@ -521,7 +529,7 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
                   modelCounts.textContent=drawnDraft.notes[0]+' · '+drawnDraft.notes[2];
                   modelHelp.textContent=drawnDraft.revit||nativeReview?'Review the measured exterior and any omitted elements below. Building creates a new editable project. Undo restores the current project.':drawnDraft.metal?'Warehouse and office measured from these sheets. Check the cut list and material assignments after building. Undo restores the previous project.':'This multi-pitch layout starts a new project. Edit the surfaces in 3D. Undo restores your current project.';
                   modelInfo.hidden=false;openDraft.hidden=false;calibrate.hidden=true;
-                  listNotes(drawnDraft.notes);evidence.open=true;
+                  listNotes([...new Set(drawnDraft.notes)]);evidence.open=true;
                   summary=drawnDraft.notes[1];
                 }else if(mode==='review'){
                   recovered.newProject=false;

@@ -8,13 +8,18 @@ self.onmessage=async({data})=>{
     let result=[];
     if(dwgs.length){
       status('Reading drawing layers, 3D faces and external references…');
-      const [acad,{readDwgSet}]=await Promise.all([import('./acad.mjs'),import('./dwg-reader.mjs?v=3')]);
+      const [acad,{readDwgSet}]=await Promise.all([import('./acad.mjs'),import('./dwg-reader.mjs?v=4')]);
       result=readDwgSet(dwgs,acad).map(row=>({...row,kind:'dwg'}));
       if(result.some(row=>row.packet.faces?.length)){
-        const {dwgRoofPlanes}=await import('./rvt-roofs.mjs?v=3');
+        const {dwgRoofPlanes}=await import('./rvt-roofs.mjs?v=4');
         for(const {packet} of result)if(packet.faces?.length){
           try{
             const before=packet.faces.length;
+            const holes=packet.faces.reduce((sum,f)=>sum+(f.holes?.length||0),0);
+            if(holes){
+              packet.reviewOnly=true;
+              packet.notes.unshift('Excluded '+holes+' measured roof opening'+(holes===1?'':'s')+'. Check cuts, flashing and seams across split panels.');
+            }
             packet.faces=dwgRoofPlanes(packet.faces);
             if(before>packet.faces.length)packet.notes.push('Combined '+before+' mesh faces into '+packet.faces.length+' roof planes.');
             if(packet.faces.length>8){
@@ -27,9 +32,10 @@ self.onmessage=async({data})=>{
       }
     }
     if(revit){
+      if(result.some(r=>r.packet.meshFailed))throw Error('Linked models · A DWG roof could not be validated. Check the solid boundaries and openings separately.');
       status('Loading the Revit reader in this browser…');
       const [parser,{readRvtSet},res]=await Promise.all([
-        import('./revit.mjs'),import('./rvt-set.mjs?v=3'),
+        import('./revit.mjs'),import('./rvt-set.mjs?v=4'),
         fetch(new URL('./rvt.bin',import.meta.url),{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'})
       ]);
       if(!res.ok||!res.body)throw Error('The Revit reader could not load. Check your connection and retry.');
