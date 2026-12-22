@@ -1,5 +1,5 @@
 // Revit saves ExternalFileReference records in the root TransmissionData stream.
-// Read only this CFB stream. Never open a stored path or expose a user's folders.
+// Never open a stored path or expose a user's folders.
 // This table lists file references, not the number or transforms of placed instances.
 const END=0xfffffffe, FREE=0xffffffff;
 function requireValid(ok){if(!ok)throw Error('Unreadable Revit reference table.');}
@@ -8,7 +8,7 @@ const view=b=>new DataView(b.buffer,b.byteOffset,b.byteLength);
 const u32=(b,i)=>view(b).getUint32(i,true);
 const u16=(b,i)=>view(b).getUint16(i,true);
 
-function transmission(data){
+function compound(data){
   const b=data instanceof ArrayBuffer?new Uint8Array(data):data;
   requireValid(b instanceof Uint8Array&&b.length>=512&&b.length<=1024**3&&
     u32(b,0)===0xe011cfd0&&u32(b,4)===0xe11ab1a1&&u16(b,28)===0xfffe);
@@ -22,7 +22,7 @@ function transmission(data){
   }
 
   // DIFAT lists FAT sector numbers. Keep views into the input and follow
-  // only the allocation chains required to locate the reference table.
+  // only the allocation chains required by the requested streams.
   const fat=[],num=u32(b,44);
   requireValid(num>0&&num<=Math.min(count,32768));
   for(let i=0;i<109&&fat.length<num;i++)fat.push(sector(u32(b,76+4*i)));
@@ -36,8 +36,8 @@ function transmission(data){
     di=u32(ext,size-4);
   }
   const next=i=>u32(fat[Math.floor(i/per)],4*(i%per));
-  function chain(first,bytes,blockSize=size,get=sector,advance=next){
-    requireValid(bytes>0&&bytes<=8*1024*1024);
+  function chain(first,bytes,blockSize=size,get=sector,advance=next,limit=8*1024*1024){
+    requireValid(bytes>0&&bytes<=limit&&bytes<=b.length);
     const out=new Uint8Array(bytes);
     let id=first;
     for(let pos=0;pos<bytes;pos+=blockSize){
@@ -63,28 +63,56 @@ function transmission(data){
     }
     return dirs[index].subarray(offset%size,offset%size+128);
   }
-  const root=entry(0),queue=[u32(root,76)],seen=new Set();
+  const root=entry(0);
   requireValid(root[66]===5);
-  let found;
-  while(queue.length){
-    const id=queue.pop();
-    if(id===FREE)continue;
-    requireValid(!seen.has(id));seen.add(id);
-    const d=entry(id),length=u16(d,64);
-    requireValid((d[66]===1||d[66]===2)&&length>=2&&length<=64&&length%2===0);
-    queue.push(u32(d,68),u32(d,72));
-    if(d[66]===2&&decoder.decode(d.subarray(0,length-2))==='TransmissionData'){
-      requireValid(!found);
-      found=d;
+  function children(parent){
+    const queue=[u32(parent,76)],seen=new Set(),found=new Map();
+    while(queue.length){
+      const id=queue.pop();
+      if(id===FREE)continue;
+      requireValid(!seen.has(id));seen.add(id);
+      const d=entry(id),length=u16(d,64);
+      requireValid((d[66]===1||d[66]===2)&&length>=2&&length<=64&&length%2===0);
+      queue.push(u32(d,68),u32(d,72));
+      const name=decoder.decode(d.subarray(0,length-2));
+      requireValid(!found.has(name));
+      found.set(name,d);
     }
+    return found;
   }
-  if(!found)return null;
-  const start=u32(found,116),len=u32(found,120);
-  requireValid(len<=4*1024*1024&&(!u32(found,124)||version===3));
-  if(len>=4096)return chain(start,len);
-  const mf=chain(u32(b,60),u32(b,64)*size);
-  const small=chain(u32(root,116),u32(root,120));
-  return chain(start,len,64,i=>small.subarray(64*i,64*i+64),i=>u32(mf,4*i));
+  let mf,small;
+  function read(found,limit){
+    const start=u32(found,116),len=u32(found,120);
+    requireValid(found[66]===2&&len<=limit&&(!u32(found,124)||version===3));
+    if(len>=4096)return chain(start,len,size,sector,next,limit);
+    mf??=chain(u32(b,60),u32(b,64)*size);
+    small??=chain(u32(root,116),u32(root,120));
+    return chain(start,len,64,i=>small.subarray(64*i,64*i+64),i=>u32(mf,4*i));
+  }
+  return {children,read,entries:children(root)};
+}
+
+function transmission(data){
+  const {entries,read}=compound(data);
+  const record=entries.get('TransmissionData');
+  return record?read(record,4*1024*1024):null;
+}
+
+// Only the numbered streams directly under Partitions can hold project
+// instance records. Yield one at a time to limit peak worker memory.
+export function* rvtPartitions(data){
+  const {entries,children,read}=compound(data);
+  const folder=entries.get('Partitions');
+  if(!folder||folder[66]!==1)return;
+  let budget=192*1024*1024,remaining=512;
+  for(const [name,record] of children(folder)){
+    if(record[66]!==2||!/^\d{1,16}$/.test(name))continue;
+    requireValid(--remaining>=0);
+    if(!u32(record,120))continue;
+    const bytes=read(record,budget);
+    budget-=bytes.length;
+    yield bytes;
+  }
 }
 
 export function rvtBasename(value){

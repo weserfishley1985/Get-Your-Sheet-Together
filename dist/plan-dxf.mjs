@@ -293,7 +293,7 @@ export function nativeDrawing(packet,kind){
     if(missing?.length)throw Error('Select the host together with its missing drawings · '+missing.join(', '));
     throw Error('No supported geometry found. Check model space, visible layers and referenced files.');
   }
-  const drawing={paths:packet.paths.map(({points,layer})=>Object.assign(points,{layer})),
+  const drawing={paths:packet.paths.map(({points,layer,linked})=>Object.assign(points,{layer,linked})),
     labels:packet.texts||[],omitted:new Set(packet.omitted),unusable:new Set((packet.unusableLayers||[]).map(role))};
   if(kind==='rvt'){
     const doc=drawingDocument(drawing,unitTable.get(2),{values:{},sources:{},notes:packet.notes});
@@ -340,7 +340,12 @@ function drawingDocument(drawing,unit,dxf){
   dxf.scale=pointsPerFoot>=1&&pointsPerFoot<=144?pointsPerFoot:null;
   const width=(maxX-minX)*factor+60,height=(maxY-minY)*factor+60;
   const map=({x,y})=>({x:30+(x-minX)*factor,y:30+(maxY-y)*factor});
-  let paths=drawing.paths.map(path=>Object.assign(path.map(map),{layer:path.layer}));
+  let paths=drawing.paths.map(path=>Object.assign(path.map(map),{layer:path.layer,linked:path.linked}));
+  if(paths.some(p=>typeof p.linked==='boolean')){
+    // Draw reference details underneath the exterior and linked linework.
+    const rank=p=>(p.linked?2:0)+(p.layer==='Roof'||p.layer==='Wall'?1:0);
+    paths.sort((a,b)=>rank(a)-rank(b));
+  }
   const lines=drawing.labels.map(label=>{
     const {x,y}=map(label),{rotation,text,layer}=label;
     const height=label.height*factor;
@@ -352,7 +357,7 @@ function drawingDocument(drawing,unit,dxf){
   function check(number){
     if(number!==1||!paths)throw Error('Reopen the drawing to view this sheet.');
   }
-  async function renderPage(number,canvas,{maxSide=2200}={}){
+  async function renderPage(number,canvas,{maxSide=2200,showDetails=true}={}){
     check(number);
     const scale=Math.min(4096,Math.max(1,Number(maxSide)||2200))/Math.max(width,height);
     canvas.width=Math.ceil(width*scale);canvas.height=Math.ceil(height*scale);
@@ -361,6 +366,12 @@ function drawingDocument(drawing,unit,dxf){
     ctx.scale(scale,scale);
     ctx.lineWidth=1.1;ctx.strokeStyle='#132c3c';ctx.fillStyle='#132c3c';
     for(const path of paths){
+      const context=typeof path.linked==='boolean';
+      const outline=path.layer==='Wall'||path.layer==='Roof';
+      const detail=context&&/^(Fixture|Furniture|Room|Other mesh|Railing|Beam|Frame|Column|Stair|Stair flight)$/.test(path.layer);
+      if(detail&&!showDetails)continue;
+      ctx.strokeStyle=detail?(path.linked?'#78b5bd':'#b4c2cb'):path.linked?'#007b91':context&&!outline?'#758995':'#132c3c';
+      ctx.lineWidth=detail?1.3:context?(outline?3.6:path.linked?3:1.9):1.1;
       ctx.beginPath();ctx.moveTo(path[0].x,path[0].y);
       for(let i=1;i<path.length;i++)ctx.lineTo(path[i].x,path[i].y);
       ctx.stroke();

@@ -8,10 +8,10 @@ self.onmessage=async({data})=>{
     let result=[];
     if(dwgs.length){
       status('Reading drawing layers, 3D faces and external references…');
-      const [acad,{readDwgSet}]=await Promise.all([import('./acad.mjs'),import('./dwg-reader.mjs?v=2')]);
+      const [acad,{readDwgSet}]=await Promise.all([import('./acad.mjs'),import('./dwg-reader.mjs?v=3')]);
       result=readDwgSet(dwgs,acad).map(row=>({...row,kind:'dwg'}));
       if(result.some(row=>row.packet.faces?.length)){
-        const {dwgRoofPlanes}=await import('./rvt-roofs.mjs?v=2');
+        const {dwgRoofPlanes}=await import('./rvt-roofs.mjs?v=3');
         for(const {packet} of result)if(packet.faces?.length){
           try{
             const before=packet.faces.length;
@@ -29,13 +29,13 @@ self.onmessage=async({data})=>{
     if(revit){
       status('Loading the Revit reader in this browser…');
       const [parser,{readRvtSet},res]=await Promise.all([
-        import('./revit.mjs'),import('./rvt-set.mjs'),
+        import('./revit.mjs'),import('./rvt-set.mjs?v=3'),
         fetch(new URL('./rvt.bin',import.meta.url),{credentials:'omit',redirect:'error',referrerPolicy:'no-referrer'})
       ]);
       if(!res.ok||!res.body)throw Error('The Revit reader could not load. Check your connection and retry.');
       const wasm=await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
       await parser.default({module_or_path:wasm});
-      result=readRvtSet(files,parser,result,placements,status);
+      result=await readRvtSet(files,parser,result,placements,status);
     }
     self.postMessage({result});
   }catch(e){

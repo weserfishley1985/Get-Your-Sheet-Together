@@ -129,6 +129,7 @@ export function analyzeRevit(packet,filename){
   const name=filename.replace(/\.(rvt|dwg)$/i,'').replace(/[\x00-\x1f]/g,' ').trim().slice(0,46)||'Revit project';
   const values={name},openings=[];
   const review=reason=>({reason,newProject:true,ready:null,values,openings,notes:[reason,...notes]});
+  if(!ring&&!faces.length&&packet.placements?.length)return review('No confirmed exterior wall loop or roof surfaces. Review the linked geometry in the preview.');
   if(!ring)return review('The Revit walls do not form one confirmed exterior. Review the model-space preview and supply the missing measurements.'+
     (faces.length?'':' No roof surfaces were found.'));
   const {width,depth}=envelope(outline);
@@ -169,7 +170,7 @@ export function analyzeRevit(packet,filename){
     const pitch=[...new Set(roofs.map(f=>round(f.pitch)+'/12'))].join(', ');
     draft.notes=['Automatic draft · '+roofs.length+' roof plane'+(roofs.length===1?'':'s')+' · '+outline.length+' walls · '+
       count('Window','window')+' · '+count('Door','door')+' · '+count('Garage door','garage door'),
-      draft.revit.reviewOnly?(packet.placements?.length?'Verify link placement and check omitted elements before building.':'Check incomplete or approximated surfaces and dimensions before building.'): 
+      draft.revit.reviewOnly?(packet.placements?.length&&!packet.aligned?'Verify link placement and check omitted elements before building.':'Check incomplete or approximated surfaces and dimensions before building.'): 
         'Check wall centerlines, rough openings, roof build-up and materials before ordering.',
       label+(year?' '+year:'')+' · '+round(width)+' × '+round(depth)+' ft wall bounds · pitch '+pitch,
       ...notes,'Panel profiles and finishes use planner defaults. Check the native material specifications and exclude nonmetal surfaces.',

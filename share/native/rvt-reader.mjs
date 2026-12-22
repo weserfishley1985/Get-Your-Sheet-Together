@@ -1,4 +1,4 @@
-import {revitRoofs} from './rvt-roofs.mjs?v=2';
+import {revitRoofs} from './rvt-roofs.mjs?v=3';
 
 // rvt-rs reports project coordinates in feet, including metric Revit projects.
 // Intersect actual wall centre lines at joins. A bounding box is never a footprint.
@@ -28,7 +28,7 @@ function wallsOf(entities){
     const mid={x,y},u=axis(angle+(d>w?Math.PI/2:0));
     const outside=external.get(index)??(/\bexterior\b/i.test(e.name)?true:/\binterior\b/i.test(e.name)?false:null);
     const source=String(prop(e,'BodySource')||'');
-    const reliable=!/bound|proxy|approx/i.test(source)&&prop(e,'ProfileResolved')!==false;
+    const reliable=e.measured===true||(!/bound|proxy|approx/i.test(source)&&prop(e,'ProfileResolved')!==false);
     walls.push({index,mid,u,z,length,height,thickness,outside,reliable,
       a:at(mid,u,-length/2),b:at(mid,u,length/2)});
   }
@@ -178,7 +178,7 @@ export function readRevit(model,diagnostics={},measuredRoof){
   if(![2023,2024,2025].includes(year))notes.push('Experimental Revit release. Check all geometry and openings.');
   const height=Math.max(0,...Array.from(hosts.values(),h=>h.wall.z+h.wall.height-base));
   const faces=roof.faces.map(f=>({...f,points:f.points.map(({x,y,z})=>({x,y,z:z-base}))}));
-  const paths=walls.map(w=>({layer:'Wall',points:[w.a,w.b]}));
-  for(const f of faces)paths.push({layer:'Roof',points:[...f.points,f.points[0]]});
+  const paths=walls.map(w=>({layer:'Wall',linked:entities[w.index].linked,points:[w.a,w.b]}));
+  for(const f of faces)paths.push({layer:'Roof',linked:f.linked,points:[...f.points,f.points[0]]});
   return {base,paths,notes,ring,faces,height,openings,year,reviewOnly:!!roof.partial||unresolved||![2023,2024,2025].includes(year)};
 }

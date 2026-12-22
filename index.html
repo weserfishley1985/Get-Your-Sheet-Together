@@ -4622,7 +4622,7 @@ function nativeDrawing(packet,kind){
     if(missing?.length)throw Error('Select the host together with its missing drawings · '+missing.join(', '));
     throw Error('No supported geometry found. Check model space, visible layers and referenced files.');
   }
-  const drawing={paths:packet.paths.map(({points,layer})=>Object.assign(points,{layer})),
+  const drawing={paths:packet.paths.map(({points,layer,linked})=>Object.assign(points,{layer,linked})),
     labels:packet.texts||[],omitted:new Set(packet.omitted),unusable:new Set((packet.unusableLayers||[]).map(role))};
   if(kind==='rvt'){
     const doc=drawingDocument(drawing,unitTable.get(2),{values:{},sources:{},notes:packet.notes});
@@ -4669,7 +4669,12 @@ function drawingDocument(drawing,unit,dxf){
   dxf.scale=pointsPerFoot>=1&&pointsPerFoot<=144?pointsPerFoot:null;
   const width=(maxX-minX)*factor+60,height=(maxY-minY)*factor+60;
   const map=({x,y})=>({x:30+(x-minX)*factor,y:30+(maxY-y)*factor});
-  let paths=drawing.paths.map(path=>Object.assign(path.map(map),{layer:path.layer}));
+  let paths=drawing.paths.map(path=>Object.assign(path.map(map),{layer:path.layer,linked:path.linked}));
+  if(paths.some(p=>typeof p.linked==='boolean')){
+    // Draw reference details underneath the exterior and linked linework.
+    const rank=p=>(p.linked?2:0)+(p.layer==='Roof'||p.layer==='Wall'?1:0);
+    paths.sort((a,b)=>rank(a)-rank(b));
+  }
   const lines=drawing.labels.map(label=>{
     const {x,y}=map(label),{rotation,text,layer}=label;
     const height=label.height*factor;
@@ -4681,7 +4686,7 @@ function drawingDocument(drawing,unit,dxf){
   function check(number){
     if(number!==1||!paths)throw Error('Reopen the drawing to view this sheet.');
   }
-  async function renderPage(number,canvas,{maxSide=2200}={}){
+  async function renderPage(number,canvas,{maxSide=2200,showDetails=true}={}){
     check(number);
     const scale=Math.min(4096,Math.max(1,Number(maxSide)||2200))/Math.max(width,height);
     canvas.width=Math.ceil(width*scale);canvas.height=Math.ceil(height*scale);
@@ -4690,6 +4695,12 @@ function drawingDocument(drawing,unit,dxf){
     ctx.scale(scale,scale);
     ctx.lineWidth=1.1;ctx.strokeStyle='#132c3c';ctx.fillStyle='#132c3c';
     for(const path of paths){
+      const context=typeof path.linked==='boolean';
+      const outline=path.layer==='Wall'||path.layer==='Roof';
+      const detail=context&&/^(Fixture|Furniture|Room|Other mesh|Railing|Beam|Frame|Column|Stair|Stair flight)$/.test(path.layer);
+      if(detail&&!showDetails)continue;
+      ctx.strokeStyle=detail?(path.linked?'#78b5bd':'#b4c2cb'):path.linked?'#007b91':context&&!outline?'#758995':'#132c3c';
+      ctx.lineWidth=detail?1.3:context?(outline?3.6:path.linked?3:1.9):1.1;
       ctx.beginPath();ctx.moveTo(path[0].x,path[0].y);
       for(let i=1;i<path.length;i++)ctx.lineTo(path[i].x,path[i].y);
       ctx.stroke();
@@ -5557,7 +5568,7 @@ async function readNativeSet(plans,{signal,onProgress,placements}={}){
   }
   signal?.throwIfAborted();
   const root=/\/(?:dist|share)\/(?:index\.html)?$/.test(location.pathname)?'../share/':'./share/';
-  const url=new URL(root+'native/reader.mjs?v=2',location.href);
+  const url=new URL(root+'native/reader.mjs?v=3',location.href);
   const worker=new Worker(url,{type:'module',name:label+' plan reader'});
   let cancel,timer;
   try{
@@ -5714,6 +5725,7 @@ function analyzeRevit(packet,filename){
   const name=filename.replace(/\.(rvt|dwg)$/i,'').replace(/[\x00-\x1f]/g,' ').trim().slice(0,46)||'Revit project';
   const values={name},openings=[];
   const review=reason=>({reason,newProject:true,ready:null,values,openings,notes:[reason,...notes]});
+  if(!ring&&!faces.length&&packet.placements?.length)return review('No confirmed exterior wall loop or roof surfaces. Review the linked geometry in the preview.');
   if(!ring)return review('The Revit walls do not form one confirmed exterior. Review the model-space preview and supply the missing measurements.'+
     (faces.length?'':' No roof surfaces were found.'));
   const {width,depth}=envelope(outline);
@@ -5754,7 +5766,7 @@ function analyzeRevit(packet,filename){
     const pitch=[...new Set(roofs.map(f=>round(f.pitch)+'/12'))].join(', ');
     draft.notes=['Automatic draft · '+roofs.length+' roof plane'+(roofs.length===1?'':'s')+' · '+outline.length+' walls · '+
       count('Window','window')+' · '+count('Door','door')+' · '+count('Garage door','garage door'),
-      draft.revit.reviewOnly?(packet.placements?.length?'Verify link placement and check omitted elements before building.':'Check incomplete or approximated surfaces and dimensions before building.'): 
+      draft.revit.reviewOnly?(packet.placements?.length&&!packet.aligned?'Verify link placement and check omitted elements before building.':'Check incomplete or approximated surfaces and dimensions before building.'): 
         'Check wall centerlines, rough openings, roof build-up and materials before ordering.',
       label+(year?' '+year:'')+' · '+round(width)+' × '+round(depth)+' ft wall bounds · pitch '+pitch,
       ...notes,'Panel profiles and finishes use planner defaults. Check the native material specifications and exclude nonmetal surfaces.',
@@ -5908,6 +5920,7 @@ function analyzeDwg(page,scan,filename){
 
 return {analyzeDwg};
 };
+
 factories["auto-building"]=function(){
 // This path accepts only displayed sheets. No model attachments, project
 // identifiers, saved geometry, file hashes or network services are consulted.
@@ -12299,30 +12312,38 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
     }
     const host=placements.find(p=>p.root);
     if(!host||placements.length<2)return;
-    linkPanel.append(el('p','Main file · '+host.name+' · Check alignment in the preview. Files initially share the same origin. Adjust offsets and rotation as needed.','pi-help'));
+    linkPanel.append(el('p','Main file · '+host.name,'pi-help'));
+    if(host.context)linkPanel.append(el('p',host.context,'pi-help'));
+    linkPanel.append(el('p','Teal shows linked geometry. Dark lines show the main exterior and gray lines show reference details. Check the preview before building.','pi-help'));
     const rows=[];
     for(const p of placements.filter(p=>!p.root)){
       const label=el('label',undefined,'pi-check'),box=el('input');
       box.type='checkbox';box.checked=p.enabled;
-      label.append(box,document.createTextNode(p.name+(p.unmatched?' · No matching link':' ')));
+      label.append(box,document.createTextNode(p.name+(p.repeated&&p.instanceId?' · Instance '+p.instanceId:'')+(p.unmatched?' · No matching link':'')));
       const fields=el('div',undefined,'pi-fields');
       const row={...p,box,fields:{}};
+      const state=p.verified?'Auto-aligned':p.method==='geometry'?'Estimated alignment · Check fit':p.method==='manual'?'Adjusted':'Check alignment';
+      const note=el('p',state+' · '+p.proof+(p.mirrorX?' · Mirrored':''),'pi-help');
+      note.style.color=p.verified?'#73e4b3':'#ffd18a';
       for(const [k,title] of [['x','East (ft)'],['y','North (ft)'],['z','Up (ft)'],['angle','Counterclockwise (°)']]){
         const input=field(fields,title,'number');
-        input.min=k==='angle'?'-360':'-100000';input.max=k==='angle'?'360':'100000';input.value=p[k];input.required=true;
+        input.min=k==='angle'?'-360':'-100000';input.max=k==='angle'?'360':'100000';input.defaultValue=String(Number(p[k].toFixed(6)));input.required=true;
         row.fields[k]=input;
       }
       fields.hidden=!box.checked;
       box.addEventListener('change',()=>{fields.hidden=!box.checked;});
-      rows.push(row);linkPanel.append(label,fields);
+      rows.push(row);linkPanel.append(label,note);
+      if(p.context)linkPanel.append(el('p',(p.referenceOnly?'Reference only · ':'')+p.context,'pi-help'));
+      linkPanel.append(fields);
     }
     const apply=button('Update link preview',()=>{
       const settings=[];
-      for(const {box,fields,index,name} of rows){
-        const entry={index,name,enabled:box.checked};
+      for(const {box,fields,index,name,key,method} of rows){
+        const entry={index,name,key,enabled:box.checked,manual:['manual','unmatched','unsupported'].includes(method)};
         for(const [key,f] of Object.entries(fields)){
           if(box.checked&&!f.reportValidity())return;
-          entry[key]=box.checked?Number(f.value):0;
+          if(box.checked&&Number(f.value)!==Number(f.defaultValue))entry.manual=true;
+          entry[key]=box.checked?Number(f.value):Number(f.defaultValue);
         }
         settings.push(entry);
       }
@@ -12332,7 +12353,9 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
       openDraft.disabled=true;reviewReady=false;syncControls();
       setStatus('Update the preview to use the changed link positions.');
     };
-    linkPanel.append(apply);
+    const actions=el('div',undefined,'pi-actions');
+    actions.append(apply,button('Restore automatic alignment',()=>void selectFile(input,kind,action)));
+    linkPanel.append(actions);
   }
   const localDrawing=el('a','View the original PDF','pi-ref');
   localDrawing.target='_blank';localDrawing.rel='noopener noreferrer';source.append(localDrawing);
@@ -12370,6 +12393,13 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
   preview.append(surface,instructions); source.append(preview);
   const zoom=button('Enlarge preview',()=>{ const enlarged=source.classList.toggle('pi-large');zoom.textContent=enlarged?'Fit preview':'Enlarge preview'; });
   const scroll=el('div',undefined,'pi-scroll');surface.replaceWith(scroll);scroll.append(surface);preview.insertBefore(zoom,scroll);
+  let showDetails=true;
+  const detailsButton=button('Hide room and fixture details',()=>{
+    showDetails=!showDetails;
+    detailsButton.textContent=showDetails?'Hide room and fixture details':'Show room and fixture details';
+    void showSheet(pageNumber);
+  });
+  detailsButton.hidden=true;preview.insertBefore(detailsButton,scroll);
   const calibrate=el('details');calibrate.append(el('summary','Find openings on an elevation'));
   calibrate.append(el('p','Use a straight-on exterior elevation. Mark its lower-left wall corner at the floor, then its upper-right wall corner at low-eave height. The wall should fill this rectangle from side to side.','pi-help'));
   const calibrationFields=el('div',undefined,'pi-fields');
@@ -12519,6 +12549,7 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
     for(const input of Object.values(inputs)) {input.disabled=false;input.value='';input.title='';input.classList.remove('pi-missing');}
     sideField.value='';spanField.value='';heightField.value='';pageNumber=1;reviewReady=false;matched=false;
     source.classList.remove('pi-large');zoom.textContent='Enlarge preview';
+    showDetails=true;detailsButton.hidden=true;detailsButton.textContent='Hide room and fixture details';
     formError.textContent='';reviewed.checked=false;review.hidden=true;preview.hidden=true;evidence.hidden=true;calibrate.open=false;
     evidence.open=false;setStatus('');syncControls();
   }
@@ -12761,7 +12792,8 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
     fromScan.disabled=true;
     const target=el('canvas');instructions.textContent='';
     try{
-      if(doc)await doc.renderPage(number,target,toggleScan.hidden?{}:{maxSide:2000});
+      detailsButton.hidden=!doc?.pages[number-1]?.revit?.paths.some(p=>/^(Fixture|Furniture|Room|Other mesh|Railing|Beam|Frame|Column|Stair|Stair flight)$/.test(p.layer));
+      if(doc)await doc.renderPage(number,target,toggleScan.hidden?{showDetails}:{maxSide:2000,showDetails});
       else return;
       if(version!==previewVersion)return;
       canvas=target;surface.replaceChildren(canvas,overlay);overlay.setAttribute('viewBox','0 0 '+canvas.width+' '+canvas.height);

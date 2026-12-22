@@ -119,30 +119,38 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
     }
     const host=placements.find(p=>p.root);
     if(!host||placements.length<2)return;
-    linkPanel.append(el('p','Main file · '+host.name+' · Check alignment in the preview. Files initially share the same origin. Adjust offsets and rotation as needed.','pi-help'));
+    linkPanel.append(el('p','Main file · '+host.name,'pi-help'));
+    if(host.context)linkPanel.append(el('p',host.context,'pi-help'));
+    linkPanel.append(el('p','Teal shows linked geometry. Dark lines show the main exterior and gray lines show reference details. Check the preview before building.','pi-help'));
     const rows=[];
     for(const p of placements.filter(p=>!p.root)){
       const label=el('label',undefined,'pi-check'),box=el('input');
       box.type='checkbox';box.checked=p.enabled;
-      label.append(box,document.createTextNode(p.name+(p.unmatched?' · No matching link':' ')));
+      label.append(box,document.createTextNode(p.name+(p.repeated&&p.instanceId?' · Instance '+p.instanceId:'')+(p.unmatched?' · No matching link':'')));
       const fields=el('div',undefined,'pi-fields');
       const row={...p,box,fields:{}};
+      const state=p.verified?'Auto-aligned':p.method==='geometry'?'Estimated alignment · Check fit':p.method==='manual'?'Adjusted':'Check alignment';
+      const note=el('p',state+' · '+p.proof+(p.mirrorX?' · Mirrored':''),'pi-help');
+      note.style.color=p.verified?'#73e4b3':'#ffd18a';
       for(const [k,title] of [['x','East (ft)'],['y','North (ft)'],['z','Up (ft)'],['angle','Counterclockwise (°)']]){
         const input=field(fields,title,'number');
-        input.min=k==='angle'?'-360':'-100000';input.max=k==='angle'?'360':'100000';input.value=p[k];input.required=true;
+        input.min=k==='angle'?'-360':'-100000';input.max=k==='angle'?'360':'100000';input.defaultValue=String(Number(p[k].toFixed(6)));input.required=true;
         row.fields[k]=input;
       }
       fields.hidden=!box.checked;
       box.addEventListener('change',()=>{fields.hidden=!box.checked;});
-      rows.push(row);linkPanel.append(label,fields);
+      rows.push(row);linkPanel.append(label,note);
+      if(p.context)linkPanel.append(el('p',(p.referenceOnly?'Reference only · ':'')+p.context,'pi-help'));
+      linkPanel.append(fields);
     }
     const apply=button('Update link preview',()=>{
       const settings=[];
-      for(const {box,fields,index,name} of rows){
-        const entry={index,name,enabled:box.checked};
+      for(const {box,fields,index,name,key,method} of rows){
+        const entry={index,name,key,enabled:box.checked,manual:['manual','unmatched','unsupported'].includes(method)};
         for(const [key,f] of Object.entries(fields)){
           if(box.checked&&!f.reportValidity())return;
-          entry[key]=box.checked?Number(f.value):0;
+          if(box.checked&&Number(f.value)!==Number(f.defaultValue))entry.manual=true;
+          entry[key]=box.checked?Number(f.value):Number(f.defaultValue);
         }
         settings.push(entry);
       }
@@ -152,7 +160,9 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
       openDraft.disabled=true;reviewReady=false;syncControls();
       setStatus('Update the preview to use the changed link positions.');
     };
-    linkPanel.append(apply);
+    const actions=el('div',undefined,'pi-actions');
+    actions.append(apply,button('Restore automatic alignment',()=>void selectFile(input,kind,action)));
+    linkPanel.append(actions);
   }
   const localDrawing=el('a','View the original PDF','pi-ref');
   localDrawing.target='_blank';localDrawing.rel='noopener noreferrer';source.append(localDrawing);
@@ -190,6 +200,13 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
   preview.append(surface,instructions); source.append(preview);
   const zoom=button('Enlarge preview',()=>{ const enlarged=source.classList.toggle('pi-large');zoom.textContent=enlarged?'Fit preview':'Enlarge preview'; });
   const scroll=el('div',undefined,'pi-scroll');surface.replaceWith(scroll);scroll.append(surface);preview.insertBefore(zoom,scroll);
+  let showDetails=true;
+  const detailsButton=button('Hide room and fixture details',()=>{
+    showDetails=!showDetails;
+    detailsButton.textContent=showDetails?'Hide room and fixture details':'Show room and fixture details';
+    void showSheet(pageNumber);
+  });
+  detailsButton.hidden=true;preview.insertBefore(detailsButton,scroll);
   const calibrate=el('details');calibrate.append(el('summary','Find openings on an elevation'));
   calibrate.append(el('p','Use a straight-on exterior elevation. Mark its lower-left wall corner at the floor, then its upper-right wall corner at low-eave height. The wall should fill this rectangle from side to side.','pi-help'));
   const calibrationFields=el('div',undefined,'pi-fields');
@@ -339,6 +356,7 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
     for(const input of Object.values(inputs)) {input.disabled=false;input.value='';input.title='';input.classList.remove('pi-missing');}
     sideField.value='';spanField.value='';heightField.value='';pageNumber=1;reviewReady=false;matched=false;
     source.classList.remove('pi-large');zoom.textContent='Enlarge preview';
+    showDetails=true;detailsButton.hidden=true;detailsButton.textContent='Hide room and fixture details';
     formError.textContent='';reviewed.checked=false;review.hidden=true;preview.hidden=true;evidence.hidden=true;calibrate.open=false;
     evidence.open=false;setStatus('');syncControls();
   }
@@ -581,7 +599,8 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
     fromScan.disabled=true;
     const target=el('canvas');instructions.textContent='';
     try{
-      if(doc)await doc.renderPage(number,target,toggleScan.hidden?{}:{maxSide:2000});
+      detailsButton.hidden=!doc?.pages[number-1]?.revit?.paths.some(p=>/^(Fixture|Furniture|Room|Other mesh|Railing|Beam|Frame|Column|Stair|Stair flight)$/.test(p.layer));
+      if(doc)await doc.renderPage(number,target,toggleScan.hidden?{showDetails}:{maxSide:2000,showDetails});
       else return;
       if(version!==previewVersion)return;
       canvas=target;surface.replaceChildren(canvas,overlay);overlay.setAttribute('viewBox','0 0 '+canvas.width+' '+canvas.height);

@@ -331,34 +331,175 @@ export function dwgRoofPlanes(faces){
   return splitRoofEdges(pieces.map(({ring})=>({source:'DWG roof mesh',points:ring})));
 }
 
-function roofPlanes(entity,model) {
-  const place=transform(entity);
-  const prop=name=>entity.property_set?.properties?.find(p=>p.name===name)?.value?.value;
-  const extrusion=entity.extrusion,override=extrusion?.profile_override;
-  const profile=override?.ArbitraryWithVoids||override?.ArbitraryClosed;
-  const voids=profile?.voids||[];
-  const count=prop('ProfileVoidCount')??voids.length;
-  requireShape(Number.isInteger(count)&&count>=0&&count<=32&&(!voids.length||voids.length===count),'unconfirmed roof openings');
-  const body=entity.solid_shape;
-  const mesh=body?.FacetedBrep||body?.TriangulatedFaceSet;
-  if(mesh)return meshPlanes(mesh,place,count);
-  // An unresolved record box can have exactly the same plan dimensions
-  // as a pitched roof. Accept a flat extrusion only with independent
-  // confirmation that the full height is the material build-up.
-  const layers=model.material_layer_sets?.[entity.material_layer_set_index]?.layers;
-  const h=extrusion?.height_feet;
-  requireShape(!body&&profile&&Array.isArray(voids)&&voids.length===count&&prop('ProfileResolved')===true&&
-    Array.isArray(layers)&&layers.length>0&&layers.every(l=>finite(l.thickness_feet)&&l.thickness_feet>=0)&&
-    finite(h)&&h>0&&Math.abs(h-layers.reduce((sum,l)=>sum+l.thickness_feet,0))<epsilon,'missing measured roof surfaces');
-  const loop=coords=>{
-    requireShape(Array.isArray(coords)&&coords.length<=1200,'unsupported roof profile');
-    const points=coords.map(([x,y])=>place([x,y,h]));
+// Read the native zero-based IFC curve indices, including the through-point
+// of each circular arc. Retain measured ends and bound chord sag to 1/32 in.
+function profileLoops(profile,budget) {
+  const coord=([x,y])=>{
+    requireShape(finite(x)&&finite(y),'invalid profile point');
+    return {x,y};
+  };
+  function arc(points,o,r,start,sweep){
+    requireShape(finite(r)&&r>epsilon&&Math.abs(sweep)>1e-9,'invalid profile arc');
+    const step=Math.min(Math.PI/8,2*Math.acos(1-Math.min(1,1/(384*r))));
+    const n=Math.ceil(Math.abs(sweep)/step);
+    requireShape(n>=1&&points.length+n<=300,'roof curve complexity');
+    budget.curved=true;
+    for(let i=1;i<n;i++){
+      const t=start+sweep*i/n;
+      points.push({x:o.x+r*Math.cos(t),y:o.y+r*Math.sin(t)});
+    }
+  }
+  function indexed({points,segments}){
+    requireShape(Array.isArray(points)&&points.length<=1200&&Array.isArray(segments)&&segments.length>0&&
+      segments.length<=1200,'unsupported indexed profile');
+    const result=[],source=points.map(coord);
+    let first,last;
+    for(const segment of segments){
+      const ids=segment.Line||segment.Arc;
+      requireShape(Array.isArray(ids)&&ids.length===(segment.Line?2:3)&&
+        ids.every(i=>Number.isInteger(i)&&i>=0&&i<source.length)&&
+        (last==null||ids[0]===last),'disconnected roof profile');
+      first??=ids[0];last=ids.at(-1);
+      const [a,b,c]=ids.map(i=>source[i]);
+      result.push(a);
+      if(!c)continue;
+      const x=b.x-a.x,y=b.y-a.y,u=c.x-a.x,v=c.y-a.y,k=2*(x*v-y*u);
+      requireShape(Math.abs(k)>epsilon*epsilon,'degenerate roof arc');
+      const ab=x*x+y*y,ac=u*u+v*v;
+      const o={x:a.x+(v*ab-y*ac)/k,y:a.y+(x*ac-u*ab)/k},r=dist(o,a);
+      const angle=p=>Math.atan2(p.y-o.y,p.x-o.x);
+      const span=(a,b)=>Math.sign(k)*((Math.sign(k)*(angle(b)-angle(a))+Math.PI*2)%(Math.PI*2));
+      arc(result,o,r,angle(a),span(a,b));result.push(b);
+      arc(result,o,r,angle(b),span(b,c));
+    }
+    requireShape(last===first||dist(source[last],source[first])<epsilon,'open roof profile');
+    return result;
+  }
+  const raw=profile?.ArbitraryWithVoids||profile?.ArbitraryClosed;
+  const poly=profile?.IndexedPolyCurveWithVoids;
+  const rect=profile?.Rectangle,r=profile?.Circle?.radius_feet;
+  const voids=raw?.voids||poly?.voids||[];
+  requireShape(Array.isArray(voids)&&voids.length<=32,'too many roof openings');
+  let loops;
+  if(raw)loops=[raw.points,...voids].map(ring=>{
+    requireShape(Array.isArray(ring)&&ring.length<=1200,'unsupported roof profile');
+    return ring.map(coord);
+  });
+  else if(poly||profile?.IndexedPolyCurve)loops=[poly?.outer||profile.IndexedPolyCurve,...voids].map(indexed);
+  else if(rect){
+    const {width_feet:w,depth_feet:d}=rect;
+    requireShape(finite(w)&&finite(d)&&w>0&&d>0,'invalid roof rectangle');
+    loops=[[[-w/2,-d/2],[w/2,-d/2],[w/2,d/2],[-w/2,d/2]].map(coord)];
+  }else if(r!=null){
+    const ring=[{x:r,y:0}];arc(ring,{x:0,y:0},r,0,Math.PI*2);loops=[ring];
+  }else throw Error('unsupported roof profile');
+  budget.remaining-=loops.reduce((sum,loop)=>sum+loop.length,0);
+  requireShape(budget.remaining>=0,'roof complexity limit');
+  return loops.map(points=>{
     if(points.length>1&&dist(points[0],points.at(-1))<epsilon)points.pop();
     if(signedArea(points)<0)points.reverse();
     return outline(points);
+  });
+}
+
+// Axis is the extrusion direction and ref_direction is local profile X.
+// Keep the actual high cap of an inclined slab, or the upper side surfaces
+// for a vertical gable section swept along a horizontal ridge.
+function extrusionPlanes(solid,place,budget){
+  const {profile,origin_feet:o,axis,ref_direction:ref,depth_feet:h}=solid;
+  requireShape(finite(h)&&h>epsilon&&[o,axis,ref].every(a=>Array.isArray(a)&&a.length===3&&a.every(finite)),
+    'missing roof solid placement');
+  const unit=a=>{
+    const l=Math.hypot(...a);requireShape(l>epsilon,'invalid roof axis');return a.map(n=>n/l);
   };
-  const ring=loop(profile.points),holes=voids.map(loop);
-  return {pieces:holes.length?partition(ring,holes,0,0):[{ring}],holes};
+  const n=unit(axis),u=unit(ref);
+  requireShape(Math.abs(n[0]*u[0]+n[1]*u[1]+n[2]*u[2])<1e-7,'skewed roof axes');
+  const v=n.map((_,i)=>n[(i+1)%3]*u[(i+2)%3]-n[(i+2)%3]*u[(i+1)%3]);
+  const at=({x,y},z)=>place(o.map((c,i)=>c+u[i]*x+v[i]*y+n[i]*z));
+  const loops=profileLoops(profile,budget);
+  if(Math.abs(n[2])<1e-9){
+    requireShape(loops.length===1,'openings in a swept vertical profile');
+    const path=loops[0],vertices_feet=path.flatMap(p=>[at(p,0),at(p,h)]),triangles=[];
+    for(let i=0;i<path.length;i++){
+      const a=2*i,b=2*((i+1)%path.length);
+      triangles.push([a,b,b+1],[a,b+1,a+1]);
+    }
+    return meshPlanes({vertices_feet,triangles},p=>p,0);
+  }
+  requireShape(Math.hypot(n[0],n[1])<=2*Math.abs(n[2])+1e-8,'slope above the planner limit');
+  const [ring,...holes]=loops.map(loop=>{
+    const points=loop.map(p=>at(p,n[2]>0?h:0));
+    if(n[2]<0)points.reverse();
+    return outline(points);
+  });
+  const a=ring[0],b=ring[1],c=ring[2],k=cross(a,b,c);
+  const dx=((b.z-a.z)*(c.y-a.y)-(c.z-a.z)*(b.y-a.y))/k;
+  const dy=((c.z-a.z)*(b.x-a.x)-(b.z-a.z)*(c.x-a.x))/k;
+  return {pieces:holes.length?partition(ring,holes,dx,dy):[{ring}],holes};
+}
+
+function roofPlanes(entity,model,budget) {
+  const place=transform(entity);
+  const prop=name=>entity.property_set?.properties?.find(p=>p.name===name)?.value?.value;
+  const extrusion=entity.extrusion,override=extrusion?.profile_override;
+  const nvoids=override?.ArbitraryWithVoids?.voids?.length??override?.IndexedPolyCurveWithVoids?.voids?.length;
+  const count=prop('ProfileVoidCount')??nvoids;
+  requireShape(count==null||(Number.isInteger(count)&&count>=0&&count<=32&&(nvoids==null||nvoids===count)),
+    'unconfirmed roof openings');
+  const index=entity.representation_map_index;
+  let body=entity.solid_shape;
+  if(index!=null){
+    const map=model.representation_maps?.[index];
+    requireShape(!body&&map?.shape&&(!map.origin_feet||map.origin_feet.every(x=>x===0)),'ambiguous mapped roof origin');
+    body=map.shape;
+  }
+  if(!body){
+    // An unresolved record box can have exactly the same plan dimensions
+    // as a pitched roof. Accept a flat record only when the full height
+    // equals the material build-up and its actual profile was resolved.
+    const layers=model.material_layer_sets?.[entity.material_layer_set_index]?.layers,h=extrusion?.height_feet;
+    requireShape(override&&prop('ProfileResolved')===true&&Array.isArray(layers)&&layers.length>0&&
+      layers.every(l=>finite(l.thickness_feet)&&l.thickness_feet>=0)&&finite(h)&&h>0&&
+      Math.abs(h-layers.reduce((sum,l)=>sum+l.thickness_feet,0))<epsilon,'missing measured roof surfaces');
+    body={ExtrudedArea:extrusion};
+  }
+  const pieces=[],holes=[];
+  let nodes=0,corners=0;
+  function visit(shape,level){
+    requireShape(level<=8&&++nodes<=160,'roof solid complexity');
+    if(shape?.Compound){
+      requireShape(Array.isArray(shape.Compound)&&shape.Compound.length>0,'empty compound roof');
+      for(const child of shape.Compound)visit(child,level+1);
+      return;
+    }
+    const op=shape?.BooleanResult;
+    if(op?.op==='Union'){
+      visit(op.operand_a,level+1);visit(op.operand_b,level+1);return;
+    }
+    const mesh=shape?.FacetedBrep||shape?.TriangulatedFaceSet,ext=shape?.ExtrudedArea;
+    let result;
+    if(mesh){
+      budget.remaining-=(mesh.triangles?.length||0)+(mesh.vertices_feet?.length||0);
+      requireShape(budget.remaining>=0,'roof complexity limit');
+      result=meshPlanes(mesh,place,level?0:(count??0));
+    }else{
+      const solid=shape?.PlacedExtrusion||(ext?.profile_override&&{profile:ext.profile_override,
+        origin_feet:[0,0,0],axis:[0,0,1],ref_direction:[1,0,0],depth_feet:ext.height_feet});
+      requireShape(solid,'missing measured roof surfaces');
+      result=extrusionPlanes(solid,place,budget);
+    }
+    corners+=result.pieces.reduce((sum,p)=>sum+p.ring.length,0);
+    requireShape(corners<=4800&&pieces.length+result.pieces.length<=100&&holes.length+result.holes.length<=32,
+      'roof complexity limit');
+    // Never count overlapping skins of a composite slab as distinct roofs.
+    for(const a of pieces)for(const b of result.pieces)requireShape(!(overlap(a.ring,b.ring)||overlap(b.ring,a.ring)||
+      a.ring.every(p=>b.ring.some((q,i)=>onEdge(q,b.ring[(i+1)%b.ring.length],p)))&&
+      b.ring.every(p=>a.ring.some((q,i)=>onEdge(q,a.ring[(i+1)%a.ring.length],p)))),'overlapping roof solids');
+    pieces.push(...result.pieces);holes.push(...result.holes);
+  }
+  visit(body,0);
+  requireShape(count==null||holes.length===count,'missing or unmatched roof openings');
+  return {pieces,holes};
 }
 
 const onBoundary=(ring,p)=>ring.some((a,i)=>{
@@ -368,8 +509,8 @@ const onBoundary=(ring,p)=>ring.some((a,i)=>{
   return Math.abs(a.z+ratio*(b.z-a.z)-p.z)<epsilon;
 });
 
-function roofFaces(entity,model,source){
-  const {pieces,holes}=roofPlanes(entity,model);
+function roofFaces(entity,model,source,budget){
+  const {pieces,holes}=roofPlanes(entity,model,budget);
   const faces=pieces.map(piece=>({points:piece.ring,source}));
   if(!holes.length)return faces;
   const split=splitRoofEdges(faces),joins=[];
@@ -412,22 +553,23 @@ function roofElements(model){
   };
   for(const item of items)if(item?.kind==='Aggregate')include(item.whole,item.parts);
   if(model.body_pieces instanceof Map)for(const [owner,parts] of model.body_pieces)include(owner,parts);
-  return items.filter((item,i)=>item&&!(owners.has(i)&&!item.solid_shape&&!item.extrusion?.profile_override)&&
+  return items.filter((item,i)=>item&&!(owners.has(i)&&!item.solid_shape&&item.representation_map_index==null&&!item.extrusion?.profile_override)&&
     (children.has(i)||item.ifc_type==='IFCROOF'||(item.ifc_type==='IFCSLAB'&&item.predefined_type==='ROOF')));
 }
 
 export function revitRoofs(model) {
   const faces=[],notes=[];
-  let skipped=0,seen=0,remaining=160000,openings=false,facets=false;
+  const budget={remaining:160000,curved:false};
+  let skipped=0,seen=0,openings=false,facets=false,curved=false;
   for(const e of roofElements(model)) {
     const source='Revit roof '+(/^\d{1,20}$/.test(e.type_guid)?e.type_guid:'#'+(seen+1));
     seen++;
     try{
-      const mesh=e.solid_shape?.FacetedBrep||e.solid_shape?.TriangulatedFaceSet;
-      remaining-=(mesh?.triangles?.length||0)+(mesh?.vertices_feet?.length||0);
-      requireShape(seen<=100&&remaining>=0,'roof complexity limit');
-      const recovered=roofFaces(e,model,source);
+      requireShape(seen<=100&&budget.remaining>=0,'roof complexity limit');
+      budget.curved=false;
+      const recovered=roofFaces(e,model,source,budget);
       requireShape(faces.length+recovered.length<=100,'too many roof planes');
+      curved||=budget.curved;
       const penetrated=recovered.some(face=>face.edgeKinds?.includes('void'));
       openings||=penetrated;
       facets||=(!penetrated&&recovered.length>8)||recovered.some(f=>f.points.length>40);
@@ -441,7 +583,8 @@ export function revitRoofs(model) {
   if(!seen)notes.push('No roof elements were identified in this Revit model.');
   if(openings)notes.push('Roof openings excluded using measured contours. Check flashing, panel runs and joints between split sections.');
   if(facets)notes.push('Complex roof surfaces use the measured planar facets. Verify curved sections and seams before ordering.');
-  try{return {faces:splitRoofEdges(faces),notes,partial:skipped>0||openings||facets};}
+  if(curved)notes.push('Curved roof outlines use straight segments within 1/32 inch of the arc. Verify curved trim and panel cuts.');
+  try{return {faces:splitRoofEdges(faces),notes,partial:skipped>0||openings||facets||curved};}
   catch{
     notes.push('Too many roof junctions to align safely. Check unsplit boundaries before building.');
     return {faces,notes,partial:true};

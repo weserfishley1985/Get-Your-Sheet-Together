@@ -1,6 +1,8 @@
-import {readRevit} from './rvt-reader.mjs?v=2';
-import {revitRoofs,splitRoofEdges} from './rvt-roofs.mjs?v=2';
-import {rvtBasename,readRvtLinks} from './rvt-links.mjs';
+import {readContext,measuredWall} from './rvt-context.mjs';
+import {alignReferences,transformed} from './rvt-align.mjs';
+import {readRevit} from './rvt-reader.mjs?v=3';
+import {revitRoofs,splitRoofEdges} from './rvt-roofs.mjs?v=3';
+import {rvtBasename,readRvtLinks} from './rvt-links.mjs?v=3';
 
 const lower=s=>s.normalize('NFC').toLowerCase();
 const shortName=name=>rvtBasename(name)||'Project.rvt';
@@ -11,7 +13,7 @@ const dataError=message=>Error('Linked models · '+message);
 // coordinates belong to the source file, not the combined scene.
 export function exteriorSource({model,diagnostics},info){
   if(!Array.isArray(model?.entities)||model.entities.length>250000)throw dataError('Choose smaller exterior models.');
-  const roof=revitRoofs(model);
+  const roof=revitRoofs(model),context=readContext(model);
   const rows=[],indices=new Map();
   for(const [i,e] of model.entities.entries()){
     if(!['IFCWALL','IFCWALLSTANDARDCASE','IFCCURTAINWALL','IFCDOOR','IFCWINDOW'].includes(e?.ifc_type))continue;
@@ -19,7 +21,7 @@ export function exteriorSource({model,diagnostics},info){
     const {width_feet,depth_feet,height_feet}=e.extrusion||{};
     indices.set(i,rows.length);
     rows.push({name,ifc_type,type_guid,location_feet,rotation_radians,host_element_index,property_set,
-      extrusion:{width_feet,depth_feet,height_feet},cut:model.opening_cuts?.get?.(i),size:model.filler_sizes?.get?.(i)});
+      extrusion:{width_feet,depth_feet,height_feet},...measuredWall(e),cut:model.opening_cuts?.get?.(i),size:model.filler_sizes?.get?.(i)});
     if(rows.length>16000)throw dataError('Too many walls and openings. Choose smaller exterior models.');
   }
   for(const e of rows)e.host_element_index=indices.get(e.host_element_index);
@@ -28,7 +30,7 @@ export function exteriorSource({model,diagnostics},info){
     const flag=e.set?.properties?.find(p=>p.name==='IsExternal')?.value?.value;
     if(typeof flag==='boolean')rows[indices.get(e.element)].external=flag;
   }
-  return {...info,year:Number(diagnostics?.input?.revit_version)||0,rows,roof};
+  return {...info,context,year:Number(diagnostics?.input?.revit_version)||0,rows,roof};
 }
 
 // TransmissionData identifies files, not the individual instance transforms.
@@ -45,7 +47,7 @@ export function resolveSet(sources){
     if(status==='unloaded')off.add(target);
     if(status==='loaded')active.add(target);
     records.push(row);
-    return {row,target};
+    return {row,target,elementId:link.elementId};
   }));
   function walk(i){
     if(done.has(i))return;
@@ -67,25 +69,25 @@ export function resolveSet(sources){
   walk(root);
   const connected=new Set(done);
   for(const i of links.keys())walk(i);
-  return {root,records,connected,off:new Set([...off].filter(i=>!active.has(i)))};
+  return {root,records,connections:links,connected,off:new Set([...off].filter(i=>!active.has(i)))};
 }
 
-function transformed(p,t){
-  const a=t.angle*Math.PI/180,c=Math.cos(a),s=Math.sin(a);
-  return {...p,x:p.x*c-p.y*s+t.x,y:p.x*s+p.y*c+t.y,z:p.z+t.z};
-}
 function place(source,t,merged){
   const start=merged.entities.length;
   for(const row of source.rows){
     const i=merged.entities.length;
-    const e={...row,rotation_radians:(row.rotation_radians||0)+t.angle*Math.PI/180};
+    const angle=row.rotation_radians||0;
+    const e={...row,linked:!t.root,rotation_radians:(t.mirrorX?Math.PI-angle:angle)+t.angle*Math.PI/180};
     if(row.location_feet){
       const [x,y,z]=row.location_feet,v=transformed({x,y,z},t);
       e.location_feet=[v.x,v.y,v.z];
     }
     if(Number.isInteger(row.host_element_index))e.host_element_index+=start;
     merged.entities.push(e);
-    if(row.cut)merged.opening_cuts.set(i,row.cut);
+    if(row.cut){
+      const c=row.cut.centre_feet;
+      merged.opening_cuts.set(i,t.mirrorX&&c?{...row.cut,centre_feet:[c[0],-c[1]]}:row.cut);
+    }
     if(row.size)merged.filler_sizes.set(i,row.size);
   }
   source.rows.forEach((e,i)=>{
@@ -93,7 +95,14 @@ function place(source,t,merged){
       set:{properties:[{name:'IsExternal',value:{value:e.external}}]}});
   });
   merged.roof.partial||=source.roof.partial;
-  for(const f of source.roof.faces)merged.roof.faces.push({...f,points:f.points.map(p=>transformed(p,t))});
+  for(const f of source.roof.faces){
+    const face={...f,linked:!t.root,points:f.points.map(p=>transformed(p,t))};
+    if(t.mirrorX){
+      face.points.reverse();
+      if(f.edgeKinds)face.edgeKinds=f.edgeKinds.map((_,i,k)=>k[(2*k.length-2-i)%k.length]);
+    }
+    merged.roof.faces.push(face);
+  }
   if(source.roof.faces.length||source.roof.partial)merged.roof.notes.push(...source.roof.notes);
 }
 
@@ -113,51 +122,71 @@ function assemble(items){
 
 export function combineRevit(sources,placements=[]){
   if(!sources.length||sources.length>8)throw dataError('Select up to eight models.');
-  const {root,records,connected,off}=resolveSet(sources);
-  const host=sources[root],details=[],items=[],notes=[];
+  const graph=resolveSet(sources);
+  const {root,records}=graph;
+  const host=sources[root],details=alignReferences(sources,graph,placements),items=[],notes=[],overlay=[];
+  let contextPoints=0,omitted=false,incomplete=false;
   for(const source of sources)if(source.dependencies?.length)for(const ref of source.dependencies)
     records.push({...ref,from:source.name});
   const linked=sources.length>1||records.length>0;
-  for(const [i,source] of sources.entries()){
-    const prior=placements.find(p=>p.index===i&&p.name===source.name);
-    const t={index:i,name:source.name,x:0,y:0,z:0,angle:0,enabled:connected.has(i)&&!off.has(i),root:i===root};
-    if(!t.root&&prior){
-      for(const k of ['x','y','z','angle']){
-        if(!Number.isFinite(prior[k])||Math.abs(prior[k])>(k==='angle'?360:100000))throw dataError('Check rotation and offset limits.');
-        t[k]=prior[k];
-      }
-      t.enabled=prior.enabled===true;
-    }
-    if(!connected.has(i))t.unmatched=true;
+  for(const t of details){
+    const i=t.index,source=sources[i];
+    if(details.filter(d=>d.index===i).length>1)t.repeated=true;
     if(source.metadata==='unsupported')notes.push(source.name+' · Link metadata could not be read. Check external files.');
     if(source.kind==='dwg')notes.push(source.name+' · Only measured 3D roof faces from CAD links participate in this Revit draft.');
-    details.push(t);
-    if(!t.enabled){notes.push(source.name+' · Excluded from this preview.');continue;}
-    if(!source.rows.length&&!source.roof.faces.length)notes.push(source.name+' · No usable exterior surfaces in this file.');
-    else items.push({source,t});
-    if(i!==root)notes.push(source.name+' · Offset '+[t.x,t.y,t.z].join(', ')+' ft · '+t.angle+'° counterclockwise.');
+    if(!t.enabled){notes.push(source.name+' · '+(t.unsupported?t.proof:'Excluded from this preview.'));continue;}
+    const ctx=source.context;
+    if(ctx){
+      if(ctx.truncated)omitted=true;
+      for(const path of ctx.paths){
+        if((contextPoints+=path.points.length)>100000||overlay.length>=40000){omitted=true;break;}
+        overlay.push({layer:path.layer,linked:i!==root,points:path.points.map(p=>transformed(p,t))});
+      }
+      const count=Object.values(ctx.counts).reduce((s,n)=>s+n,0);
+      if(count)t.context=Object.entries(ctx.counts).map(([name,n])=>name+' × '+n).join(' · ');
+    }
+    if(!source.rows.length&&!source.roof.faces.length){
+      t.referenceOnly=true;
+      if(source.roof.partial){incomplete=true;notes.push(...source.roof.notes);}
+      notes.push(source.name+' · Reference only. No metal exterior surfaces added.');
+    }else items.push({source,t});
+    if(i!==root){
+      const fmt=n=>Number(n.toFixed(4));
+      notes.push(source.name+' · '+t.proof+' · Offset '+[t.x,t.y,t.z].map(fmt).join(', ')+' ft · '+fmt(t.angle)+'° counterclockwise.'+(t.mirrorX?' Mirrored across the local Y axis.':''));
+    }
   }
   for(const row of records.slice(0,30))notes.push(row.from+' → '+row.name+' · '+row.status);
   if(records.length>30)notes.push('Additional references available in the linked file list.');
-  if(!items.length)throw dataError('No usable exterior in the selected models. '+records.slice(0,4).map(r=>r.name+' · '+r.status).join(' '));
+  if(!items.length&&!overlay.length)throw dataError('No usable exterior in the selected models. '+records.slice(0,4).map(r=>r.name+' · '+r.status).join(' '));
   // Multiple free-standing buildings retain their own wall and face IDs.
   // Otherwise combine complementary evidence, such as a wall model and a roof model.
+  items.sort((a,b)=>Number(b.t.root)-Number(a.t.root));
   const parts=items.length>1?items.map(i=>assemble([i])):[];
   let packet;
   if(parts.length&&parts.every(p=>p.ring&&p.faces.length&&Math.abs(p.base-parts[0].base)<.01)){
     packet={...parts[0],parts:parts.map((p,i)=>({...p,name:items[i].source.name})),
       paths:parts.flatMap(p=>p.paths),notes:parts.flatMap(p=>p.notes)};
-  }else packet=assemble(items);
+  }else if(items.length)packet=assemble(items);
+  else packet={ring:null,paths:[],notes:[],faces:[],openings:[],height:0,year:host.year,reviewOnly:true};
+  packet.paths.push(...overlay);
   if(!packet.paths.length)throw dataError('No usable wall or roof geometry. Check the selected references.');
-  if(linked)notes.unshift('Review link placement. The initial preview uses aligned internal origins. Revit instance transforms and repeated placements are not stored in this file list.');
+  const aligned=linked&&details.length>1&&details.every(t=>t.enabled&&t.verified)&&
+    records.every(row=>row.status==='loaded')&&!omitted;
+  if(incomplete)notes.unshift('Some roof surfaces could not be read. Check the original model before ordering.');
+  if(omitted)notes.unshift('Some reference linework exceeded the preview limit.');
+  if(linked)notes.unshift(aligned?'Linked files aligned from stored Revit placements. Check the exterior against the drawings.':
+    'Check each link below. Inferred or unavailable placement, missing files and manual adjustments require review.');
+  if(overlay.length)notes.push('Reference outlines in the preview do not add metal to the takeoff.');
   packet.notes=[...notes,...packet.notes];
-  packet.reviewOnly||=linked||sources.some(s=>s.metadata==='unsupported');
+  packet.reviewOnly||=(linked&&!aligned)||omitted||incomplete||parts.some(p=>p.reviewOnly)||
+    sources.some(s=>s.metadata==='unsupported'||(s.kind!=='dwg'&&![2023,2024,2025].includes(s.year)));
+  packet.aligned=aligned;
   packet.references=records;
   packet.placements=linked?details:[];
   return [{name:host.name,kind:'rvt',packet}];
 }
 
-export function readRvtSet(files,parser,drawings,placements,status){
+export async function readRvtSet(files,parser,drawings,placements,status){
   const sources=[];
   for(const file of files){
     if(file.kind!=='rvt')continue;
@@ -166,9 +195,15 @@ export function readRvtSet(files,parser,drawings,placements,status){
     const {status:metadata,links}=readRvtLinks(bytes);
     let alias='';
     if(files.length>1)try{alias=rvtBasename(parser.fileMetadata(bytes)?.last_save_path);}catch{}
+    let instances=[];
+    if(links.length&&files.length>1){
+      status('Matching stored link positions and rotation in '+name+'…');
+      const {readRvtPlacements}=await import('./rvt-placement.mjs');
+      instances=await readRvtPlacements(bytes,links);
+    }
     const data=parser.openRvtBytesWithDiagnosticsModeAndOpenLimits(bytes,'scaffold',
       {maxStreamBytes:192*1024*1024,maxInflateBytes:512*1024*1024});
-    sources.push(exteriorSource(data,{metadata,name,alias,links,kind:'rvt'}));
+    sources.push(exteriorSource(data,{metadata,name,alias,links,instances,kind:'rvt'}));
   }
   for(const {name,packet} of drawings){
     sources.push({kind:'dwg',name:shortName(name),links:[],dependencies:packet.references,rows:[],year:0,

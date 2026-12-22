@@ -1,3 +1,24 @@
+import {planarBody} from './dwg-body.mjs';
+
+const modelers=new Set(['3DSOLID','BODY','REGION','PLANESURFACE','SURFACE','EXTRUDEDSURFACE']);
+const cross=(a,b)=>({x:a.y*b.z-a.z*b.y,y:a.z*b.x-a.x*b.z,z:a.x*b.y-a.y*b.x});
+function normalize({x,y,z}){
+  const r=Math.hypot(x,y,z);
+  if(!r||!Number.isFinite(r))throw invalid();
+  return {x:x/r,y:y/r,z:z/r};
+}
+// DWG object coordinates use the arbitrary axis algorithm. Preserve Z through
+// nested inserts, but keep previews as projected XY in native drawing units.
+function objectSpace(parent,normal,elevation){
+  const w=normalize(normal);
+  const axis=Math.abs(w.x)<1/64&&Math.abs(w.y)<1/64?{x:0,y:1,z:0}:{x:0,y:0,z:1};
+  const u=normalize(cross(axis,w)),v=cross(w,u);
+  return (x,y,z)=>{
+    const h=z??elevation;
+    const p=parent(x*u.x+y*v.x+h*w.x,x*u.y+y*v.y+h*w.y,x*u.z+y*v.z+h*w.z);
+    return z===undefined?point(p.x,p.y):p;
+  };
+}
 // Read the DWG's own model-space entities. File references, OLE objects, VBA,
 // plot styles and custom proxies never supply executable content or external URLs.
 const versions=/^AC(?:1009|1012|1014|1015|1018|1021|1024|1027|1032)$/;
@@ -46,7 +67,7 @@ function geometry(root,resolve,open){
   const {doc,unit}=root,notes=[...root.notes],feet=toFeet[unit];
   const paths=[],texts=[],faces=[],references=[],omitted=new Set(),unusableLayers=new Set(),stack=new Set();
   const linked=new Set([root]),reported=new Set();
-  let total=0,visited=0,characters=0,curved=false,reviewOnly=false,cells=0,controlCount=0;
+  let total=0,visited=0,characters=0,curved=false,reviewOnly=false,cells=0,controlCount=0,bodyBytes=0,usedBody=false;
   function reference(name,status){
     if(status!=='loaded'&&status!=='overlay')reviewOnly=true;
     const key=fold(name)+'|'+status;
@@ -88,7 +109,11 @@ function geometry(root,resolve,open){
     if(depth>8)throw limit();
     for(const e of entities){
       let transform=parent;
-      const pos=p=>transform(scalar(p.x),scalar(p.y));
+      const pos=p=>{
+        if(p.z===undefined||type==='POLYLINE'&&!(e.flags&8))return transform(scalar(p.x),scalar(p.y));
+        const q=transform(scalar(p.x),scalar(p.y),scalar(p.z));
+        return point(q.x,q.y);
+      };
       if(++visited>80000)throw limit();
       const type=e.objectName,rawLayer=e.layer?.name||'0';
       if(rawLayer.length>255)throw limit();
@@ -97,7 +122,7 @@ function geometry(root,resolve,open){
          parents.some(p=>p.hidden.has(p.prefix+fold(rawLayer))))continue;
       const skip=()=>{
         omitted.add(String(type||'object').slice(0,32));
-        if(['3DSOLID','BODY','REGION','ACAD_PROXY_ENTITY'].includes(type))reviewOnly=true;
+        if(modelers.has(type)||type==='ACAD_PROXY_ENTITY')reviewOnly=true;
         if(!dimension)unusableLayers.add(layer);
       };
       const curve=points=>{
@@ -106,7 +131,7 @@ function geometry(root,resolve,open){
         unusableLayers.add(layer);
         curved=true;
       };
-      const face=vertices=>{
+      const face=(vertices,planar=false)=>{
         if(++cells>40000||vertices.length>4096)throw limit();
         const pts=[];
         for(const v of vertices){
@@ -119,6 +144,7 @@ function geometry(root,resolve,open){
         if(pts.length<3){skip();return;}
         const xy=pts.map(({x,y})=>({x,y}));
         addPath(layer,[...xy,xy[0]]);
+        if(planar&&pts.every(p=>p.z===0))return;
         if(!/(^|[^A-Z])(?:ROOFS?|ROOFING|RF)(?:[^A-Z]|$)/i.test(layer))return;
         if(!feet){reviewOnly=true;unusableLayers.add(layer);return;}
         const area=pts.reduce((sum,a,i)=>{
@@ -129,18 +155,12 @@ function geometry(root,resolve,open){
         if(area<0)pts.reverse();
         faces.push({layer,source:'DWG '+type+' '+layer,points:pts.map(p=>point(p.x*feet,p.y*feet,p.z*feet))});
       };
-      // A reversed extrusion normal mirrors the local X and Z axes. Lines
-      // and 3D faces already store world coordinates. Avoid flattening oblique
-      // local planes into a false wall or roof outline.
-      if(e.normal&&!['LINE','3DFACE','SPLINE'].includes(type)&&
+      // LINE, mesh and spline coordinates are already expressed in world space.
+      if(e.normal&&!['LINE','3DFACE','SPLINE','ELLIPSE'].includes(type)&&
          (e.normal.x!==0||e.normal.y!==0||e.normal.z!==1)){
-        if(e.normal.x===0&&e.normal.y===0&&e.normal.z===-1&&
-           ['INSERT','MINSERT','LWPOLYLINE','POLYLINE','TEXT','ATTRIB','CIRCLE','ARC','SOLID'].includes(type)){
-          transform=(x,y,z)=>parent(-x,y,z===undefined?undefined:-z);
-        }else{
-          if(e.block?.blockFlags&12)reference(resolve(owner,e.block).name,'unsupported');
-          skip();continue;
-        }
+        if(['INSERT','MINSERT','LWPOLYLINE','POLYLINE','TEXT','ATTRIB','CIRCLE','ARC','SOLID','TRACE'].includes(type)){
+          transform=objectSpace(parent,e.normal,e.elevation??e.center?.z??e.insertPoint?.z??0);
+        }else{skip();continue;}
       }
       if(type==='INSERT'||type==='MINSERT'||type==='DIMENSION'){
         const block=e.block;
@@ -181,7 +201,8 @@ function geometry(root,resolve,open){
             if(++cells>40000)throw limit();
             visit(items,(x,y,z)=>{
               const dx=(x-bx)*sx+col*(e.columnSpacing||0),dy=(y-by)*sy+row*(e.rowSpacing||0);
-              return transform(x0+dx*c-dy*s,y0+dx*s+dy*c,z===undefined?undefined:z0+(z-bz)*sz);
+              const p=transform(x0+dx*c-dy*s,y0+dx*s+dy*c,z0+((z??0)-bz)*sz);
+              return z===undefined?point(p.x,p.y):p;
             },layer,depth+1,dimension,child,scope);
           }
           if(e.hasAttributes)visit(e.attributes,parent,layer,depth+1,dimension,owner,parents);
@@ -190,6 +211,16 @@ function geometry(root,resolve,open){
         stack.delete(block);
       }else if(type==='LINE'){
         addPath(layer,[pos(e.startPoint),pos(e.endPoint)]);
+      }else if(modelers.has(type)){
+        if((bodyBytes+=e.binaryData?.length||0)>32*1024*1024)throw limit();
+        const rings=planarBody(e.binaryData,transform,type==='3DSOLID'||type==='BODY'||type==='EXTRUDEDSURFACE');
+        if(!rings){skip();continue;}
+        usedBody=true;
+        for(const ring of rings)face(ring,true);
+      }else if((type==='SOLID'||type==='TRACE')&&!dimension){
+        if(e.thickness){skip();continue;}
+        // Unlike 3DFACE, SOLID stores the last two corners in strip order.
+        face([e.firstCorner,e.secondCorner,e.fourthCorner,e.thirdCorner],true);
       }else if(type==='3DFACE'){
         face([e.firstCorner,e.secondCorner,e.thirdCorner,e.fourthCorner]);
       }else if(type==='MESH'){
@@ -255,13 +286,15 @@ function geometry(root,resolve,open){
       }else if(type==='ELLIPSE'){
         const v=e.majorAxisEndPoint,r=scalar(e.radiusRatio),p=e.center;
         const a=scalar(e.startParameter),b=scalar(e.endParameter);
+        const minor=cross(normalize(e.normal||{x:0,y:0,z:1}),v);
         let sweep=b-a;
         if(sweep<=0)sweep+=2*Math.PI;
         if(r<=0||sweep<=0||sweep>2*Math.PI+.00001){skip();continue;}
         const n=Math.max(4,Math.ceil(24*sweep/Math.PI)),pts=[];
         for(let i=0;i<=n;i++){
           const t=a+sweep*i/n,c=Math.cos(t),s=Math.sin(t)*r;
-          pts.push(transform(p.x+v.x*c-v.y*s,p.y+v.y*c+v.x*s));
+          const q=transform(p.x+v.x*c+minor.x*s,p.y+v.y*c+minor.y*s,(p.z??0)+(v.z??0)*c+minor.z*s);
+          pts.push(point(q.x,q.y));
         }
         curve(pts);
       }else if(type==='CIRCLE'||type==='ARC'){
@@ -294,6 +327,8 @@ function geometry(root,resolve,open){
   }
   visit(doc.modelSpace.entities,point,'0',0);
   if(!paths.length&&!texts.length&&!reviewOnly)throw Error('No supported DWG lines or labels are visible. Enable the relevant model-space layers and select the linked DWGs together.');
+  if([...omitted].some(name=>modelers.has(name)))notes.push('Some DWG bodies could not be measured. Curved edges, holes and incomplete or unsupported body records are excluded.');
+  if(usedBody)notes.push('DWG planar regions and upper solid surfaces use their stored boundaries. Verify roof layers, levels and any omitted objects.');
   if(curved)notes.push('Curves use sampled points for viewing. Fit-only splines connect their fit points. Verify these edges before using measurements.');
   if(references.some(r=>r.status==='overlay'))notes.push('Nested DWG overlays are not displayed in the host drawing.');
   if(reviewOnly)notes.push('Review this DWG before measuring. Check the drawing units, unresolved links and unsupported objects.');
