@@ -1,3 +1,13 @@
+# Taylor Panel Lab — earlier links
+
+[Open Taylor Panel Lab](https://weserfishley1985.github.io/Taylor-Panel-Lab/) · [Current source](https://github.com/weserfishley1985/Taylor-Panel-Lab)
+
+This repository keeps existing links working. The planner, shared project and Woodcrafters entry pages forward to the matching Taylor Panel Lab pages. Preserve these pages, their GitHub Pages deployment, all existing project files and the direct PDF download. Keep link fragments out of public files. The build here writes a local preview. Use the current source for new releases.
+
+The notes below describe the earlier release.
+
+---
+
 # Taylor Panel Lab
 
 Plan your entire metal exterior in one place
@@ -102,7 +112,7 @@ In **Panels & 3D**, choose **Move panels**. Drag across a roof or a wall to shif
 
 The grid repeats every coverage width. Opposite, parallel roof slopes move in the same physical direction along the ridge. Each wall moves relative to its own start. Perimeters, openings and trim stay in place. The shift can create two partial edge strips and increase the blank count. The takeoff orders full-width stock for both strips. Check the edge widths, usable ribs and lap direction before cutting. Older versions of the app ignore the shifts.
 
-[Open the customer app](https://weserfishley1985.github.io/Get-Your-Sheet-Together/)
+[Open the customer app](https://weserfishley1985.github.io/Taylor-Panel-Lab/)
 
 1. Start typing an address, choose an autocomplete result, and confirm the building on the aerial map.
 2. Choose **Auto-outline** and click inside the roof. If you see a whole neighborhood, the first click zooms in. Check the yellow perimeter and roof lines. Select **Build 3D** for an automatic draft or **Use outline** for a guide. **Try again** discards the preview. The planner warns before replacing a sample or starting a project far from existing work. **Undo** restores the previous project.
@@ -123,9 +133,9 @@ The primary 3D viewer uses WebGL. If a browser blocks WebGL, the planner automat
 
 ### Google satellite test
 
-In the hosted planner select **Test Google Maps**, or [open the test directly](https://weserfishley1985.github.io/Get-Your-Sheet-Together/?google-test=1). Follow the link to [Google's demo key setup](https://console.cloud.google.com/google/maps-hosted/tos) with a personal Google account. The [demo](https://developers.google.com/maps/documentation/javascript/demo-key) is for testing only, with daily limits. Paste the key into the test screen and select **Start satellite test**. Keep it out of saved files, chat and repository content.
+In the hosted planner select **Test Google Maps**, or [open the test directly](https://weserfishley1985.github.io/Taylor-Panel-Lab/?google-test=1). Follow the link to [Google's demo key setup](https://console.cloud.google.com/google/maps-hosted/tos) with a personal Google account. The [demo](https://developers.google.com/maps/documentation/javascript/demo-key) is for testing only, with daily limits. Paste the key into the test screen and select **Start satellite test**. Keep it out of saved files, chat and repository content.
 
-Use Find or pan to a building. Click inside the roof and check the highlighted public footprint. **Build 3D** opens the estimated roof and walls in 3D. **Use outline** closes the test and opens the independently sourced guide in Plan. **Undo** restores the previous project. **End test** closes the map without adding a guide. Enter the key again for another session. Check [test terms and privacy](https://weserfishley1985.github.io/Get-Your-Sheet-Together/maps-test.html#policy) for provider details. The default planner still works without a key. The offline HTML opens the hosted test separately.
+Use Find or pan to a building. Click inside the roof and check the highlighted public footprint. **Build 3D** opens the estimated roof and walls in 3D. **Use outline** closes the test and opens the independently sourced guide in Plan. **Undo** restores the previous project. **End test** closes the map without adding a guide. Enter the key again for another session. Check [test terms and privacy](https://weserfishley1985.github.io/Taylor-Panel-Lab/maps-test.html#policy) for provider details. The default planner still works without a key. The offline HTML opens the hosted test separately.
 
 ### Aerial imagery and building outlines
 
@@ -186,7 +196,7 @@ Serve `dist/` from an HTTP server for local browser testing. Direct `file:` load
 
 ## GitHub Pages
 
-GitHub Pages publishes the root of the main branch of [Taylor Panel Lab](https://github.com/weserfishley1985/Get-Your-Sheet-Together). Edit the modules in `dist/`, `reports/` and `shared-source/`, then run `node build-standalone.mjs` from this repository's root. Commit both generated pages with the sources. Preserve `.nojekyll` and all existing files under `share/`. The earlier planner and viewer URLs are maintained as aliases in the original repository. Keep those routes in place. The shared project's key belongs only in the link fragment, never in the repository.
+GitHub Pages publishes the root of the main branch of [Taylor Panel Lab](https://github.com/weserfishley1985/Taylor-Panel-Lab). Edit the modules in `dist/`, `reports/` and `shared-source/`, then run `node build-standalone.mjs` from this repository's root. Commit both generated pages with the sources. Preserve `.nojekyll` and all existing files under `share/`. The earlier planner and viewer URLs are maintained as aliases in the original repository. Keep those routes in place. The shared project's key belongs only in the link fragment, never in the repository.
 
 ## License
 

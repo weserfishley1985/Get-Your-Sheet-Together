@@ -1,5 +1,13 @@
 # Release record
 
+## Taylor Panel Lab link compatibility
+
+[Open Taylor Panel Lab](https://weserfishley1985.github.io/Taylor-Panel-Lab/) · [Current source](https://github.com/weserfishley1985/Taylor-Panel-Lab)
+
+This repository keeps existing links working. The planner, shared project and Woodcrafters entry pages forward to the matching Taylor Panel Lab pages. Preserve these pages, their GitHub Pages deployment, all existing project files and the direct PDF download. Keep link fragments out of public files. The build here writes a local preview. Use the current source for new releases.
+
+The last complete deployment in this repository was `21f82f1cb47ea09ffa00239910078df27cafd7ec`. To recover the previous standalone pages, restore the three entry files from this revision. The earlier landing page still points here. Queries and fragments stay intact when the browser follows a project link.
+
 ## Taylor Panel Lab
 
 R1 presentation change requested by the owner. The new name appears on the planner, shared project pages, new reports, cut sheets, exported plans and default download names. The logo, slogan, project format, calculations and published URLs stay the same. The public Woodcrafters viewer retains its embedded model and previously published PDF. Older downloaded files keep their existing text.

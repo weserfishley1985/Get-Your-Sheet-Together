@@ -41,10 +41,12 @@ const output=template.replace("<link rel=\"stylesheet\" href=\"vendor/leaflet.cs
   .replace("<script src=\"vendor/leaflet.js\"></script><script type=\"module\" src=\"app.mjs\"></script>",()=>scripts);
 if(!output.includes('id="three-source"')||!output.includes('id="savePreview"'))throw Error('Planner template is missing its entry points.');
 const shared=sharedPage(output);
-await mkdir(new URL('share/',root),{recursive:true});
+// This repository keeps earlier shared links working. Only build a local preview here.
+const preview=new URL('./local-preview/',root);
+await mkdir(new URL('share/',preview),{recursive:true});
 // Keep the planner download self-contained. The shared page uses one
 // cacheable asset for the gate, overview and full planner.
 const building=await readFile(new URL('assets/building.png',root));
 const standalone=output.replace('src="../assets/building.png"','src="data:image/png;base64,'+building.toString('base64')+'"');
-await writeFile(new URL('index.html',root),standalone);
-await writeFile(new URL('share/index.html',root),shared);
+await writeFile(new URL('index.html',preview),standalone);
+await writeFile(new URL('share/index.html',preview),shared);
