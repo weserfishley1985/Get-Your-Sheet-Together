@@ -1,3 +1,4 @@
+import {MM_PER_FOOT} from './plan-units.mjs';
 import {gableReturns} from './roof-network.mjs';
 import {linesOn,drawingScale} from './cad-measurements.mjs';
 import {dimensionFeet} from './plan-recognition.mjs';
@@ -104,13 +105,15 @@ export async function readEnvelope(doc,known,front='South'){
   const floor=lines.some(t=>floorName.test(t.text)),roof=lines.some(t=>roofName.test(t.text));
   const elev=lines.some(t=>/ ELEVATION$/.test(t.text));
   if(!floor&&!roof&&!elev)continue;
-  const scale=drawingScale(lines);
+  const scale=page.dxf?page.dxf.scale:drawingScale(lines);
   if(!scale||lines.length>3500||views.length>=16)continue;
   views.push({page,scale,lines,floor,roof,elev});
  }
  for(const v of views.filter(t=>t.floor)){
   const {page,scale,lines}=v;
-  const dims=lines.filter(l=>/^\d{1,3}(?:\.\d+)?\s*'/.test(l.text)).map(l=>({...l,ft:dimensionFeet(l.text)}));
+  const mm=lines.some(l=>/^(?:ALL )?DIMENSIONS (?:ARE )?IN (?:MM|MILLIMET(?:ER|RE)S)\b/.test(l.text));
+  const dims=lines.filter(l=>/^\d{1,3}(?:\.\d+)?\s*'/.test(l.text)||/^\d+(?:\.\d+)?\s*(?:MM|CM|M)$/.test(l.text)||mm&&/^\d{3,6}$/.test(l.text))
+    .map(l=>({...l,ft:dimensionFeet(mm&&/^\d+$/.test(l.text)?l.text+' mm':l.text),metric:!l.text.includes("'")}));
   if(dims.length>650)continue;
   const seg=segmentsOf(await doc.paths(page.number),scale);
   const outlines=rectangles(seg,scale,page);
@@ -121,10 +124,17 @@ export async function readEnvelope(doc,known,front='South'){
    if(known.width&&known.depth&&box.width<=known.width&&box.depth<=known.depth&&
       box.width*box.depth<.6*known.width*known.depth)return false;
    const mid=(box.l+box.r)/2,vert=(box.t+box.b)/2;
-   return dims.some(d=>d.axis==='x'&&d.ft===box.width&&near((d.x+d.right)/2,mid,2*d.height)&&
-     (d.y<box.t||d.y>box.b)&&Math.min(Math.abs(d.y-box.t),Math.abs(d.y-box.b))<12*scale)
-    &&dims.some(d=>d.axis==='y'&&d.ft===box.depth&&near(d.y-(d.right-d.x)/2,vert,2*d.height)&&
+   const matches=(d,value)=>d.ft!=null&&(d.metric?near(d.ft,value,.51/12):d.ft===value);
+   const horizontal=dims.filter(d=>d.axis==='x'&&matches(d,box.width)&&near((d.x+d.right)/2,mid,2*d.height)&&
+     (d.y<box.t||d.y>box.b)&&Math.min(Math.abs(d.y-box.t),Math.abs(d.y-box.b))<12*scale);
+   const vertical=dims.filter(d=>d.axis==='y'&&matches(d,box.depth)&&near(d.y-(d.right-d.x)/2,vert,2*d.height)&&
      (d.x<box.l||d.x>box.r)&&Math.min(Math.abs(d.x-box.l),Math.abs(d.x-box.r))<12*scale);
+   if(!horizontal.length||!vertical.length)return false;
+   if([horizontal,vertical].some(set=>set.some(d=>d.ft!==set[0].ft))){
+     notes.push('Sheet '+page.number+' has conflicting overall dimensions.');return false;
+   }
+   box.width=horizontal[0].ft;box.depth=vertical[0].ft;
+   return true;
   });
   if(fits.length>1)notes.push('Sheet '+page.number+' has separate dimensioned outlines. Check which building to use.');
   if(fits.length===1&&!outlines.some(b=>b.width*b.depth>3*fits[0].width*fits[0].depth))
@@ -136,10 +146,11 @@ export async function readEnvelope(doc,known,front='South'){
  };
  const w=span('width'),d=span('depth');
  if(w&&d)for(const {page,scale,lines,roof,elev} of views){
+  const metric=lines.some(l=>/^SCALE\s*:?\s*1\s*:/.test(l.text));
   if(!roof&&!elev)continue;
   const seg=segmentsOf(await doc.paths(page.number),scale);
   if(roof){
-   const fits=rectangles(seg,scale,page).filter(b=>b.width>=w&&b.depth>=d&&near(b.width-w,b.depth-d,.12)&&b.width-w<=40);
+   const fits=rectangles(seg,scale,page).filter(b=>b.width>=w-(metric ? .043 : 0)&&b.depth>=d-(metric ? .043 : 0)&&near(b.width-w,b.depth-d,.12)&&b.width-w<=40);
    if(fits.length<=18){
     for(const b of fits){
      const shape=identifyRoof(b,seg,scale);
@@ -147,7 +158,9 @@ export async function readEnvelope(doc,known,front='South'){
      if(shape.roofType==='gable')gables.push({box:b,scale,number:page.number,ridge:shape.ridge});
      const how='Roof outline and '+(shape.roofType==='hip'?'four hip lines.':'centered ridge.');
      for(const [k,value] of Object.entries(shape))offer(k,value,page,how);
-     offer('overhang',wholeInch((b.width-w)/2),page,'Scaled difference between eave outline and wall dimensions.');
+     const gap=metric?Math.max(0,((b.r-b.l+b.b-b.t)/scale-w-d)/4):(b.width-w)/2;
+     const projection=metric?(known.overhang!=null&&near(known.overhang,gap,.01)?known.overhang:Math.round(gap*MM_PER_FOOT)/MM_PER_FOOT):wholeInch(gap);
+     offer('overhang',projection,page,'Scaled difference between eave outline and wall dimensions.');
     }
    }
   }

@@ -28,7 +28,7 @@ import {cameraForViewer} from './facade-geometry.mjs';
 import {setupPhotoBuilder} from './photo-builder.mjs';
 import {setupPlanImport} from './plan-import-ui.mjs';
 import {lookupReviewedPlan} from './reviewed-plans.mjs';
-import {plannerFileKind} from './file-import.mjs';
+import {plannerFileKind,planTypes,planSelection} from './file-import.mjs';
 import {buildPlanProject} from './plan-building.mjs';
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const colors={Unlabeled:'#dfeeff',Ridge:'#ffc44d',Hip:'#39cbff',Valley:'#ff7e91',Rake:'#be96ff',Eave:'#74e5c0',Flashing:'#f59d54'};
@@ -625,8 +625,11 @@ function download(name,content,type){const url=URL.createObjectURL(new Blob([con
 async function save(){cancelOutline();state.address=$('#address').value.trim();const center=map.getCenter(),payload=snapshotProject(state,{step,view,showPanels:$('#showPanels').checked,selectedFaceId:selected,selectedOutlineId:selectedOutline,selectedEdge,map:{center:{lat:center.lat,lng:center.lng},zoom:map.getZoom()},camera:viewer?.getViewState?.()||state.ui.camera});state=payload;const base=(state.quote.projectName||state.address||'Get-Your-Sheet-Together').replace(/[^a-z0-9]+/gi,'-').replace(/^-|-$/g,'').slice(0,70)||'Get-Your-Sheet-Together';download(`${base}.json`,JSON.stringify(payload,null,2),'application/json');$('#saveStatus').textContent='Project file downloaded';toast('Complete project downloaded. Open this file later to resume the same geometry, quote, panel, and view settings.')}
 $('#save').onclick=save;
 $('#open').onclick=()=>$('#fileInput').click();
+$('#fileInput').multiple=true;
+$('#fileInput').accept=planTypes+',.json,application/json';
+$('#open').title='Choose plan sheets, a ZIP or a saved project';
 $('#fileInput').onchange=event=>{
- const file=event.target.files[0];
+ const file=planSelection(event.target.files);
  event.target.value='';
  void openPlannerFile(file);
 };
@@ -637,10 +640,10 @@ async function openPlannerFile(file,action='open') {
  const request=++fileRequest;
  const wanted=planImporter.beginSelection();
  try {
-  const header=new Uint8Array(await file.slice(0,1024).arrayBuffer());
+  const header=file.sheets?null:new Uint8Array(await file.slice(0,1024).arrayBuffer());
   if (request!==fileRequest || !wanted()) return;
-  const kind=plannerFileKind(header,file.size,file.name,file.type);
-  if(action==='build'&&kind!=='pdf')throw Error('Choose an original blueprint PDF.');
+  const kind=file.sheets?'set':plannerFileKind(header,file.size,file.name,file.type);
+  if(action==='build'&&kind==='project')throw Error('Choose the original drawings. Open a saved project separately.');
   if (kind!=='project') {
    await planImporter.openFile(file,kind,action);
    return;
@@ -707,8 +710,7 @@ fileWorkspace.addEventListener('drop',event=>{
  event.preventDefault();
  event.stopPropagation();
  fileWorkspace.classList.remove('file-hover');
- if (event.dataTransfer.files.length!==1) {toast('Drop one plan or saved project at a time.');return;}
- void openPlannerFile(event.dataTransfer.files[0]);
+ void openPlannerFile(planSelection(event.dataTransfer.files));
 },true);
 function cutGroups(){const groups=new Map();for(const r of summary.rows)for(const p of r.panels){const key=`${r.face.id}:${p.length}`;if(!groups.has(key))groups.set(key,{name:r.face.name,length:p.length,qty:0,oversize:p.oversize});groups.get(key).qty++}return [...groups.values()]}
 $('#buildHouse').onclick=()=>{showDialog('Build a house by dimensions','<p class="muted">Creates an editable rectangular gable house centered on the current map view. Dimensions are plan measurements in feet; wall height becomes the 3D eave height.</p><div class="form-grid"><label>House width (ft)<input id="houseWidth" type="number" min="4" max="500" step="0.25" value="40"></label><label>House depth (ft)<input id="houseDepth" type="number" min="4" max="500" step="0.25" value="30"></label><label>Wall / eave height (ft)<input id="wallHeight" type="number" min="0" max="200" step="0.25" value="10"></label><label>Roof pitch / 12<input id="housePitch" type="number" min="0" max="24" step="0.25" value="6"></label></div><p class="source">Generates two connected roof planes, an editable ridge and labeled eaves/rakes. It is a template—not a structural design or field-verified measurement.</p><button id="generateHouse" class="primary full">Generate editable house</button>');$('#generateHouse').onclick=generateHouse};

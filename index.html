@@ -2312,7 +2312,7 @@ const {cameraForViewer}=use("facade-geometry");
 const {setupPhotoBuilder}=use("photo-builder");
 const {setupPlanImport}=use("plan-import-ui");
 const {lookupReviewedPlan}=use("reviewed-plans");
-const {plannerFileKind}=use("file-import");
+const {plannerFileKind,planTypes,planSelection}=use("file-import");
 const {buildPlanProject}=use("plan-building");
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const colors={Unlabeled:'#dfeeff',Ridge:'#ffc44d',Hip:'#39cbff',Valley:'#ff7e91',Rake:'#be96ff',Eave:'#74e5c0',Flashing:'#f59d54'};
@@ -2909,8 +2909,11 @@ function download(name,content,type){const url=URL.createObjectURL(new Blob([con
 async function save(){cancelOutline();state.address=$('#address').value.trim();const center=map.getCenter(),payload=snapshotProject(state,{step,view,showPanels:$('#showPanels').checked,selectedFaceId:selected,selectedOutlineId:selectedOutline,selectedEdge,map:{center:{lat:center.lat,lng:center.lng},zoom:map.getZoom()},camera:viewer?.getViewState?.()||state.ui.camera});state=payload;const base=(state.quote.projectName||state.address||'Get-Your-Sheet-Together').replace(/[^a-z0-9]+/gi,'-').replace(/^-|-$/g,'').slice(0,70)||'Get-Your-Sheet-Together';download(`${base}.json`,JSON.stringify(payload,null,2),'application/json');$('#saveStatus').textContent='Project file downloaded';toast('Complete project downloaded. Open this file later to resume the same geometry, quote, panel, and view settings.')}
 $('#save').onclick=save;
 $('#open').onclick=()=>$('#fileInput').click();
+$('#fileInput').multiple=true;
+$('#fileInput').accept=planTypes+',.json,application/json';
+$('#open').title='Choose plan sheets, a ZIP or a saved project';
 $('#fileInput').onchange=event=>{
- const file=event.target.files[0];
+ const file=planSelection(event.target.files);
  event.target.value='';
  void openPlannerFile(file);
 };
@@ -2921,10 +2924,10 @@ async function openPlannerFile(file,action='open') {
  const request=++fileRequest;
  const wanted=planImporter.beginSelection();
  try {
-  const header=new Uint8Array(await file.slice(0,1024).arrayBuffer());
+  const header=file.sheets?null:new Uint8Array(await file.slice(0,1024).arrayBuffer());
   if (request!==fileRequest || !wanted()) return;
-  const kind=plannerFileKind(header,file.size,file.name,file.type);
-  if(action==='build'&&kind!=='pdf')throw Error('Choose an original blueprint PDF.');
+  const kind=file.sheets?'set':plannerFileKind(header,file.size,file.name,file.type);
+  if(action==='build'&&kind==='project')throw Error('Choose the original drawings. Open a saved project separately.');
   if (kind!=='project') {
    await planImporter.openFile(file,kind,action);
    return;
@@ -2991,8 +2994,7 @@ fileWorkspace.addEventListener('drop',event=>{
  event.preventDefault();
  event.stopPropagation();
  fileWorkspace.classList.remove('file-hover');
- if (event.dataTransfer.files.length!==1) {toast('Drop one plan or saved project at a time.');return;}
- void openPlannerFile(event.dataTransfer.files[0]);
+ void openPlannerFile(planSelection(event.dataTransfer.files));
 },true);
 function cutGroups(){const groups=new Map();for(const r of summary.rows)for(const p of r.panels){const key=`${r.face.id}:${p.length}`;if(!groups.has(key))groups.set(key,{name:r.face.name,length:p.length,qty:0,oversize:p.oversize});groups.get(key).qty++}return [...groups.values()]}
 $('#buildHouse').onclick=()=>{showDialog('Build a house by dimensions','<p class="muted">Creates an editable rectangular gable house centered on the current map view. Dimensions are plan measurements in feet; wall height becomes the 3D eave height.</p><div class="form-grid"><label>House width (ft)<input id="houseWidth" type="number" min="4" max="500" step="0.25" value="40"></label><label>House depth (ft)<input id="houseDepth" type="number" min="4" max="500" step="0.25" value="30"></label><label>Wall / eave height (ft)<input id="wallHeight" type="number" min="0" max="200" step="0.25" value="10"></label><label>Roof pitch / 12<input id="housePitch" type="number" min="0" max="24" step="0.25" value="6"></label></div><p class="source">Generates two connected roof planes, an editable ridge and labeled eaves/rakes. It is a template—not a structural design or field-verified measurement.</p><button id="generateHouse" class="primary full">Generate editable house</button>');$('#generateHouse').onclick=generateHouse};
@@ -4324,6 +4326,1168 @@ async function readMetalDraft(doc,filename,step=()=>{}){
 
 return {buildMetalProject,canSetSouthDepth,setSouthDepth,readMetalDraft};
 };
+factories["plan-dxf"]=function(){
+const {MM_PER_FOOT}=use("plan-units");
+// ASCII DXF model space only. Nothing in a drawing can request a file, font or URL.
+// Keep real model-space measurements separate from the fitted preview coordinates.
+const unitTable=new Map([
+  [1,['in',1/12]],[2,['ft',1]],[4,['mm',1/MM_PER_FOOT]],[5,['cm',10/MM_PER_FOOT]],
+  [6,['m',1000/MM_PER_FOOT]],[10,['yd',3]],[21,['US survey ft',1200/3937*1000/MM_PER_FOOT]]
+]);
+const invalid=()=>Error('This DXF is incomplete or invalid. Export the model space again as an ASCII DXF or PDF.');
+const limit=()=>Error('This DXF is too complex. Export the exterior, roof and dimension layers separately.');
+const finite=v=>v!=='' && (typeof v==='number'||/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(v)) &&
+  Number.isFinite(+v) && Math.abs(+v)<1e13;
+const layerName=v=>v.trim().toUpperCase().replace(/[\s_.]+/g,'-');
+const layers={
+  wall:/^(?:(?:A|S|C)-)?(?:FOOTPRINT|(?:BLDG|BUILDING)(?:-(?:FOOTPRINT|OUTLINE))?|(?:EXT|EXTERIOR)-WALLS?|WALLS?(?:-(?:EXT|EXTR|EXTERIOR|OUTLINE))?)$/,
+  roof:/^(?:A-)?(?:ROOF(?:-(?:EDGE|OTLN|OUTLINE|PERIMETER))?|EAVES?)$/,
+  ridge:/^(?:A-)?(?:ROOF-)?RIDG(?:E|ES)?$/,
+  hip:/^(?:A-)?(?:ROOF-)?HIPS?$/,
+  valley:/^(?:A-)?(?:ROOF-)?(?:VALL|VALLEYS?)$/
+};
+function role(layer){
+  return Object.keys(layers).find(key=>layers[key].test(layerName(layer)));
+}
+
+// Read records incrementally to bound the live allocation for large sheets.
+function *records(src){
+  let offset=0,count=0,record,ended=false;
+  function line(){
+    if(offset>=src.length)throw invalid();
+    const end=src.indexOf('\n',offset),stop=end<0?src.length:end;
+    if(stop-offset>8192)throw limit();
+    const value=src.slice(offset,stop).trim();
+    offset=stop+1;
+    return value;
+  }
+  while(offset<src.length){
+    if(++count>600000)throw limit();
+    const raw=line();
+    if(!/^\d{1,4}$/.test(raw))throw invalid();
+    const code=+raw, value=line();
+    if(code===999)continue;
+    if(code===0 || code===9){
+      if(record)yield record;
+      if(code===0&&value==='EOF'){ended=true;break;}
+      record={type:value,fields:new Map(),vertices:[],texts:[]};
+    }else{
+      if(!record)throw invalid();
+      const {type,fields,vertices,texts}=record;
+      if(type==='LWPOLYLINE'){
+        if(code===10){vertices.push({x:value});continue;}
+        if(code===20){if(!vertices.length)throw invalid();vertices.at(-1).y=value;continue;}
+        if(code===42&&+value!==0)record.curved=true;
+      }
+      if(type==='MTEXT'&&(code===1||code===3))texts.push(value);
+      if(!fields.has(code))fields.set(code,value);
+    }
+  }
+  if(!ended)throw invalid();
+}
+
+function parse(src){
+  const blocks=new Map(),hidden=new Set(),entities=[];
+  let section='',hasModel=false,units,poly,block,items=0;
+  for(const row of records(src)){
+    const {type,fields:f}=row;
+    if(type==='SECTION'){
+      if(section||!f.get(2))throw invalid();
+      section=f.get(2);
+      if(section==='ENTITIES'){if(hasModel)throw invalid();hasModel=true;}
+    }else if(type==='ENDSEC'){
+      if(!section||block||poly)throw invalid();
+      section='';
+    }else if(section==='HEADER'&&type==='$INSUNITS'){
+      if(units!==undefined||!f.has(70))throw invalid();
+      units=+f.get(70);
+    }else if(section==='TABLES'&&type==='LAYER'){
+      if(+f.get(62)<0||(+f.get(70)&1))hidden.add(f.get(2)?.toUpperCase());
+    }else if(section==='ENTITIES'||section==='BLOCKS'){
+      if(++items>80000)throw limit();
+      if(type==='BLOCK'&&section==='BLOCKS'){
+        const name=f.get(2)?.toUpperCase();
+        if(!name||block||blocks.has(name))throw invalid();
+        block={x:f.get(10)??0,y:f.get(20)??0,entities:[]};
+        blocks.set(name,block);
+      }else if(type==='ENDBLK'){
+        if(!block||poly)throw invalid();
+        block=null;
+      }else if(poly){
+        if(type==='SEQEND'){poly=null;continue;}
+        if(type!=='VERTEX')throw invalid();
+        poly.vertices.push({x:f.get(10),y:f.get(20)});
+        if(+(f.get(42)??0)!==0)poly.curved=true;
+      }else{
+        if(type==='POLYLINE')poly=row;
+        if(section==='BLOCKS'&&!block)throw invalid();
+        (block?.entities??entities).push(row);
+      }
+    }
+  }
+  if(!hasModel||section||poly||block)throw invalid();
+  return {blocks,hidden,entities,unit:unitTable.get(units)};
+}
+
+function cleanText(row){
+  const raw=row.type==='MTEXT'?row.texts.join(''):row.fields.get(1)??'';
+  if(raw.length>4096)throw limit();
+  return raw.replace(/\\U\+([a-fA-F0-9]{4})/g,(_,h)=>String.fromCharCode(parseInt(h,16)))
+    .replace(/%%[dD]/g,'°').replace(/\\[ACcFfHQTWp][^;\\]{0,150};/g,'')
+    .replace(/\\[LlOoKk]|[{}]/g,'').replace(/\\~/g,' ').replace(/\\P/g,'\n')
+    .replace(/\\S([^;\\]{1,60});/g,(_,s)=>s.replace(/[#^]/,'/'));
+}
+
+function collect({blocks,hidden,entities}){
+  const paths=[],labels=[],omitted=new Set(),unusable=new Set();
+  let items=0,points=0,characters=0;
+  function visit(rows,transform,defaultLayer,depth){
+    if(depth>8)throw limit();
+    for(const row of rows){
+      if(++items>80000)throw limit();
+      const {type,fields:f}=row;
+      const name=f.get(8)||'0',layer=name==='0'?defaultLayer:name;
+      if(layer.length>255)throw limit();
+      if(+f.get(67)===1||+f.get(60)===1||hidden.has(layer.toUpperCase()))continue;
+      const skip=()=>{omitted.add(type.slice(0,32));unusable.add(role(layer));};
+      if(+(f.get(210)??0)!==0||+(f.get(220)??0)!==0||+(f.get(230)??1)!==1){skip();continue;}
+      const number=(code,alt)=>{
+        const value=f.get(code)??alt;
+        if(!finite(value))throw invalid();
+        return +value;
+      };
+      const pos=(x,y)=>{
+        if(!finite(x)||!finite(y))throw invalid();
+        return transform(+x,+y);
+      };
+      const base=()=>pos(f.get(10),f.get(20));
+      if(type==='INSERT'){
+        const block=blocks.get(f.get(2)?.toUpperCase());
+        if(!block||number(70,1)!==1||number(71,1)!==1){skip();continue;}
+        const sx=number(41,1),sy=number(42,1),angle=number(50,0)*Math.PI/180;
+        const c=Math.cos(angle),s=Math.sin(angle),x0=number(10),y0=number(20);
+        if(!sx||!sy||!finite(block.x)||!finite(block.y))throw invalid();
+        visit(block.entities,(x,y)=>{
+          const a=(x-block.x)*sx,b=(y-block.y)*sy;
+          return transform(x0+a*c-b*s,y0+a*s+b*c);
+        },layer,depth+1);
+      }else if(type==='LINE'||type==='LWPOLYLINE'||type==='POLYLINE'){
+        const flags=number(70,0);
+        if(row.curved||(type==='POLYLINE'&&(flags&118))){skip();continue;}
+        if(type==='LWPOLYLINE'&&number(90,row.vertices.length)!==row.vertices.length)throw invalid();
+        points+=type==='LINE'?2:row.vertices.length+1;
+        if(points>160000)throw limit();
+        const path=type==='LINE'?[base(),pos(f.get(11),f.get(21))]:row.vertices.map(p=>pos(p.x,p.y));
+        if(path.length<2)throw invalid();
+        if(flags&1&&type!=='LINE')path.push(path[0]);
+        path.layer=layer;
+        paths.push(path);
+      }else if(['TEXT','MTEXT','ATTRIB'].includes(type)){
+        if(type==='ATTRIB'&&(number(70,0)&1))continue;
+        const text=row.cleaned??=cleanText(row);
+        if(!text)continue;
+        characters+=text.length;
+        if(characters>1000000)throw limit();
+        const x=number(10),y=number(20),h=number(40,1);
+        const angle=type==='MTEXT'&&f.has(11)?Math.atan2(number(21,0),number(11)):number(50,0)*Math.PI/180;
+        const c=Math.cos(angle),s=Math.sin(angle);
+        const origin=base(),along=pos(x+h*c,y+h*s),up=pos(x-h*s,y+h*c);
+        const height=Math.hypot(up.x-origin.x,up.y-origin.y);
+        const rotation=Math.atan2(along.y-origin.y,along.x-origin.x);
+        for(const [i,line] of text.split('\n').entries()){
+          if(labels.length>=30000)throw limit();
+          if(line.trim())labels.push({...pos(x+i*h*s*1.2,y-i*h*c*1.2),layer,height,rotation,text:line.trim()});
+        }
+      }else if(!['SEQEND','ATTDEF','POINT'].includes(type))skip();
+    }
+  }
+  visit(entities,(x,y)=>{
+    if(!finite(x)||!finite(y))throw invalid();
+    return {x,y};
+  },'0',0);
+  if(!paths.length&&!labels.length)throw Error('No visible model-space lines or labels were found. Explode blocks and export an ASCII DXF or PDF.');
+  return {paths,labels,omitted,unusable};
+}
+
+// An extent box is not proof of a footprint. Require the named linework to
+// cover all four straight sides, with no gaps, extra edges or diagonals.
+function rectangle(edges,near){
+  if(edges.length<4)return;
+  let left=Infinity,right=-Infinity,bottom=Infinity,top=-Infinity;
+  for(const e of edges)for(const p of e){
+    left=Math.min(left,p.x);right=Math.max(right,p.x);
+    bottom=Math.min(bottom,p.y);top=Math.max(top,p.y);
+  }
+  if(near(left,right)||near(bottom,top))return;
+  const sides=[[],[],[],[]];
+  for(const [a,b] of edges){
+    if(near(a.x,b.x)&&near(a.y,b.y))continue;
+    let index=-1;
+    if(near(a.y,b.y))index=near(a.y,bottom)?0:near(a.y,top)?1:-1;
+    else if(near(a.x,b.x))index=near(a.x,left)?2:near(a.x,right)?3:-1;
+    if(index<0)return;
+    const key=index<2?'x':'y';
+    sides[index].push([Math.min(a[key],b[key]),Math.max(a[key],b[key])]);
+  }
+  for(const [i,runs] of sides.entries()){
+    let end=i<2?left:bottom;
+    for(const [a,b] of runs.sort((p,q)=>p[0]-q[0])){
+      if(a>end&&!near(a,end))return;
+      end=Math.max(end,b);
+    }
+    if(!near(end,i<2?right:top))return;
+  }
+  return {left,right,bottom,top};
+}
+
+function measure({paths,omitted,unusable},unit){
+  const values={},sources={},notes=[];
+  const result={values,sources,notes};
+  if(omitted.size)notes.push('The DXF preview omits '+Array.from(omitted).slice(0,6).join(', ')+'. Check the original or export a flattened PDF.');
+  if(!unit){notes.push('DXF drawing units are missing or unsupported. Check dimensions or export with INSUNITS set.');return result;}
+  const [name,scale]=unit;
+  const feet=length=>+(length*scale).toFixed(8);
+  const near=(a,b)=>Math.abs(a-b)*scale<1e-5;
+  const edges={wall:[],roof:[],ridge:[],hip:[],valley:[]};
+  for(const path of paths){
+    const type=role(path.layer);
+    if(type)for(let i=1;i<path.length;i++)edges[type].push([path[i-1],path[i]]);
+  }
+  const wall=!unusable.has('wall')&&rectangle(edges.wall,near);
+  if(!wall){
+    if(edges.wall.length)notes.push('The DXF exterior does not form one axis-aligned rectangle. Check each building section.');
+    return result;
+  }
+  const width=feet(wall.right-wall.left),depth=feet(wall.top-wall.bottom);
+  if(width<4||depth<4||width>500||depth>500){notes.push('Check DXF units and the exterior dimensions against the project limits.');return result;}
+  values.width=width;values.depth=depth;
+  sources.width=sources.depth='DXF wall outline in '+name+' · '+width+' × '+depth+' ft. Check that model X runs east and Y runs north.';
+  const roof=rectangle(edges.roof,near);
+  if(unusable.has('roof')||edges.roof.length&&!roof)return result;
+  if(roof){
+    const offset=wall.left-roof.left;
+    if(offset<0||feet(offset)>20||![roof.right-wall.right,wall.bottom-roof.bottom,roof.top-wall.top].every(v=>near(v,offset))){
+      notes.push('The DXF roof does not have one uniform overhang. Check all four edges.');
+      return result;
+    }
+    values.overhang=feet(offset);
+    sources.overhang='DXF roof and wall outlines · '+values.overhang+' ft on all four sides.';
+  }
+  if(edges.valley.length||['valley','hip','ridge'].some(k=>unusable.has(k)))return result;
+  const {left:l,right:r,bottom:b,top:t}=roof||wall;
+  const x=(l+r)/2,y=(b+t)/2,length=r-l,depthPlan=t-b;
+  const same=(p,q)=>near(p.x,q.x)&&near(p.y,q.y);
+  const links=([a,b],p,q)=>same(a,p)&&same(b,q)||same(a,q)&&same(b,p);
+  if(!edges.hip.length&&edges.ridge.length===1){
+    const ridge=edges.ridge[0];
+    if(links(ridge,{x:l,y},{x:r,y}))values.ridge='EW';
+    if(links(ridge,{x,y:b},{x,y:t}))values.ridge='NS';
+    if(values.ridge){
+      values.roofType='gable';
+      sources.roofType=sources.ridge='DXF ridge spans the center of the '+(roof?'roof':'wall')+' outline · '+values.ridge+'.';
+    }
+  }else if(edges.hip.length===4){
+    const halfRun=Math.min(length,depthPlan)/2, square=near(length,depthPlan);
+    const p={x:l+halfRun,y:b+halfRun},q={x:r-halfRun,y:t-halfRun};
+    if(square?edges.ridge.length:edges.ridge.length!==1||!links(edges.ridge[0],p,q))return result;
+    const corners=[{x:l,y:b},{x:r,y:b},{x:l,y:t},{x:r,y:t}];
+    for(const corner of corners){
+      const end=(length>depthPlan?corner.x===l:corner.y===b)?p:q;
+      if(!edges.hip.some(e=>links(e,corner,end)))return result;
+    }
+    values.roofType='hip';
+    sources.roofType='DXF hips join all four corners to the '+(square?'peak.':'ridge.');
+    if(!square){values.ridge=length>depthPlan?'EW':'NS';sources.ridge=sources.roofType;}
+  }
+  return result;
+}
+
+function readPlanDxf(bytes){
+  if(!(bytes instanceof Uint8Array)||!bytes.length)throw invalid();
+  if(bytes.length>32*1024*1024)throw limit();
+  if(bytes.includes(0))throw Error('Binary DXF cannot be read. Export an ASCII DXF or PDF.');
+  let src;
+  try{src=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}
+  catch{src=new TextDecoder('windows-1252').decode(bytes);}
+  const model=parse(src.replace(/\r\n?/g,'\n').trim());
+  const drawing=collect(model);
+  const dxf=measure(drawing,model.unit);
+  dxf.pointCount=drawing.paths.reduce((sum,path)=>sum+path.length,0);
+  let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity;
+  const include=({x,y})=>{
+    minX=Math.min(minX,x);minY=Math.min(minY,y);
+    maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);
+  };
+  for(const path of drawing.paths)for(const p of path)include(p);
+  for(const label of drawing.labels){
+    const {x,y,text,height:h,rotation}=label;
+    const c=Math.cos(rotation),s=Math.sin(rotation),w=text.length*.6*h;
+    include(label);
+    include({x:x+w*c,y:y+w*s});
+    include({x:x-h*s,y:y+h*c});
+    include({x:x+w*c-h*s,y:y+w*s+h*c});
+  }
+  const factor=1440/Math.max(maxX-minX,maxY-minY);
+  if(!Number.isFinite(factor)||factor>1e12)throw invalid();
+  // Match the range of scales supported by the vector elevation reader.
+  const pointsPerFoot=model.unit?factor/model.unit[1]:0;
+  dxf.scale=pointsPerFoot>=1&&pointsPerFoot<=144?pointsPerFoot:null;
+  const width=(maxX-minX)*factor+60,height=(maxY-minY)*factor+60;
+  const map=({x,y})=>({x:30+(x-minX)*factor,y:30+(maxY-y)*factor});
+  let paths=drawing.paths.map(path=>Object.assign(path.map(map),{layer:path.layer}));
+  const lines=drawing.labels.map(label=>{
+    const {x,y}=map(label),{rotation,text,layer}=label;
+    const height=label.height*factor;
+    // A printing instruction in model space cannot calibrate this preview.
+    const paperScale=/^(?:SCALE\b|[\d .\/]+"[\s]*=)/i.test(text.replace(/[″“”]/g,'"'));
+    return {x,y,text,height,layer,rotation:-rotation,right:x+height*.6*text.length,
+      axis:paperScale?'':Math.abs(Math.sin(rotation))<.12?'x':Math.abs(Math.cos(rotation))<.12?'y':''};
+  }).sort((a,b)=>a.y-b.y||a.x-b.x);
+  function check(number){
+    if(number!==1||!paths)throw Error('Reopen the DXF to view this sheet.');
+  }
+  async function renderPage(number,canvas,{maxSide=2200}={}){
+    check(number);
+    const scale=Math.min(4096,Math.max(1,Number(maxSide)||2200))/Math.max(width,height);
+    canvas.width=Math.ceil(width*scale);canvas.height=Math.ceil(height*scale);
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.scale(scale,scale);
+    ctx.lineWidth=1.1;ctx.strokeStyle='#132c3c';ctx.fillStyle='#132c3c';
+    for(const path of paths){
+      ctx.beginPath();ctx.moveTo(path[0].x,path[0].y);
+      for(let i=1;i<path.length;i++)ctx.lineTo(path[i].x,path[i].y);
+      ctx.stroke();
+    }
+    for(const line of lines){
+      ctx.save();ctx.translate(line.x,line.y);ctx.rotate(line.rotation);
+      ctx.font=Math.max(.1,line.height)+'px sans-serif';ctx.fillText(line.text,0,0);
+      ctx.restore();
+    }
+    return {scale,width:canvas.width,height:canvas.height};
+  }
+  return {pages:[{number:1,width,height,lines,annotations:[],dxf}],renderPage,
+    async paths(number){check(number);return paths;},
+    async modelAttachment(){return null;},destroy(){paths=null;}};
+}
+
+
+return {readPlanDxf};
+};
+factories["plan-tiff"]=function(){
+// Browser-local, lazy decoder for classic TIFF strips. Only read tags needed to
+// render sheets. Never follow metadata links, file names or external resources.
+const maxBytes = 64 * 1024 * 1024;
+const invalid = () => { throw new Error('Damaged or incomplete TIFF. Re-export the sheets to PDF or PNG.'); };
+const unsupported = feature => { throw new Error('Unsupported TIFF ' + feature + '. Export a strip-based TIFF, PDF or PNG.'); };
+
+function openTiff(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length < 8) invalid();
+  if (bytes.length > maxBytes) throw new Error('TIFF exceeds 64 MiB. Split it into smaller files.');
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  const little = view.getUint16(0) === 0x4949;
+  if (!little && view.getUint16(0) !== 0x4d4d) invalid();
+  const u16 = off => view.getUint16(off, little);
+  const u32 = off => view.getUint32(off, little);
+  if (u16(2) === 43) unsupported('format (BigTIFF)');
+  if (u16(2) !== 42) invalid();
+  const check = (off, count) => {
+    if (off < 8 || off + count > bytes.length) invalid();
+  };
+  const seen = new Set(), pages = [];
+  let off = u32(4), pixels = 0, compressed = 0;
+  while (off) {
+    if (seen.has(off)) invalid();
+    seen.add(off);
+    if (seen.size > 64) throw new Error('Too many TIFF directories. Split the document.');
+    check(off, 2);
+    const fields = new Map(), count = u16(off);
+    if (!count || count > 1024) invalid();
+    check(off + 2, 12 * count + 4);
+    for (let i = 0, p = off + 2; i < count; i++, p += 12) {
+      const tag = u16(p);
+      if (fields.has(tag)) invalid();
+      fields.set(tag, p);
+    }
+    off = u32(off + 2 + 12 * count);
+    function values(tag, maxCount) {
+      const p = fields.get(tag);
+      if (!p) invalid();
+      const size = [0, 1, 0, 2, 4][u16(p + 2)], n = u32(p + 4);
+      if (!size || !n || n > maxCount) invalid();
+      const start = size * n <= 4 ? p + 8 : u32(p + 8);
+      check(start, size * n);
+      const read = size === 1 ? i => bytes[i] : size === 2 ? u16 : u32;
+      return Array.from({length:n}, (_, i) => read(start + i * size));
+    }
+    function value(tag, fallback) {
+      return !fields.has(tag) && fallback !== undefined ? fallback : values(tag, 1)[0];
+    }
+    if ((value(254, 0) & 5) || value(255, 1) === 2) continue; // thumbnail or mask
+    if (fields.has(324)) unsupported('tiles');
+    const w = value(256), h = value(257);
+    if (!w || !h) invalid();
+    if (w > 16384 || h > 16384 || w * h > 40000000)
+      throw new Error('TIFF page exceeds 40 megapixels or 16,384 pixels per side. Reduce its resolution.');
+    pixels += w * h;
+    if (pages.length >= 32 || pixels > 200000000)
+      throw new Error('TIFF exceeds 32 sheets or 200 megapixels. Split the document.');
+    const samples = value(277, 1), photo = value(262);
+    const depths = fields.has(258) ? values(258, 4) : [1], bits = depths[0];
+    const orientation = value(274, 1), order = value(266, 1), predictor = value(317, 1);
+    const compression = value(259, 1), fax = compression >= 2 && compression <= 4;
+    const faxOptions = compression === 3 ? value(292, 0) : compression === 4 ? value(293, 0) : 0;
+    if (![1,2,3,4,5,8,32946,32773].includes(compression)) unsupported('compression ' + compression);
+    if (orientation < 1 || orientation > 8 || ![1,2].includes(order)) invalid();
+    if (value(284, 1) !== 1) unsupported('separate color planes');
+    if (fields.has(339) && values(339, 4).some(type => type !== 1)) unsupported('sample type');
+    if (![1,2,4,8,16].includes(bits) || depths.some(d => d !== bits) ||
+        (depths.length !== 1 && depths.length !== samples)) unsupported('bit depth');
+    if (photo > 3 || (photo === 3 && (bits > 8 || samples !== 1)) ||
+        (photo === 2 && (bits < 8 || ![3,4].includes(samples))) ||
+        (photo < 2 && samples !== 1 && !(bits >= 8 && samples === 2))) unsupported('color format');
+    if (fax && (bits !== 1 || samples !== 1 || photo > 1 || (faxOptions & ~(compression === 3 ? 5 : 0))))
+      unsupported('fax options');
+    if (order === 2 && !fax && compression !== 1) unsupported('reversed compressed bytes');
+    if (predictor !== 1 && !(predictor === 2 && bits >= 8)) unsupported('predictor');
+    const alpha = samples === 4 || samples === 2 ? value(338, 0) : 0;
+    if (alpha > 2) unsupported('extra samples');
+    const palette = photo === 3 ? values(320, 3 << bits) : null;
+    if (palette && palette.length !== (3 << bits)) invalid();
+    const rows = value(278, h);
+    if (!rows) invalid();
+    const strips = Math.ceil(h / rows), offsets = values(273, strips), lengths = values(279, strips);
+    if (offsets.length !== strips || lengths.length !== strips) invalid();
+    const stride = Math.ceil(w * bits * samples / 8);
+    for (let i = 0; i < strips; i++) {
+      check(offsets[i], lengths[i]);
+      const decoded = Math.min(rows, h - i * rows) * stride;
+      if (!lengths[i] || (compression === 1 && lengths[i] !== decoded)) invalid();
+      compressed += lengths[i];
+      if (compressed > maxBytes || decoded > maxBytes)
+        throw new Error('TIFF data exceeds 64 MiB per strip or file. Reduce its resolution.');
+    }
+    const width = orientation >= 5 ? h : w, height = orientation >= 5 ? w : h;
+    const dx = [0, 1, -1, -1, 1, h, h, -h, -h][orientation];
+    const dy = [0, w, w, -w, -w, 1, -1, -1, 1][orientation];
+    const origin = (dx < 0 ? -(w - 1) * dx : 0) + (dy < 0 ? -(h - 1) * dy : 0);
+    async function decode() {
+      const data = new Uint8ClampedArray(width * height * 4);
+      for (let i = 0; i < strips; i++) {
+        const first = i * rows, lines = Math.min(rows, h - first);
+        let src = bytes.subarray(offsets[i], offsets[i] + lengths[i]);
+        if (order === 2) src = src.map(reverseByte);
+        const raw = fax ? decodeFax(src, w, lines, stride, compression, faxOptions)
+                        : await unpackStrip(src, stride * lines, compression);
+        if (predictor === 2) restoreDifferences(raw, stride, samples, bits, little);
+        const size = bits === 16 ? 2 : 1, mask = (1 << bits) - 1;
+        for (let row = 0; row < lines; row++) {
+          const base = origin + (first + row) * dy;
+          for (let x = 0; x < w; x++) {
+            const k = 4 * (base + x * dx);
+            const p = row * stride + ((x * bits * samples) >> 3) + (bits === 16 && little ? 1 : 0);
+            const v = bits < 8 ? (raw[p] >> (8 - bits - (x * bits & 7))) & mask : raw[p];
+            if (photo === 3) {
+              for (let c = 0; c < 3; c++) data[k+c] = palette[v + (c << bits)] >>> 8;
+            } else if (photo === 2) {
+              data[k] = v;
+              data[k+1] = raw[p+size];
+              data[k+2] = raw[p+2*size];
+            } else {
+              const gray = bits < 8 ? v * 255 / mask : v;
+              data[k] = data[k+1] = data[k+2] = photo ? gray : 255 - gray;
+            }
+            const a = alpha ? raw[p + (samples-1) * size] : 255;
+            data[k+3] = a;
+            if (alpha === 1 && a > 0 && a < 255)
+              for (let c = 0; c < 3; c++) data[k+c] *= 255 / a;
+          }
+        }
+      }
+      return {width,height,data};
+    }
+    pages.push({width,height,decode});
+  }
+  if (!pages.length) invalid();
+  return pages;
+}
+
+function reverseByte(n) {
+  n = ((n & 85) << 1) | ((n >> 1) & 85);
+  n = ((n & 51) << 2) | ((n >> 2) & 51);
+  return (n << 4) | (n >> 4);
+}
+
+function restoreDifferences(raw, stride, samples, bits, little) {
+  const view = new DataView(raw.buffer, raw.byteOffset, raw.length);
+  const step = bits / 8, gap = samples * step;
+  for (let row = 0; row < raw.length; row += stride) {
+    for (let i = row + gap; i < row + stride; i += step) {
+      if (step === 1) raw[i] += raw[i-gap];
+      else view.setUint16(i, view.getUint16(i,little) + view.getUint16(i-gap,little), little);
+    }
+  }
+}
+
+async function unpackStrip(src, size, compression) {
+  if (compression === 1) return new Uint8Array(src);
+  const out = new Uint8Array(size);
+  let pos = 0;
+  if (compression === 32773) { // PackBits
+    for (let i = 0; i < src.length;) {
+      const code = src[i++];
+      if (code === 128) continue;
+      const n = code < 128 ? code + 1 : 257 - code;
+      if (pos + n > size || i + (code < 128 ? n : 1) > src.length) invalid();
+      if (code < 128) {
+        out.set(src.subarray(i,i+n), pos);
+        i += n;
+      } else out.fill(src[i++], pos, pos+n);
+      pos += n;
+    }
+  } else if (compression === 5) {
+    pos = decodeLzw(src, out);
+  } else {
+    if (typeof DecompressionStream === 'undefined') unsupported('Deflate in this browser');
+    const reader = new Blob([src]).stream().pipeThrough(new DecompressionStream('deflate')).getReader();
+    try {
+      while (true) {
+        const {value,done} = await reader.read();
+        if (done) break;
+        if (pos + value.length > size) invalid();
+        out.set(value, pos);
+        pos += value.length;
+      }
+    } catch {
+      await reader.cancel().catch(() => {});
+      invalid();
+    }
+  }
+  if (pos !== size) invalid();
+  return out;
+}
+
+// TIFF uses MSB-first codes and increases the dictionary width one code early.
+// Prefix links always point backwards. Both storage and output are bounded.
+function decodeLzw(src, out) {
+  const prefix = new Uint16Array(4096), suffix = new Uint8Array(4096), stack = new Uint8Array(4096);
+  let bit = 0, width = 9, next = 258, prev = -1, first = 0, pos = 0;
+  while (bit + width <= src.length * 8) {
+    const i = bit >> 3;
+    const window = (src[i] << 16) | (src[i+1] << 8) | src[i+2];
+    const code = (window >>> (24 - width - (bit & 7))) & ((1 << width) - 1);
+    bit += width;
+    if (code === 257) return pos;
+    if (code === 256) { width = 9; next = 258; prev = -1; continue; }
+    if (code > next || (prev === -1 && code >= 256)) invalid();
+    let current = code, n = 0;
+    if (code === next) { stack[n++] = first; current = prev; }
+    while (current > 255) {
+      stack[n++] = suffix[current];
+      current = prefix[current];
+    }
+    first = current;
+    if (pos + n >= out.length) invalid();
+    out[pos++] = first;
+    while (n > 0) out[pos++] = stack[--n];
+    if (prev !== -1 && next < 4096) {
+      prefix[next] = prev;
+      suffix[next++] = first;
+      if (width < 12 && next === (1 << width) - 1) width++;
+    }
+    prev = code;
+  }
+  invalid();
+}
+
+// ITU-T T.4, tables 3a/3b and 5. A leading 1 distinguishes codes with
+// different lengths. Each color has runs 0..63 then multiples of 64.
+function faxTable(codes) {
+  const table = new Int16Array(1 << 14).fill(-1);
+  const shared = '00000001000 00000001100 00000001101 000000010010 000000010011 000000010100 ' +
+    '000000010101 000000010110 000000010111 000000011100 000000011101 000000011110 000000011111';
+  (codes + ' ' + shared).split(' ').forEach((bits, i) => {
+    table[parseInt('1' + bits, 2)] = i < 64 ? i : (i - 63) * 64;
+  });
+  return table;
+}
+const white = faxTable(
+  '00110101 000111 0111 1000 1011 1100 1110 1111 ' +
+  '10011 10100 00111 01000 001000 000011 110100 110101 ' +
+  '101010 101011 0100111 0001100 0001000 0010111 0000011 0000100 ' +
+  '0101000 0101011 0010011 0100100 0011000 00000010 00000011 00011010 ' +
+  '00011011 00010010 00010011 00010100 00010101 00010110 00010111 00101000 ' +
+  '00101001 00101010 00101011 00101100 00101101 00000100 00000101 00001010 ' +
+  '00001011 01010010 01010011 01010100 01010101 00100100 00100101 01011000 ' +
+  '01011001 01011010 01011011 01001010 01001011 00110010 00110011 00110100 ' +
+  '11011 10010 010111 0110111 00110110 00110111 01100100 01100101 ' +
+  '01101000 01100111 011001100 011001101 011010010 011010011 011010100 011010101 ' +
+  '011010110 011010111 011011000 011011001 011011010 011011011 010011000 010011001 ' +
+  '010011010 011000 010011011');
+const black = faxTable(
+  '0000110111 010 11 10 011 0011 0010 00011 ' +
+  '000101 000100 0000100 0000101 0000111 00000100 00000111 000011000 ' +
+  '0000010111 0000011000 0000001000 00001100111 00001101000 00001101100 00000110111 00000101000 ' +
+  '00000010111 00000011000 000011001010 000011001011 000011001100 000011001101 000001101000 000001101001 ' +
+  '000001101010 000001101011 000011010010 000011010011 000011010100 000011010101 000011010110 000011010111 ' +
+  '000001101100 000001101101 000011011010 000011011011 000001010100 000001010101 000001010110 000001010111 ' +
+  '000001100100 000001100101 000001010010 000001010011 000000100100 000000110111 000000111000 000000100111 ' +
+  '000000101000 000001011000 000001011001 000000101011 000000101100 000001011010 000001100110 000001100111 ' +
+  '0000001111 000011001000 000011001001 000001011011 000000110011 000000110100 000000110101 0000001101100 ' +
+  '0000001101101 0000001001010 0000001001011 0000001001100 0000001001101 0000001110010 0000001110011 0000001110100 ' +
+  '0000001110101 0000001110110 0000001110111 0000001010010 0000001010011 0000001010100 0000001010101 0000001011010 ' +
+  '0000001011011 0000001100100 0000001100101');
+
+function decodeFax(src, width, rows, stride, kind, options) {
+  const out = new Uint8Array(rows * stride);
+  let bit = 0, reference = new Uint16Array(width + 2), line = new Uint16Array(width + 2);
+  let count = 0, x, color, changes, offset;
+  function read() {
+    if (bit >= src.length * 8) invalid();
+    return (src[bit >> 3] >>> (7 - (bit++ & 7))) & 1;
+  }
+  function paint(end, flip) {
+    if (end < x || end > width || (end === x && x < width && (x || color || !flip))) invalid();
+    if (color) for (let p = x; p < end; p++) out[offset + (p >> 3)] |= 128 >> (p & 7);
+    x = end;
+    if (flip) {
+      if (x < width) line[changes++] = x;
+      color ^= 1;
+    }
+  }
+  function run() {
+    const table = color ? black : white;
+    let n = 0, value;
+    do {
+      let code = 1;
+      do {
+        if (code >= 8192) invalid();
+        code = code * 2 + read();
+        value = table[code];
+      } while (value < 0);
+      n += value;
+      if (n > width - x) invalid();
+    } while (value >= 64);
+    paint(x + n, true);
+  }
+  for (let row = 0; row < rows; row++) {
+    x = color = changes = 0;
+    offset = row * stride;
+    let twoD = kind === 4, ref = 0;
+    if (kind === 3) {
+      let zeros = 0;
+      while (!read()) if (++zeros > 64) invalid();
+      if (zeros < 11) invalid();
+      twoD = !!(options & 1) && !read();
+    }
+    while (x < width) {
+      if (!twoD) { run(); continue; }
+      // Find the next transition in the row above going into the opposite color.
+      while (ref < count && (x || changes) && reference[ref] <= x) ref++;
+      const j = ref + ((ref & 1) ^ color);
+      const b1 = j < count ? reference[j] : width;
+      let zeros = 0;
+      while (!read()) if (++zeros > 5) invalid();
+      if (zeros === 2) { run(); run(); } // horizontal
+      else if (zeros === 3) paint(j+1 < count ? reference[j+1] : width, false); // pass
+      else {
+        const delta = zeros === 0 ? 0 : (zeros === 1 ? 1 : zeros-2) * (read() ? 1 : -1);
+        paint(b1 + delta, true);
+      }
+    }
+    if (kind === 2) bit = (bit + 7) & ~7;
+    [reference,line] = [line,reference];
+    count = changes;
+  }
+  return out;
+}
+
+return {openTiff};
+};
+factories["plan-archive"]=function(){
+// All entries stay in memory. The caller identifies drawings by their actual bytes.
+const limit = 64 * 1024 * 1024;
+const tooLarge = 'Split the plans into smaller sets. Each import can contain up to 32 files and 64 MB after decompression.';
+const invalidZip = 'The ZIP directory or file data is damaged. Make a new ZIP from the original plans.';
+const unsupportedZip = 'Repack the drawings as a standard single-volume ZIP using Store or Deflate.';
+const crcTable = Uint32Array.from({length: 256}, (_, n) => {
+  for (let i = 0; i < 8; i++) n = (n >>> 1) ^ ((n & 1) ? 0xedb88320 : 0);
+  return n;
+});
+
+function checksum(bytes) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) crc = crcTable[(crc ^ bytes[i]) & 255] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+async function inflate(bytes, format, budget, signal) {
+  let decoder;
+  try {
+    decoder = new DecompressionStream(format);
+  } catch {
+    throw Error('This browser cannot unpack that compression type. Extract the drawings and open them directly.');
+  }
+  // Bound both the compressed data fed per pull and the actual decompressed output.
+  let offset = 0;
+  const input = new ReadableStream({
+    pull(controller) {
+      if (offset >= bytes.length) return controller.close();
+      const chunk = bytes.subarray(offset, offset + 8192);
+      offset += chunk.length;
+      controller.enqueue(chunk);
+    }
+  });
+  const reader = input.pipeThrough(decoder, {signal}).getReader();
+  const parts = [];
+  let total = 0;
+  try {
+    while (true) {
+      signal?.throwIfAborted();
+      const {done, value} = await reader.read();
+      if (done) break;
+      total += value.length;
+      if (total > budget) throw Error(tooLarge);
+      parts.push(value);
+    }
+  } catch (error) {
+    await reader.cancel().catch(() => {});
+    signal?.throwIfAborted();
+    if (error.message === tooLarge) throw error;
+    throw Error('Could not decompress the plans. Check the archive for damage or open the extracted drawings.');
+  } finally {
+    reader.releaseLock();
+  }
+  const result = new Uint8Array(total);
+  let pos = 0;
+  for (const part of parts) {
+    result.set(part, pos);
+    pos += part.length;
+  }
+  return result;
+}
+
+function zipName(bytes, utf8) {
+  let raw;
+  try {
+    raw = new TextDecoder(utf8 ? 'utf-8' : 'windows-1252', {fatal: true}).decode(bytes).replaceAll('\\', '/');
+  } catch {
+    throw Error(invalidZip);
+  }
+  if (/^\/|[:\x00-\x1f\x7f]|(?:^|\/)\.\.[ .]*(?:\/|$)/.test(raw))
+    throw Error('The ZIP has an unsafe file path. Create a ZIP using only the drawing files.');
+  const path = raw.split('/').filter(part => part && part !== '.').join('/');
+  const directory = raw.endsWith('/');
+  if (!directory && !path) throw Error(invalidZip);
+  return {path, directory};
+}
+
+function zipEntries(bytes, budget, fileLimit) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  const u16 = at => view.getUint16(at, true);
+  const u32 = at => view.getUint32(at, true);
+  // Find an end record whose declared comment consumes the remaining bytes.
+  let end = bytes.length - 22;
+  const earliest = Math.max(0, end - 65535);
+  while (end >= earliest && (u32(end) !== 0x06054b50 || end + 22 + u16(end + 20) !== bytes.length)) end--;
+  if (end < earliest) throw Error(invalidZip);
+  const count = u16(end + 10), directory = u32(end + 16);
+  if (u32(end + 4) || u16(end + 8) !== count || count === 0xffff || directory === 0xffffffff)
+    throw Error(unsupportedZip);
+  if (count > 256) throw Error(tooLarge);
+  if (directory + u32(end + 12) !== end) throw Error(invalidZip);
+
+  const names = new Set(), entries = [];
+  let pos = directory, total = 0;
+  for (let i = 0; i < count; i++) {
+    if (pos + 46 > end || u32(pos) !== 0x02014b50) throw Error(invalidZip);
+    const flags = u16(pos + 8), method = u16(pos + 10), crc = u32(pos + 16);
+    const compressed = u32(pos + 20), size = u32(pos + 24), length = u16(pos + 28);
+    const local = u32(pos + 42);
+    if (flags & 0x2041 || method === 99) throw Error('Extract the password-protected ZIP first, then choose the drawings.');
+    if (flags & ~0x80e || (method !== 0 && method !== 8) || u16(pos + 34) || (u16(pos + 40) & 0xf000) === 0xa000)
+      throw Error(unsupportedZip);
+    if (!length || length > 4096 || pos + 46 + length > end) throw Error(invalidZip);
+    const name = bytes.subarray(pos + 46, pos + 46 + length);
+    const entry = zipName(name, flags & 0x800);
+    pos += 46 + length + u16(pos + 30) + u16(pos + 32);
+    if (pos > end || (entry.directory && size)) throw Error(invalidZip);
+    if (!entry.directory) {
+      if (names.has(entry.path)) throw Error('The ZIP repeats a file name. Give each drawing a unique path and try again.');
+      names.add(entry.path);
+      total += size;
+      if (names.size > fileLimit || total > budget) throw Error(tooLarge);
+    }
+
+    if (local + 30 > directory || u32(local) !== 0x04034b50 || u16(local + 6) !== flags ||
+        u16(local + 8) !== method || u16(local + 26) !== length) throw Error(invalidZip);
+    const start = local + 30 + length + u16(local + 28);
+    let finish = start + compressed;
+    if (finish > directory || (method === 0 && compressed !== size) ||
+        !name.every((byte, j) => bytes[local + 30 + j] === byte)) throw Error(invalidZip);
+    if (flags & 8) {
+      // A streaming ZIP writer places sizes and CRC in a trailing data descriptor.
+      if (finish + 12 > directory) throw Error(invalidZip);
+      if (u32(finish) === 0x08074b50 && u32(finish + 4) === crc) finish += 4;
+      if (finish + 12 > directory || u32(finish) !== crc || u32(finish + 4) !== compressed ||
+          u32(finish + 8) !== size) throw Error(invalidZip);
+      finish += 12;
+    } else if (u32(local + 14) !== crc || u32(local + 18) !== compressed || u32(local + 22) !== size) {
+      throw Error(invalidZip);
+    }
+    if (entries.some(e => local < e.finish && finish > e.local)) throw Error(invalidZip);
+    entries.push({...entry, local, finish, start, compressed, method, crc, size});
+  }
+  if (pos !== end) throw Error(invalidZip);
+  if (!names.size) throw Error('This ZIP is empty. Choose an archive containing drawings.');
+  return entries;
+}
+
+async function unpackPlans(file, kind, {signal, maxBytes = limit, maxFiles = 32} = {}) {
+  signal?.throwIfAborted();
+  if (!file.size || file.size > limit || !Number.isSafeInteger(maxBytes) || maxBytes < 1 ||
+      !Number.isSafeInteger(maxFiles) || maxFiles < 1) throw Error(tooLarge);
+  const budget = Math.min(maxBytes, limit);
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  signal?.throwIfAborted();
+  if (kind === 'gzip' || kind === 'zlib') {
+    const data = await inflate(bytes, kind === 'gzip' ? 'gzip' : 'deflate', budget, signal);
+    if (!data.length) throw Error('The compressed drawing is empty. Choose a different file.');
+    const name = file.name.replace(/^.*[\\/]/, '').replace(/\.(?:gz|gzip|zlib|zz)$/i, '') || 'drawing';
+    return [new File([data], name)];
+  }
+  if (kind !== 'zip') throw Error('Extract this archive first, then open its drawing files.');
+  const files = [];
+  for (const entry of zipEntries(bytes, budget, Math.min(maxFiles, 32))) {
+    signal?.throwIfAborted();
+    const packed = bytes.subarray(entry.start, entry.start + entry.compressed);
+    const data = entry.method === 8 ? await inflate(packed, 'deflate-raw', entry.size, signal) : packed;
+    if (data.length !== entry.size || checksum(data) !== entry.crc) throw Error(invalidZip);
+    if (!entry.directory) files.push(new File([data], entry.path));
+  }
+  return files;
+}
+
+return {unpackPlans};
+};
+factories["plan-set"]=function(){
+const {plannerFileKind}=use("file-import");
+const {readPlanPdf}=use("plan-reader");
+const {readPlanDxf}=use("plan-dxf");
+const {openTiff}=use("plan-tiff");
+const {unpackPlans}=use("plan-archive");
+
+const containers=new Set(['zip','gzip','zlib']);
+const budget=64*1024*1024;
+const kindOf=async file=>plannerFileKind(new Uint8Array(await file.slice(0,1024).arrayBuffer()),file.size,file.name,file.type);
+
+async function collectPlanFiles(input,{signal,onProgress}={}) {
+  const files=input.sheets||[input],plans=[];
+  if(files.length>32 || input.size>budget)throw Error('Choose up to 32 files totaling at most 64 MB.');
+  let left=budget,slots=32;
+  for(const file of files){
+    signal?.throwIfAborted();
+    const kind=await kindOf(file),packed=containers.has(kind);
+    if(packed)onProgress?.('Unpacking '+file.name+' in this browser…');
+    const items=packed?await unpackPlans(file,kind,{signal,maxBytes:left,maxFiles:slots}):[file];
+    for(const item of items){
+      signal?.throwIfAborted();
+      left-=item.size;
+      if(--slots<0 || left<0)throw Error('Select up to 32 drawing files totaling at most 64 MB after extraction.');
+      if(packed && /(^|\/)(?:__MACOSX\/|\._|\.DS_Store$|Thumbs\.db$)|\.(?:txt|md|json|csv|xlsx?|docx?)$/i.test(item.name))continue;
+      let format;
+      try{format=packed?await kindOf(item):kind;}
+      catch(e){throw Error(item.name+' · '+e.message);}
+      if(containers.has(format))throw Error('Extract nested archives before importing the drawing sheets.');
+      if(format==='project')throw Error('Open a saved project separately. For a new build, select just the original drawings.');
+      plans.push({file:item,kind:format});
+    }
+  }
+  if(!plans.length)throw Error('No drawing sheets found. Choose the original floor, roof or elevation plans.');
+  const order=new Intl.Collator('en',{numeric:true,sensitivity:'base'});
+  return plans.sort((a,b)=>order.compare(a.file.name,b.file.name));
+}
+
+async function imageSource(file,kind){
+  const blob=file.slice(0,file.size,'image/'+kind);
+  const url=URL.createObjectURL(blob);
+  try{
+    const img=new Image();
+    img.src=url;
+    await img.decode();
+    const width=img.naturalWidth,height=img.naturalHeight;
+    if(!width||!height||width*height>80000000)throw Error('Export a drawing below 80 megapixels.');
+    return {width,height,async decode(){return createImageBitmap(blob);}};
+  }catch(e){
+    throw Error(e.name==='EncodingError'?'The browser could not decode this image. Export it as PNG or JPEG.':e.message);
+  }finally{URL.revokeObjectURL(url);}
+}
+
+async function imageDoc(file,kind,signal){
+  const frames=kind==='tiff'?openTiff(new Uint8Array(await file.arrayBuffer())):[await imageSource(file,kind)];
+  // Raster pixels are not paper points. Never convert them to real lengths without calibration.
+  const pages=frames.map(({width,height},i)=>({number:i+1,width,height,lines:[],annotations:[],raster:true}));
+  async function renderPage(n,canvas,{maxSide=2200}={}){
+    signal?.throwIfAborted();
+    const frame=frames[n-1],scale=Math.min(1,Math.min(maxSide,5000)/Math.max(frame.width,frame.height));
+    const pixels=await frame.decode();
+    let bitmap;
+    try{
+      bitmap=kind==='tiff'?await createImageBitmap(new ImageData(pixels.data,pixels.width,pixels.height)):pixels;
+      signal?.throwIfAborted();
+      canvas.width=Math.max(1,Math.round(frame.width*scale));
+      canvas.height=Math.max(1,Math.round(frame.height*scale));
+      const ctx=canvas.getContext('2d');
+      ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(bitmap,0,0,canvas.width,canvas.height);
+      return {scale,width:canvas.width,height:canvas.height};
+    }finally{bitmap?.close();}
+  }
+  return {pages,renderPage,destroy(){}};
+}
+
+// One document for one building. Maintain original page indices for both rendering and vector lookup.
+async function readPlanSet(input,{signal,onProgress}={}){
+  const plans=await collectPlanFiles(input,{signal,onProgress});
+  const docs=[],pages=[],lookup=[];
+  const destroy=()=>Promise.allSettled(docs.splice(0).map(d=>Promise.resolve().then(()=>d.destroy?.())));
+  let characters=0,lines=0,points=0;
+  try{
+    for(const {file,kind} of plans){
+      signal?.throwIfAborted();
+      onProgress?.('Reading '+file.name+'…');
+      const doc=kind==='pdf'?await readPlanPdf(file,{signal,onProgress:(i,n)=>onProgress?.(file.name+' · Sheet '+i+' of '+n+'…')}):
+        kind==='dxf'?readPlanDxf(new Uint8Array(await file.arrayBuffer())):await imageDoc(file,kind,signal);
+      docs.push(doc);
+      signal?.throwIfAborted();
+      for(const page of doc.pages){
+        points+=page.dxf?.pointCount||0;
+        if(points>450000)throw Error('Too many CAD vertices. Choose fewer drawing sheets.');
+        lines+=page.lines.length;
+        for(const line of page.lines)characters+=line.text.length;
+        if(pages.length>=250 || lines>150000 || characters>3000000)throw Error('This set is too large. Choose only the relevant floor, roof and elevation sheets, up to 250 pages.');
+        lookup.push({doc,original:page.number});
+        pages.push({...page,number:pages.length+1,sourceFile:file.name,sourcePage:page.number});
+      }
+    }
+    async function paths(n){
+      signal?.throwIfAborted();
+      const {doc,original}=lookup[n-1];
+      return doc.paths?doc.paths(original):[];
+    }
+    async function renderPage(n,canvas,options){
+      signal?.throwIfAborted();
+      const {doc,original}=lookup[n-1];
+      return doc.renderPage(original,canvas,options);
+    }
+    return {pages,paths,renderPage,destroy};
+  }catch(error){await destroy();throw error;}
+}
+
+return {collectPlanFiles,readPlanSet};
+};
+factories["plan-ocr"]=function(){
+// Printed English labels on scanned sheets. The script, worker, WASM and language data
+// come from this site. Tesseract receives a canvas, never a URL or the user's file.
+let loader;
+const maxSheets = 16;
+const maxPixels = 6200000;
+const timeout = 'OCR time limit';
+
+function engine(base) {
+  if (!loader) loader = new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    const failed = () => {
+      clearTimeout(timer);
+      script.remove();
+      reject(Error('Scan reader unavailable'));
+    };
+    const timer = setTimeout(failed, 15000);
+    script.src = base + 'tesseract.min.js';
+    script.onerror = failed;
+    script.onload = () => {
+      clearTimeout(timer);
+      if (globalThis.Tesseract?.createWorker) resolve(globalThis.Tesseract);
+      else failed();
+    };
+    document.head.appendChild(script);
+  }).catch(error => { loader = null; throw error; });
+  return loader;
+}
+
+async function bounded(task, ms, signal) {
+  signal?.throwIfAborted();
+  let timer, abort;
+  const stop = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(Error(timeout)), ms);
+    abort = () => reject(signal.reason);
+    signal?.addEventListener('abort', abort, {once:true});
+  });
+  try { return await Promise.race([task, stop]); }
+  finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
+  }
+}
+
+function needsLabels(page) {
+  if (page.dxf || page.ocr || /\.dxf$/i.test(page.sourceFile || '')) return false;
+  if (page.raster) return true;
+  // A page number, title or stamp alone is not a usable PDF text layer.
+  const lines = page.lines.filter(line => /[a-z\d]/i.test(line.text));
+  return lines.length < 8 && lines.reduce((n, line) => n + line.text.length, 0) < 240;
+}
+
+function labels(tsv, page, canvas) {
+  if (typeof tsv !== 'string' || tsv.length > 1500000) throw Error('Too many OCR words');
+  const sx = page.width / canvas.width, sy = page.height / canvas.height;
+  const lines = [], retry = [];
+  let discarded = 0, row, words = [];
+  function flush() {
+    if (!words.length) return;
+    const text = words.map(w => w.text).join(' ');
+    const confidence = Math.round(words.reduce((sum, w) => sum + w.score, 0) / words.length);
+    // Keep or reject a whole line. Removing an uncertain digit can change the measurement.
+    const uncertain = words.some(w => w.score < (/\d/.test(w.text) ? 60 : 35));
+    if (confidence < 73 || uncertain || text.length > 512 || !/[a-z\d]/i.test(text)) {
+      discarded++;
+      if (uncertain && confidence >= 80 && words.length<=64 && retry.length<6 && text.length<=180 &&
+          /\b(window|door|building|eave|height|width|roof|pitch|sill|offset|overhang)\b/i.test(text)) {
+        retry.push({text, x:Math.min(...words.map(w=>w.x)), right:Math.max(...words.map(w=>w.right)),
+          top:Math.min(...words.map(w=>w.top)), bottom:Math.max(...words.map(w=>w.bottom))});
+      }
+    } else {
+      const x = Math.min(...words.map(w => w.x)) * sx;
+      const right = Math.max(...words.map(w => w.right)) * sx;
+      const y = Math.max(...words.map(w => w.bottom)) * sy;
+      const height = y - Math.min(...words.map(w => w.top)) * sy;
+      const duplicate = page.lines.some(line => Math.abs(line.y-y) < height && Math.abs(line.x-x) < height &&
+        line.text.toLowerCase().trim() === text.toLowerCase());
+      if (!duplicate) lines.push({text, x, right, y, height, axis:'x', ocr:true, confidence});
+    }
+    words = [];
+  }
+  // TSV level 5 contains individual words. Preserve Tesseract's block, paragraph and
+  // line boundaries so a measurement cannot be borrowed from an unrelated note.
+  for (const raw of tsv.split('\n')) {
+    if (!raw.startsWith('5\t')) continue;
+    const cols = raw.split('\t');
+    const id = cols.slice(1,5).join(':');
+    const [x, top, width, height, score] = cols.slice(6,11).map(Number);
+    const text = cols[11]?.trim();
+    if (!text) continue;
+    if (![x,top,width,height,score].every(Number.isFinite) || x < 0 || top < 0 || width <= 0 || height <= 0 ||
+        x+width > canvas.width || top+height > canvas.height || score > 100) throw Error('Invalid OCR location');
+    if (id !== row || (words.length && x - words.at(-1).right > 3 * height)) flush();
+    row = id;
+    words.push({text, x, top, right:x+width, bottom:top+height, score});
+  }
+  flush();
+  const confidence = lines.length ? Math.round(lines.reduce((sum, l) => sum + l.confidence, 0) / lines.length) : null;
+  return {lines, confidence, discarded, retry};
+}
+
+// Re-read uncertain digits at a normalized character height. Accept only a
+// high-confidence second reading in agreement with the complete first line.
+async function recheck(worker, canvas, page, result, deadline, signal) {
+  for(const row of result.retry) {
+    if(Date.now()>=deadline)break;
+    const h=row.bottom-row.top,w=row.right-row.x;
+    const factor=Math.min(3,34/h,2400/w);
+    if(h<6||w<10||factor*h<12)continue;
+    const crop=document.createElement('canvas');
+    try{
+      crop.width=Math.ceil(w*factor)+48;crop.height=Math.ceil(h*factor)+48;
+      const ctx=crop.getContext('2d');
+      ctx.fillStyle='#fff';ctx.fillRect(0,0,crop.width,crop.height);
+      ctx.drawImage(canvas,row.x,row.top,w,h,24,24,w*factor,h*factor);
+      const second=await bounded(worker.recognize(crop,{}, {text:false,tsv:true}),Math.min(4000,deadline-Date.now()),signal);
+      const checked=labels(second.data.tsv,{...page,width:crop.width,height:crop.height,lines:[]},crop);
+      if(checked.discarded||checked.lines.length!==1||checked.lines[0].text!==row.text)continue;
+      const sx=page.width/canvas.width,sy=page.height/canvas.height;
+      result.lines.push({...checked.lines[0],x:row.x*sx,right:row.right*sx,y:row.bottom*sy,height:h*sy});
+      result.discarded--;
+    }finally{crop.width=crop.height=0;}
+  }
+}
+
+async function readScanLabels(doc, {signal, onProgress} = {}) {
+  signal?.throwIfAborted();
+  const pages = doc.pages.map(p => ({...p, lines:p.lines.slice()}));
+  const targets = pages.filter(needsLabels);
+  if (!targets.length) return pages;
+  let left = 150000, chars = 3000000;
+  for (const p of pages) for (const line of p.lines) { left--; chars -= line.text.length; }
+  const pending = (p, status) => { p.ocr = {status, count:0, confidence:null, discarded:0}; };
+  targets.forEach((p, i) => pending(p, i < maxSheets ? 'unavailable' : 'limit'));
+  const selected = targets.slice(0, maxSheets);
+  const deadline = Date.now() + 90000;
+  let worker, creating;
+  try {
+    if (!/^https?:$/.test(globalThis.location?.protocol)) throw Error('Use the hosted planner for scan reading');
+    const parent = /\/(?:dist|share)\/(?:index\.html)?$/.test(location.pathname) ? '../' : './';
+    const base = new URL(parent + 'share/ocr/', location.href).href;
+    onProgress?.('Loading the local reader for printed labels…');
+    const api = await bounded(engine(base), 16000, signal);
+    signal?.throwIfAborted();
+    creating = api.createWorker('eng', 1, {
+      workerPath:base+'worker.min.js', corePath:base+'tesseract-core-lstm.wasm.js',
+      langPath:base, gzip:false, cacheMethod:'none', workerBlobURL:false, errorHandler() {}
+    });
+    worker = await bounded(creating, 20000, signal);
+    await bounded(worker.setParameters({tessedit_pageseg_mode:'11'}), 4000, signal);
+    for (const page of selected) {
+      signal?.throwIfAborted();
+      if (Date.now() >= deadline) throw Error(timeout);
+      onProgress?.('Reading printed labels on sheet '+page.number+' of '+pages.length+'…');
+      const canvas = document.createElement('canvas');
+      try {
+        const ratio = Math.max(page.width, page.height) / Math.min(page.width, page.height);
+        const maxSide = Math.min(3100, Math.floor(Math.sqrt(maxPixels * ratio)));
+        await bounded(doc.renderPage(page.number, canvas, {maxSide, markup:false}), Math.min(16000, deadline-Date.now()), signal);
+        if (canvas.width * canvas.height > maxPixels + 10000 || !canvas.width || !canvas.height) throw Error('Invalid scan size');
+        signal?.throwIfAborted();
+        const result = await bounded(worker.recognize(canvas, {}, {text:false, tsv:true}), Math.min(20000, deadline-Date.now()), signal);
+        const extracted=labels(result.data.tsv, page, canvas);
+        if(extracted.retry.length)await recheck(worker,canvas,page,extracted,deadline,signal);
+        const {lines, confidence, discarded} = extracted;
+        const length = lines.reduce((n, l) => n+l.text.length, 0);
+        if (lines.length > Math.min(1500,left) || length > Math.min(100000,chars)) {
+          pending(page, 'limit');
+          continue;
+        }
+        left -= lines.length;
+        chars -= length;
+        page.lines.push(...lines);
+        page.lines.sort((a,b) => a.y-b.y || a.x-b.x);
+        page.ocr = {status:lines.length ? 'read' : 'empty', count:lines.length, confidence, discarded};
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (error?.message === timeout) throw error;
+        pending(page, 'error');
+      } finally { canvas.width = canvas.height = 0; }
+    }
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (error?.message === timeout) for (const p of selected) {
+      if (p.ocr.status === 'unavailable') pending(p, 'timeout');
+    }
+    onProgress?.('Printed label reading stopped. Continuing with the original sheets…');
+  } finally {
+    if (worker) await Promise.resolve(worker.terminate()).catch(() => {});
+    else if (creating) creating.then(w => w.terminate()).catch(() => {});
+  }
+  return pages;
+}
+
+return {readScanLabels};
+};
+factories["plan-units"]=function(){
+// International foot, for printed metric dimensions and CAD model-space units.
+const MM_PER_FOOT=304.8;
+
+return {MM_PER_FOOT};
+};
 factories["auto-building"]=function(){
 // This path accepts only displayed sheets. No model attachments, project
 // identifiers, saved geometry, file hashes or network services are consulted.
@@ -4378,8 +5542,7 @@ function checkOpenings(shell,candidates,issues){
 async function analyzeBlueprint(doc,filename,{signal,onProgress}={}){
   function step(msg){signal?.throwIfAborted();onProgress?.(msg);}
   step('Reading dimensions and elevation labels…');
-  const first=doc.pages[0]?.lines||[];
-  if(isPlannerReport(first))
+  if(doc.pages.some(page=>isPlannerReport(page.lines||[])))
     throw Error('Select the original blueprint set. Use Open project or plans for a planner report.');
   // Multiple ratios can belong to different closed, arrow-marked roof faces.
   // Require supporting wall registration and elevation evidence before using them.
@@ -4473,13 +5636,14 @@ async function analyzeBlueprint(doc,filename,{signal,onProgress}={}){
     const materials=await readWallFinishes(doc,buildPlanProject(baseline,review,center),frames?.views,scan.frontSide);
     review.finishes=materials.finishes;
     const count=shell.faces.length;
-    const summary='Automatic draft · '+count+' roof plane'+(count===1?'':'s')+' · 4 walls · '+review.openings.length+' openings';
-    const geometry=v.width+' × '+v.depth+' ft · '+v.wallHeight+' ft low wall · '+v.roofType+' roof · '+v.pitch+'/12'+
+    const summary='Automatic draft · '+count+' roof plane'+(count===1?'':'s')+' · 4 walls · '+review.openings.length+' opening'+(review.openings.length===1?'':'s');
+    const display=value=>Number(value.toFixed(3));
+    const geometry=display(v.width)+' × '+display(v.depth)+' ft · '+display(v.wallHeight)+' ft low wall · '+v.roofType+' roof · '+display(v.pitch)+'/12'+
       (v.ridge?' · '+v.ridge+' ridge':v.downslope?' · drains '+v.downslope:'');
     const layout=review.shedLayout||review.roofLayout;
     const extensions=layout?.canopies.map(c=>c.name+' · '+(c.end-c.start)+' × '+c.projection+' ft · '+c.pitch+'/12 · '+c.eave+' ft eave · '+(c.posts?.length||0)+' posts')||[];
     review.notes=unique([summary,issues[0]||'Verify the measurements against the original sheets before ordering.',geometry,
-      ...materials.notes,...issues,layout&&'Main roof overhang · '+layout.overhang+' ft',...extensions,
+      ...materials.notes,...issues,layout&&'Main roof overhang · '+display(layout.overhang)+' ft',...extensions,
       'Draft defaults are 16-inch Versa-Span roofing and 16-inch Polar White Board and Batten siding. Confirm materials, gauge and coverage against the specifications.',
       ...Object.values(sources),...notes]).slice(0,60);
     buildPlanProject(baseline,review,center);
@@ -4757,6 +5921,7 @@ async function detectElevations(doc) {
 return {detectElevations};
 };
 factories["auto-envelope"]=function(){
+const {MM_PER_FOOT}=use("plan-units");
 const {gableReturns}=use("roof-network");
 const {linesOn,drawingScale}=use("cad-measurements");
 const {dimensionFeet}=use("plan-recognition");
@@ -4863,13 +6028,15 @@ async function readEnvelope(doc,known,front='South'){
   const floor=lines.some(t=>floorName.test(t.text)),roof=lines.some(t=>roofName.test(t.text));
   const elev=lines.some(t=>/ ELEVATION$/.test(t.text));
   if(!floor&&!roof&&!elev)continue;
-  const scale=drawingScale(lines);
+  const scale=page.dxf?page.dxf.scale:drawingScale(lines);
   if(!scale||lines.length>3500||views.length>=16)continue;
   views.push({page,scale,lines,floor,roof,elev});
  }
  for(const v of views.filter(t=>t.floor)){
   const {page,scale,lines}=v;
-  const dims=lines.filter(l=>/^\d{1,3}(?:\.\d+)?\s*'/.test(l.text)).map(l=>({...l,ft:dimensionFeet(l.text)}));
+  const mm=lines.some(l=>/^(?:ALL )?DIMENSIONS (?:ARE )?IN (?:MM|MILLIMET(?:ER|RE)S)\b/.test(l.text));
+  const dims=lines.filter(l=>/^\d{1,3}(?:\.\d+)?\s*'/.test(l.text)||/^\d+(?:\.\d+)?\s*(?:MM|CM|M)$/.test(l.text)||mm&&/^\d{3,6}$/.test(l.text))
+    .map(l=>({...l,ft:dimensionFeet(mm&&/^\d+$/.test(l.text)?l.text+' mm':l.text),metric:!l.text.includes("'")}));
   if(dims.length>650)continue;
   const seg=segmentsOf(await doc.paths(page.number),scale);
   const outlines=rectangles(seg,scale,page);
@@ -4880,10 +6047,17 @@ async function readEnvelope(doc,known,front='South'){
    if(known.width&&known.depth&&box.width<=known.width&&box.depth<=known.depth&&
       box.width*box.depth<.6*known.width*known.depth)return false;
    const mid=(box.l+box.r)/2,vert=(box.t+box.b)/2;
-   return dims.some(d=>d.axis==='x'&&d.ft===box.width&&near((d.x+d.right)/2,mid,2*d.height)&&
-     (d.y<box.t||d.y>box.b)&&Math.min(Math.abs(d.y-box.t),Math.abs(d.y-box.b))<12*scale)
-    &&dims.some(d=>d.axis==='y'&&d.ft===box.depth&&near(d.y-(d.right-d.x)/2,vert,2*d.height)&&
+   const matches=(d,value)=>d.ft!=null&&(d.metric?near(d.ft,value,.51/12):d.ft===value);
+   const horizontal=dims.filter(d=>d.axis==='x'&&matches(d,box.width)&&near((d.x+d.right)/2,mid,2*d.height)&&
+     (d.y<box.t||d.y>box.b)&&Math.min(Math.abs(d.y-box.t),Math.abs(d.y-box.b))<12*scale);
+   const vertical=dims.filter(d=>d.axis==='y'&&matches(d,box.depth)&&near(d.y-(d.right-d.x)/2,vert,2*d.height)&&
      (d.x<box.l||d.x>box.r)&&Math.min(Math.abs(d.x-box.l),Math.abs(d.x-box.r))<12*scale);
+   if(!horizontal.length||!vertical.length)return false;
+   if([horizontal,vertical].some(set=>set.some(d=>d.ft!==set[0].ft))){
+     notes.push('Sheet '+page.number+' has conflicting overall dimensions.');return false;
+   }
+   box.width=horizontal[0].ft;box.depth=vertical[0].ft;
+   return true;
   });
   if(fits.length>1)notes.push('Sheet '+page.number+' has separate dimensioned outlines. Check which building to use.');
   if(fits.length===1&&!outlines.some(b=>b.width*b.depth>3*fits[0].width*fits[0].depth))
@@ -4895,10 +6069,11 @@ async function readEnvelope(doc,known,front='South'){
  };
  const w=span('width'),d=span('depth');
  if(w&&d)for(const {page,scale,lines,roof,elev} of views){
+  const metric=lines.some(l=>/^SCALE\s*:?\s*1\s*:/.test(l.text));
   if(!roof&&!elev)continue;
   const seg=segmentsOf(await doc.paths(page.number),scale);
   if(roof){
-   const fits=rectangles(seg,scale,page).filter(b=>b.width>=w&&b.depth>=d&&near(b.width-w,b.depth-d,.12)&&b.width-w<=40);
+   const fits=rectangles(seg,scale,page).filter(b=>b.width>=w-(metric ? .043 : 0)&&b.depth>=d-(metric ? .043 : 0)&&near(b.width-w,b.depth-d,.12)&&b.width-w<=40);
    if(fits.length<=18){
     for(const b of fits){
      const shape=identifyRoof(b,seg,scale);
@@ -4906,7 +6081,9 @@ async function readEnvelope(doc,known,front='South'){
      if(shape.roofType==='gable')gables.push({box:b,scale,number:page.number,ridge:shape.ridge});
      const how='Roof outline and '+(shape.roofType==='hip'?'four hip lines.':'centered ridge.');
      for(const [k,value] of Object.entries(shape))offer(k,value,page,how);
-     offer('overhang',wholeInch((b.width-w)/2),page,'Scaled difference between eave outline and wall dimensions.');
+     const gap=metric?Math.max(0,((b.r-b.l+b.b-b.t)/scale-w-d)/4):(b.width-w)/2;
+     const projection=metric?(known.overhang!=null&&near(known.overhang,gap,.01)?known.overhang:Math.round(gap*MM_PER_FOOT)/MM_PER_FOOT):wholeInch(gap);
+     offer('overhang',projection,page,'Scaled difference between eave outline and wall dimensions.');
     }
    }
   }
@@ -5970,6 +7147,7 @@ const distinct = values => [...new Set(values)];
 const printed = n => Number(n.toFixed(4));
 
 function linesOn(page) {
+  if(page.raster)return []; // Pixel counts have no reliable paper scale.
   return page.lines.filter(l => typeof l.text==='string' && l.text.length<=128 &&
     [l.x,l.y,l.height].every(Number.isFinite) && l.height>0 && (l.axis==='x'||l.axis==='y'))
     .map(l => ({...l, text:l.text.trim().toUpperCase().replace(/[′’‘]/g,"'").replace(/[″“”]/g,'"')
@@ -5981,6 +7159,8 @@ function drawingScale(lines) {
   const scales=[];
   for(const l of lines) {
     const m=/^(?:SCALE\s*:?\s*)?(\d+(?:\.\d+)?)(?:\s*\/\s*(\d+))?\s*"\s*=\s*1\s*'(?:\s*-?\s*0\s*")?$/.exec(l.text);
+    const ratio=/^SCALE\s*:?\s*1\s*:\s*(\d+(?:\.\d+)?)$/.exec(l.text);
+    if(ratio)scales.push(864/Number(ratio[1]));
     if(m)scales.push(72*Number(m[1])/Number(m[2]||1));
   }
   const [scale,...other]=distinct(scales);
@@ -6720,6 +7900,15 @@ function streetViewURL(choice){
 return {wallTransform,rectifyWall,wallChoices,cameraForViewer,streetViewURL};
 };
 factories["file-import"]=function(){
+const planTypes = '.pdf,application/pdf,.dxf,.png,.jpg,.jpeg,.webp,.bmp,.gif,.avif,.tif,.tiff,.zip,.gz,.gzip,.zlib,.zz,image/png,image/jpeg,image/webp,image/tiff';
+
+function planSelection(files) {
+  const selected=Array.from(files);
+  return selected.length<2 ? selected[0] : {
+    sheets:selected, name:selected[0].name, size:selected.reduce((n,file)=>n+file.size,0)
+  };
+}
+
 // Read just the header to route local files without trusting the filename or MIME type.
 function plannerFileKind(header, size, name, mime) {
   if (!size || size > 64 * 1024 * 1024) throw Error('Choose a nonempty drawing up to 64 MB or a saved project up to 5 MB.');
@@ -6727,17 +7916,30 @@ function plannerFileKind(header, size, name, mime) {
   if (has(0, [137,80,78,71,13,10,26,10])) return 'png';
   if (has(0, [255,216,255])) return 'jpeg';
   if (has(0, [82,73,70,70]) && has(8, [87,69,66,80])) return 'webp';
+  if (has(0,[73,73,42,0]) || has(0,[77,77,0,42])) return 'tiff';
+  if (has(0,[66,77])) return 'bmp';
+  if (has(0,[71,73,70,56]) && [55,57].includes(header[4]) && header[5]===97) return 'gif';
+  if (has(4,[102,116,121,112]) && has(8,[97,118,105,102])) return 'avif';
+  if (has(0,[80,75,3,4]) || has(0,[80,75,5,6])) return 'zip';
+  if (has(0,[31,139,8])) return 'gzip';
+  if (has(0,[55,122,188,175,39,28]) || has(0,[82,97,114,33,26,7]))
+    throw Error('Extract the 7z or RAR file first, then select its plan sheets together or save them as a ZIP.');
+  if ((header[0]&15)===8 && header[0]<=120 && ((header[0]*256+header[1])%31===0)) return 'zlib';
   const text = String.fromCharCode(...header).replace(/^\xEF\xBB\xBF/, '').trimStart();
+  if (/^(?:999[ \t]*\r?\n[^\n]*\n\s*)*0\s+SECTION\b/i.test(text)) return 'dxf';
+  if (/^(?:AC10\d\d|AutoCAD Binary DXF)/.test(text) || /\.(?:dwg|rvt|dgn|ifc|dwf|skp)$/i.test(name))
+    throw Error('Export the floor, roof and elevation views as a dimensioned PDF or ASCII DXF.');
+  if (has(4,[102,116,121,112])) throw Error('Convert HEIC or unsupported image formats to JPEG or PNG first.');
   if (!text.startsWith('{') && (/^%PDF-\d+\.\d+/.test(text) ||
       ((/\.pdf$/i.test(name) || mime === 'application/pdf') && /%PDF-\d+\.\d+/.test(text)))) return 'pdf';
   if (text.startsWith('{') || /\.json$/i.test(name) || mime === 'application/json') {
     if (size > 5e6) throw Error('The saved project exceeds the 5 MB limit.');
     return 'project';
   }
-  throw Error('Choose a PDF, PNG, JPEG, WebP or saved roof project (.json).');
+  throw Error('Choose PDF, ASCII DXF, TIFF, PNG, JPEG, WebP, BMP, GIF, AVIF, ZIP, gzip, zlib or a saved roof project (.json).');
 }
 
-return {plannerFileKind};
+return {planTypes,planSelection,plannerFileKind};
 };
 factories["footprint-geometry"]=function(){
 const {area,project,unproject,validPolygon}=use("geometry");
@@ -10530,6 +11732,9 @@ return {detectElevationOpenings};
 };
 factories["plan-import-ui"]=function(){
 const {scanRoofSheets,scanDimensions,outlineFromCanvas}=use("scan-building");
+const {planTypes,planSelection}=use("file-import");
+const {readPlanSet}=use("plan-set");
+const {readScanLabels}=use("plan-ocr");
 const {readPlanPdf}=use("plan-reader");
 const {readReportModel}=use("report-import");
 const {lookupDrawingCopy}=use("reviewed-plans");
@@ -10578,14 +11783,18 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
   openButton.id='importBuildingPlan';
   anchor.after(openButton);
   const pdfPicker=el('input');
-  pdfPicker.type='file';pdfPicker.accept='.pdf,application/pdf';pdfPicker.hidden=true;
+  pdfPicker.type='file';pdfPicker.accept=planTypes;pdfPicker.multiple=true;pdfPicker.hidden=true;
   pdfPicker.addEventListener('change',()=>{
-    const selected=pdfPicker.files[0];pdfPicker.value='';
+    const selected=planSelection(pdfPicker.files);pdfPicker.value='';
     if(selected)void routeFile(selected,'build');
   });
-  const fromPlans=button('Build from PDF',()=>{if(canStart?.()!==false)pdfPicker.click();});
+  const fromPlans=button('Build from PDF or plans',()=>{if(canStart?.()!==false)pdfPicker.click();});
   fromPlans.id='buildFromPdf';
-  fromPlans.title='Read the sheets directly and start an editable project. Undo restores the previous project.';
+  const hint=el('small','PDF · DXF · images · ZIP');
+  hint.style.cssText='display:block;font-size:.72rem;font-weight:500;line-height:1.4';
+  fromPlans.append(hint);
+  fromPlans.style.display='block';
+  fromPlans.title='Select PDF, DXF, image or compressed sheets for one building. Undo restores the previous project.';
   const compact=matchMedia('(max-width:880px)');
   function positionAction(){
     const actions=document.querySelector('.header-actions');
@@ -10601,17 +11810,16 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
   head.append(heading,button('Close',()=>dialog.close()));
   const body=el('div',undefined,'pi-body'), source=el('section'), review=el('section');
   const file=field(source,'Plan file','file');
-  file.accept='.pdf,image/png,image/jpeg,image/webp';
+  file.accept=planTypes;file.multiple=true;
   const changeFile=button('Choose another file',()=>file.click());
   source.append(changeFile);
   const helper=el('p',undefined,'pi-help');source.append(helper);
-  const formats=file.accept;
   function modeHelp(mode){
-    heading.textContent=mode==='build'?'Build from PDF':'Import building plans';
-    file.accept=mode==='build'?pdfPicker.accept:formats;
+    heading.textContent=mode==='build'?'Build from PDF or plans':'Import building plans';
     helper.textContent=mode==='build'?
       'The planner reads the sheets in this browser and creates an editable exterior draft. It skips saved models. Undo restores the previous project.':
-      'Choose a blueprint, full project PDF or drawing image to review. Use Build from PDF to create a new draft directly from the sheets.';
+      'Choose the original drawings or a complete project PDF for review.';
+    helper.textContent+=' Select one building at a time. Choose PDF, ASCII DXF, TIFF, PNG, JPEG, WebP, BMP, GIF or AVIF sheets together, or open a ZIP, gzip or zlib file. Up to 32 files and 64 MB unpacked.';
   }
   const status=el('p',undefined,'pi-status');status.setAttribute('role','status');source.append(status);
   const localDrawing=el('a','View the original PDF','pi-ref');
@@ -10682,6 +11890,7 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
   layoutBox.append(layoutLabel,roofDetails);
   review.append(layoutBox);
   let shedLayout=null,finishes=[],returnSource=null;
+  const overhang=field(measurements,'Uniform overhang (ft)','number');
   const destination=field(review,'Project destination','text',[
     ['append','Add at the current map center'],['new','Start a new project (Undo restores the current project)']
   ]);
@@ -10697,7 +11906,7 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
   body.append(source,review);dialog.append(head,body);document.body.append(dialog);
 
   let activeFile=null,mode='review';
-  let generation=0,previewVersion=0,controller=null,doc=null,image=null,imageUrl='',pageNumber=1;
+  let generation=0,previewVersion=0,controller=null,doc=null,pageNumber=1;
   let rows=[],notes=[],canvas=null,corners=[],picking=false,cursor=null,reviewReady=false,matched=false,rectangles=[];
   const scanBox=el('section'),scanFields=el('div',undefined,'pi-fields');
   const scanHint=el('p',undefined,'pi-help'),scanSummary=el('p',undefined,'pi-status'),scanError=el('p',undefined,'pi-error');
@@ -10744,14 +11953,16 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
   body.append(scanBox);preview.append(toggleScan);
   function useTrace(){
     manualTrace=false;scanPoints=scanCandidate?.points.slice()||[];
-    scanWidth.value=scaleField.value='';updateScan();
+    scaleField.disabled=Boolean(doc?.pages[pageNumber-1]?.raster||doc?.pages[pageNumber-1]?.dxf);
+    scaleField.value=scaleField.disabled?'width':'';
+    scanWidth.value='';updateScan();
   }
   function updateScan(){
     scanError.textContent=scanSummary.textContent='';
     undoTrace.disabled=!manualTrace||!scanPoints.length;
     fromScan.disabled=!canvas||scanPoints.length<3;
     scanHint.textContent=manualTrace?'Click around the roof perimeter in order. The final side closes automatically.':
-      scanPoints.length?'Check the '+scanPoints.length+' corners on sheet '+pageNumber+'. Select the printed scale or enter the full left-to-right width.':
+      scanPoints.length?'Check the '+scanPoints.length+' corners on sheet '+pageNumber+(scaleField.disabled?'. Enter the full left-to-right width in feet.':'. Select the printed scale or enter the full left-to-right width.'):
       'Choose the roof sheet and trace its corners. No isolated outline was found here.';
     scanPitch.disabled=scanShape.value==='flat';
     if(scanPitch.disabled)scanPitch.value='0';
@@ -10777,11 +11988,10 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
     ++generation;
     controller?.abort();controller=null;
     if(doc) Promise.resolve(doc.destroy()).catch(()=>{});
-    doc=null;image=null;
-    if(imageUrl) URL.revokeObjectURL(imageUrl);
+    doc=null;
     if(localDrawing.hasAttribute('href')) URL.revokeObjectURL(localDrawing.href);
     localDrawing.removeAttribute('href');localDrawing.hidden=true;
-    imageUrl='';rectangles=[];clearPreview();
+    rectangles=[];clearPreview();
   }
   function reset() {
     scanMode=manualTrace=false;scanPoints=[];scanCandidate=null;scanBox.hidden=toggleScan.hidden=true;
@@ -10790,6 +12000,7 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
     releaseSource();activeFile=null;savedExample=null;openExample.hidden=true;rows=[];notes=[];rowsArea.replaceChildren();evidenceList.replaceChildren();pagePicker.replaceChildren();
     file.parentElement.hidden=false;changeFile.hidden=true;
     modelInfo.hidden=true;body.classList.remove('pi-report');calibrate.hidden=false;
+    overhang.value='';overhang.parentElement.hidden=true;
     shedLayout=null;finishes=[];returnSource=null;layoutBox.hidden=true;includeLayout.checked=false;
     roofDetails.open=false;roofList.replaceChildren();openingsBox.open=true;
     for(const input of Object.values(inputs)) {input.disabled=false;input.value='';input.title='';input.classList.remove('pi-missing');}
@@ -10833,6 +12044,8 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
     for(const [key,input] of Object.entries(inputs)) {
       input.value=(key==='roof' ? (values.roof??values.roofType) : values[key])??'';
     }
+    overhang.value=values.overhang??result.ready?.roofLayout?.overhang??'';
+    overhang.parentElement.hidden=!!result.shedLayout||!!returnSource||overhang.value==='';
     inputs.name.value=(values.name||filename.replace(/\.[^.]+$/,'')).slice(0,46);
     if (result.shedLayout) {
       shedLayout={...result.shedLayout,measurements:{}};
@@ -10855,7 +12068,7 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
       if(input) input.title=String(src);
       references.push(String(src));
     }
-    notes=[...new Set([...(result.notes||[]),...references])];
+    notes=[...new Set([...(result.notes||[]),...references])].slice(0,60);
     listNotes([...new Set([...notes,...references])]);
     for(const row of (result.openings||[]).slice(0,200)) appendOpening(row);
     openingSummary();
@@ -10886,14 +12099,16 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
         summary=input.name+' · Reviewed measurements and '+rows.length+' openings are ready to check.';
         setStatus(summary);
       }
-      let recovered=null;
-      if(isPdf) {
+      let recovered=null,candidate=null,checkScan=false,scanned=false,scanNotice='';
+      {
         try {
-          const loaded=await readPlanPdf(input,{signal:controller.signal,onProgress:(p,n)=>setProgress((matched?summary+' ':'')+'Reading sheet '+p+' of '+n+'…',token)});
+          const loaded=isPdf
+            ?await readPlanPdf(input,{signal:controller.signal,onProgress:(p,n)=>setProgress((matched?summary+' ':'')+'Reading sheet '+p+' of '+n+'…',token)})
+            :await readPlanSet(input,{signal:controller.signal,onProgress:msg=>setProgress(msg,token)});
           if(!alive()){await loaded.destroy();return;}
           doc=loaded;
           if(!matched){
-            const report=fromSheets?null:await readReportModel(loaded);
+            const report=fromSheets||!isPdf?null:await readReportModel(loaded);
             if(!alive())return;
             if(report){
               matched=true;
@@ -10901,7 +12116,7 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
               summary=report.notice;setStatus(summary);
               showModel(report.project,true);
             }else{
-              const copy=fromSheets?null:await lookupDrawingCopy(input,doc.pages,typeof loadWriter==='function'?loadWriter:null);
+              const copy=fromSheets||!isPdf?null:await lookupDrawingCopy(input,doc.pages,typeof loadWriter==='function'?loadWriter:null);
               if(!alive())return;
               if(copy){
                 matched=true;
@@ -10910,7 +12125,39 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
                 summary='The drawing content matches a reviewed model. Check for revisions before using it.';
                 setStatus(summary);
               }else{
-                recovered=await analyzeBlueprint(loaded,input.name,{signal:controller.signal,onProgress:msg=>setProgress(msg,token)});
+                const options={signal:controller.signal,onProgress:msg=>setProgress(msg,token)};
+                recovered=await analyzeBlueprint(loaded,input.name,options);
+                if(!alive())return;
+                checkScan=!recovered.ready&&!recovered.conflict&&doc.pages.some(p=>!p.dxf&&(p.raster||p.lines.length<8));
+                const mixedScan=recovered.ready&&!recovered.ready.network&&!recovered.ready.metal&&doc.pages.some(p=>p.raster||!p.dxf&&!p.lines.length);
+                if(checkScan||mixedScan){
+                  // Preserve the calibrated scan pipeline before trying slower printed-label OCR.
+                  if(checkScan&&doc.pages.length>1&&doc.pages.some(p=>!p.dxf&&!p.raster&&p.lines.length<8)){
+                    scanned=true;
+                    candidate=await scanRoofSheets(doc,options.signal,options.onProgress);
+                  }
+                  if(!alive())return;
+                  if(!candidate?.exterior){
+                    const pages=await readScanLabels(doc,options);
+                    if(!alive())return;
+                    if(pages.some(p=>p.ocr?.count)){
+                      const recognized=await analyzeBlueprint({...doc,pages},input.name,options);
+                      if(!alive())return;
+                      const warning='Printed labels read from scans. Verify dimensions, roof slopes and opening locations before ordering.';
+                      for(const notes of new Set([recognized.notes,recognized.ready?.notes])){
+                        if(!notes)continue;
+                        if(notes[0]?.startsWith('Automatic draft ·'))notes[1]=warning+' '+(notes[1]||'');
+                        else notes.unshift(warning);
+                      }
+                      recovered=recognized;
+                    }
+                    if(pages.some(p=>['unavailable','error','timeout','limit'].includes(p.ocr?.status))){
+                      scanNotice=' Some sheets could not be read automatically. Check the original floor, roof and elevation sheets.';
+                      if(recovered.ready)recovered.ready.notes[1]=(recovered.ready.notes[1]||'')+scanNotice;
+                    }
+                    if(!scanned&&checkScan&&!recovered.ready&&!recovered.conflict)candidate=await scanRoofSheets(doc,options.signal,options.onProgress);
+                  }
+                }
                 if(!alive())return;
                 if(mode==='review'&&(recovered.ready?.network||recovered.ready?.metal)){
                   matched=true;drawnDraft=recovered.ready;
@@ -10943,12 +12190,6 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
           localDrawing.hidden=false;
           setStatus(summary+' The sheet preview is unavailable. Open the PDF separately to check the drawing.');
         }
-      } else {
-        imageUrl=URL.createObjectURL(input.slice(0,input.size,'image/'+kind));
-        const img=new Image();img.src=imageUrl;
-        await img.decode();if(!alive())return;
-        if(img.naturalWidth*img.naturalHeight>80000000) throw Error('This image is too large. Export an elevation sheet below 80 megapixels.');
-        image=img;
       }
       if(!matched){
         const result=recovered||{notes:['Review the dimensions and calibrate a straight-on elevation to locate openings.'],openings:[]};
@@ -10957,11 +12198,10 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
           if(!field.value&&!field.parentElement.hidden)field.classList.add('pi-missing');
         }
       }
-      const count=doc?.pages.length||(image?1:0);
-      for(let i=1;i<=count;i++){const opt=el('option',isPdf?'Sheet '+i:'Image');opt.value=String(i);pagePicker.append(opt);}
+      const count=doc?.pages.length||0;
+      for(let i=1;i<=count;i++){const page=doc.pages[i-1];const opt=el('option','Sheet '+i+(page.sourceFile?' · '+page.sourceFile+' ('+page.sourcePage+')':''));opt.value=String(i);pagePicker.append(opt);}
       let first=1;
-      if(!matched&&doc&&!recovered?.ready&&doc.pages.every(page=>!page.lines.length)){
-        const candidate=await scanRoofSheets(doc,controller.signal,msg=>setProgress(msg,token));
+      if(!matched&&doc&&checkScan&&!recovered?.ready&&!recovered.conflict){
         if(!alive())return;
         if(candidate?.exterior){
           const draft={exterior:candidate.exterior,name:inputs.name.value,fileName:input.name,automatic:true,newProject:true,notes:[]};
@@ -10981,11 +12221,13 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
         }
         scanCandidate=candidate;
         first=scanCandidate?.number||1;
-        scanMode=true;scanBox.hidden=toggleScan.hidden=false;review.hidden=calibrate.hidden=true;
+        scanMode=!!candidate?.exterior||!Object.keys(recovered.values||{}).length;
+        toggleScan.hidden=false;scanBox.hidden=!scanMode;review.hidden=calibrate.hidden=scanMode;
+        toggleScan.textContent=scanMode?'Enter measurements instead':'Use scanned outline';
         scanName.value=inputs.name.value;
-        recovered.reason='Scanned PDF · '+count+' sheet'+(count===1?'':'s')+'. Check the outline and scale. Roof shape, pitch and eave height are estimates.'+
+        if(scanMode)recovered.reason='Scanned plans · '+count+' sheet'+(count===1?'':'s')+'. Check the outline and scale. Roof shape, pitch and eave height are estimates.'+
           (count>16?' The first 16 sheets were searched. Select any other sheet to trace it.':'');
-        listNotes([]);
+        recovered.reason=(recovered.reason||'Review these sheets.')+scanNotice;
       }
       pagePicker.value=String(first);preview.hidden=!count;
       if(count)await showSheet(first);
@@ -11002,7 +12244,6 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
     const target=el('canvas');instructions.textContent='';
     try{
       if(doc)await doc.renderPage(number,target,toggleScan.hidden?{}:{maxSide:2000});
-      else if(image){const scale=Math.min(1,2400/Math.max(image.naturalWidth,image.naturalHeight));target.width=Math.max(1,Math.round(image.naturalWidth*scale));target.height=Math.max(1,Math.round(image.naturalHeight*scale));target.getContext('2d').drawImage(image,0,0,target.width,target.height);}
       else return;
       if(version!==previewVersion)return;
       canvas=target;surface.replaceChildren(canvas,overlay);overlay.setAttribute('viewBox','0 0 '+canvas.width+' '+canvas.height);
@@ -11115,6 +12356,9 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
     try{
       if(!reviewed.checked)throw Error('Check the dimensions and openings, then select the review checkbox.');
       const result={newProject:destination.value==='new',fileName:activeFile.name,notes:[...notes],openings:[],finishes};
+      if(!overhang.parentElement.hidden&&overhang.value!==''){
+        result.roofLayout={overhang:Number(overhang.value),canopies:[]};
+      }
       if(shedLayout && includeLayout.checked) {
         result.shedLayout={overhang:shedLayout.overhang,canopies:shedLayout.canopies};
       }
@@ -11156,7 +12400,7 @@ function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,onOpenEx
   }
   sideField.addEventListener('change',selectSide);
   calibrationFields.addEventListener('input',syncControls);inputs.roof.addEventListener('change',roofFields);
-  file.addEventListener('change',()=>{const selected=file.files[0];file.value='';if(selected)void routeFile(selected,mode);});
+  file.addEventListener('change',()=>{const selected=planSelection(file.files);file.value='';if(selected)void routeFile(selected,mode);});
   pagePicker.addEventListener('change',()=>showSheet(Number(pagePicker.value)));
   surface.addEventListener('click',event=>{
     if(canvas&&scanMode&&manualTrace){
@@ -11398,6 +12642,7 @@ async function readPlanPdf(file, { onProgress, signal } = {}) {
 return {readPlanPdf};
 };
 factories["plan-recognition"]=function(){
+const {MM_PER_FOOT}=use("plan-units");
 const {cadMeasurements}=use("cad-measurements");
 // Parse explicit drawing annotations. All results are candidates for review.
 // Linear quantities are feet. Unlabeled measurements stay attached to the source sheet.
@@ -11405,7 +12650,8 @@ const integer = String.raw`\d+(?:\.\d+)?`;
 const inches = String.raw`(?:\d+\s+)?\d+\s*\/\s*\d+|\d+(?:\.\d+)?`;
 const ft = String.raw`(?:'|ft\.?(?!\w)|feet\b|foot\b)`;
 const inch = String.raw`(?:"|in\.?(?!\w)|inch(?:es)?\b)`;
-const dim = `(?:${integer}\\s*${ft}(?:\\s*-?\\s*(?:${inches})\\s*${inch})?|(?:${inches})\\s*${inch})`;
+const metric = '(?:mm|cm|m|millimet(?:er|re)s?|centimet(?:er|re)s?|met(?:er|re)s?)(?![a-z])';
+const dim = '(?:'+integer+'\\s*'+metric+'|'+integer+'\\s*'+ft+'(?:\\s*-?\\s*(?:'+inches+')\\s*'+inch+')?|(?:'+inches+')\\s*'+inch+')';
 const dims = new RegExp(`(${dim})\\s*(?:w(?:ide)?\\b)?\\s*[x×]\\s*(${dim})(?:\\s*h(?:igh)?\\b)?`,'i');
 const sideName = '(north|south|east|west)';
 const elevations = new RegExp('\\b'+sideName+'\\s+(?:exterior\\s+)?elevation\\b|\\belevation\\s*[-:]?\\s*'+sideName+'\\b','ig');
@@ -11419,6 +12665,8 @@ function normalize(text) {
 
 function dimensionFeet(input) {
   const s=normalize(input);
+  const si=new RegExp('^('+integer+')\\s*('+metric+')$','i').exec(s);
+  if(si)return Number((Number(si[1])*(/^(mm|milli)/i.test(si[2])?1:/^c/i.test(si[2])?10:1000)/MM_PER_FOOT).toFixed(8));
   const feetPart=new RegExp('^('+integer+')\\s*'+ft+'\\s*-?\\s*','i').exec(s);
   const rest=feetPart?s.slice(feetPart[0].length):s;
   const wholeFeet=Number(feetPart?.[1]||0);
@@ -11472,9 +12720,38 @@ function annotationNotes(page,notes){
   if (marks.some(mark=>!mark.text)) notes.push('Sheet '+page.number+' includes markup without text. Check the marked locations before adding openings.');
 }
 
+// Unitless values count only where a sheet explicitly declares drawing units.
+// Restrict expansion to labeled fields to keep room numbers, slopes and scales intact.
+function printedUnits(lines) {
+  const units=new Set();
+  for(const {text} of lines){
+    const m=/^(?:(?:all )?(?:linear )?(?:dimensions?|dims?\.?)\s*(?:are )?(?:given )?in|(?:drawing )?units?\s*[:=])\s*(mm|cm|m|millimet(?:er|re)s?|centimet(?:er|re)s?|met(?:er|re)s?|ft|feet|inches)\b/i.exec(text);
+    if(m)units.add(m[1].toLowerCase());
+  }
+  return units.size===1?[...units][0]:'';
+}
+
+function labeledUnits(text,unit) {
+  let value=text.replace(/\bBLDG\.?(?=\s)/ig,'building').replace(/\b(?:overall|building) dims?\b\.?/ig,'building dimensions')
+    .replace(/\beaves\b/ig,'eave').replace(/\b(?:mono[- ]?pitch(?:ed)?|skillion|lean[- ]to)\s+roof\b/ig,'shed roof')
+    .replace(/\b(roof (?:type|form)\s*[:=]?\s*)(?:mono[- ]?pitch(?:ed)?|skillion|lean[- ]to)\b/ig,'$1shed')
+    .replace(/\b(ridge(?: line)?(?: direction| runs)?)\s*[:=]?\s*(east|west|north|south)\s+(?:to\s+)?(east|west|north|south)\b/ig,'ridge $2-$3')
+    .replace(/\bridge line\b/ig,'ridge')
+    .replace(/\b(?:building|overall) (?:dimensions|size|footprint)\s*(?:\((?:W\s*[x×]\s*[LD])\))?\s*[:=]?\s*/ig,'Building size ')
+    .replace(/\b(overall|building) (?:span|breadth)\b/ig,'$1 width');
+  // Shared unit after a dimension pair, e.g. 12000 x 9000 mm or 40 by 28 ft.
+  if(/^(?:building size|footprint)\b/i.test(value)||openingKind(value)){
+    value=value.replace(/\s+by\s+(?=\d)/ig,' x ');
+    value=value.replace(/(^|[\s:=])(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)\s*(mm|cm|m|ft|feet|inches|in|["'])(?!\w)/i,'$1$2 $4 x $3 $4');
+    if(unit)value=value.replace(/(^|[\s:=])(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)(?=\s*(?:$|offset\b|sill\b|threshold\b))/i,'$1$2 '+unit+' x $3 '+unit);
+  }
+  if(unit)value=value.replace(/\b(width|depth|length|height|ht\.?|overhang|offset|sill|threshold)\s*[:=]?\s*(\d+(?:\.\d+)?)(?=\s*(?:$|offset\b|sill\b|threshold\b))/ig,'$1 $2 '+unit);
+  return value;
+}
+
 function preparedLines(lines){
   // Keep a label that is stacked above its value together only in the same column.
-  const labels=/^(?:(?:(?:overall\s+)?building|overall)\s+(?:width|depth)|(?:wall|eave)\s+(?:height|ht\.?)|roof\s+(?:pitch|slope|form|type)|ridge(?:\s+direction)?|downslope(?:\s+direction)?)\s*[:=]?$/i;
+  const labels=/^(?:(?:(?:overall\s+)?building|overall)\s+(?:width|depth|length|size|dimensions|footprint)|(?:wall|eaves?)\s+(?:height|ht\.?)|roof\s+(?:pitch|slope|form|type)|ridge(?:\s+direction)?|downslope(?:\s+direction)?)\s*[:=]?$/i;
   const result=[];
   for (let index=0;index<lines.length;index++){
     const line=lines[index];
@@ -11500,13 +12777,20 @@ function recognizePlan(pages) {
     if (value===null || value===undefined || value==='') return;
     if (!candidates.has(key)) candidates.set(key,new Map());
     const possibilities=candidates.get(key);
+    if(possibilities.size>=5||typeof value==='number'&&[...possibilities.keys()].some(v=>Math.abs(v-value)<1e-7))return;
     if (!possibilities.has(value)) possibilities.set(value,source);
   }
   for (const page of pages) {
     annotationNotes(page,notes);
+    if(page.dxf){
+      for(const [key,value] of Object.entries(page.dxf.values))offer(key,value,'Sheet '+page.number+' · '+page.dxf.sources[key]);
+      notes.push(...page.dxf.notes.map(note=>'Sheet '+page.number+' · '+note));
+    }
     const lines=page.lines.map(line=>({...line,text:normalize(line.text)})).filter(line=>line.text);
     if (!lines.length) { notes.push('Sheet '+page.number+' has no readable text layer. Use the sheet preview to review its dimensions and openings.'); continue; }
+    const units=printedUnits(lines);
     const evidence=text=>'Sheet '+page.number+' · '+text.slice(0,150);
+    if(units)notes.push(evidence('Drawing units · '+units));
     // CAD roof plans often place bare pitch ratios inside the drainage arrows.
     // Keep mixed pitches ambiguous. Never infer a shed or a ridge from a ratio.
     if (lines.some(line=>/^(?:overall )?roof (?:framing )?plan$/i.test(line.text))) {
@@ -11527,8 +12811,8 @@ function recognizePlan(pages) {
     const uniqueSides=new Set(sheetElevations);
     const sheetSide=uniqueSides.size===1 && !lines.some(line=>/\b(?:floor plan|roof plan|schedule)\b/i.test(line.text))?[...uniqueSides][0]:'';
     for (const line of preparedLines(lines)) {
-      const text=line.text;
-      const src=evidence(text);
+      const text=labeledUnits(line.text,units);
+      const src=evidence((line.ocr?'Scanned label · ':'')+line.text);
       offer('width',labeledDimension('(?:(?:overall\\s+)?building|overall)\\s+width',text),src);
       offer('depth',labeledDimension('(?:(?:overall\\s+)?building|overall)\\s+(?:depth|length)',text),src);
       const size=/^(?:building (?:size|footprint|dimensions)|footprint)\s*[:=]?\s*(.+)$/i.exec(text);
@@ -11537,18 +12821,25 @@ function recognizePlan(pages) {
         offer('width',dimensionFeet(pair[1]),src);
         offer('depth',dimensionFeet(pair[2]),src);
       }
-      if(/^(?:(?:uniform|typical|roof) )?overhang\s*[:=]/i.test(text))
+      if(/^(?:(?:uniform|typical|roof) )?overhang\s*(?:[:=]|\d)/i.test(text))
         offer('overhang',labeledDimension('overhang',text),src);
-      offer('wallHeight',labeledDimension('(?:eave|wall)\\s+(?:height|ht\\.?)',text),src);
+      offer('wallHeight',labeledDimension('(?:eave|wall|sidewall|low eave)\\s+(?:height|ht\\.?)|height to eave',text),src);
       const pitch=/\b(?:roof\s+(?:pitch|slope)|pitch)\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(?:\/|:|in)\s*12\b/i.exec(text)
         || /(?:^|\s)(\d+(?:\.\d+)?)\s*(?:\/|:|in)\s*12\s+(?:roof\s+)?(?:pitch|slope)\b/i.exec(text);
       // A stacked fraction in a drainage detail can lose its numerator in PDF text.
       if (pitch && !/\b(?:pitch|slope)\s+to\s+(?:drain|gutter|scupper)\b/i.test(text) && Number(pitch[1])<=24) offer('pitch',Number(pitch[1]),src);
+      const angle=/\b(?:roof (?:pitch|slope|angle)|pitch)\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(°|degrees?\b|deg\b|%)/i.exec(text);
+      if(angle){
+        const rise=angle[2]==='%'?Number(angle[1])*.12:Number(angle[1])<90?12*Math.tan(Number(angle[1])*Math.PI/180):Infinity;
+        if(rise<=24)offer('pitch',Number(rise.toFixed(6)),src);
+      }
+      const fall=/\broof (?:slope|pitch|fall)\s*[:=]?\s*1\s+in\s+(\d+(?:\.\d+)?)\b/i.exec(text);
+      if(fall&&Number(fall[1])>=.5)offer('pitch',Number((12/Number(fall[1])).toFixed(6)),src);
       const ridge=/\bridge(?:\s+direction|\s+runs)?\s*[:=]?\s*(east\s*[-/]\s*west|west\s*[-/]\s*east|north\s*[-/]\s*south|south\s*[-/]\s*north|[EW]\s*[-/]\s*[EW]|[NS]\s*[-/]\s*[NS])\b/i.exec(text);
       if (ridge && !/^([NEWS])\s*[-/]\s*\1$/i.test(ridge[1])) offer('ridge',/^[EW]/i.test(ridge[1])?'EW':'NS',src);
       const form=/\b(?:roof(?:\s+(?:type|form))?\s*[:=]?\s*(gable|shed|flat|hip(?:ped)?|single[- ]slope)|(gable|shed|flat|hip(?:ped)?|single[- ]slope)\s+roof)\b/i.exec(text);
       if (form) offer('roofType',(form[1]||form[2]).toLowerCase().replace(/^hipped$/,'hip').replace(/^single[- ]slope$/,'shed'),src);
-      const slope=new RegExp('\\b(?:downslope(?:\\s+direction)?|roof\\s+slopes?\\s+to(?:\\s+the)?)\\s*[:=]?\\s*'+sideName+'\\b','i').exec(text);
+      const slope=new RegExp('\\b(?:downslope(?:\\s+direction)?|(?:roof\\s+)?(?:slopes?|falls?|drains?)\\s+to(?:\\s+the)?|low\\s+side)\\s*[:=]?\\s*'+sideName+'\\b','i').exec(text);
       if (slope) offer('downslope',direction(slope[1]),src);
       const row=openingRow(text,src,sheetSide);
       if (row) openingRows.push(row);
@@ -15280,7 +16571,8 @@ async function scanRoofSheets(doc,signal,onProgress){
    signal.throwIfAborted();
    const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
    const result=scannedOutline(pixels);
-   index.push(inspectScan(grayScan(pixels),number,doc.pages[number-1].width));
+   const page=doc.pages[number-1];
+   if(!page.raster&&!page.dxf)index.push(inspectScan(grayScan(pixels),number,page.width));
    if(result&&result.score>.015&&(!best||result.score>best.score))best={...result,number};
   }catch{signal.throwIfAborted();}
   finally{canvas.width=canvas.height=0;}

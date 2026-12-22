@@ -38,7 +38,8 @@ export async function scanRoofSheets(doc,signal,onProgress){
    signal.throwIfAborted();
    const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
    const result=scannedOutline(pixels);
-   index.push(inspectScan(grayScan(pixels),number,doc.pages[number-1].width));
+   const page=doc.pages[number-1];
+   if(!page.raster&&!page.dxf)index.push(inspectScan(grayScan(pixels),number,page.width));
    if(result&&result.score>.015&&(!best||result.score>best.score))best={...result,number};
   }catch{signal.throwIfAborted();}
   finally{canvas.width=canvas.height=0;}

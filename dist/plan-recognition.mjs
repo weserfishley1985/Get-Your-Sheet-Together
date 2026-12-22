@@ -1,3 +1,4 @@
+import {MM_PER_FOOT} from './plan-units.mjs';
 import {cadMeasurements} from './cad-measurements.mjs';
 // Parse explicit drawing annotations. All results are candidates for review.
 // Linear quantities are feet. Unlabeled measurements stay attached to the source sheet.
@@ -5,7 +6,8 @@ const integer = String.raw`\d+(?:\.\d+)?`;
 const inches = String.raw`(?:\d+\s+)?\d+\s*\/\s*\d+|\d+(?:\.\d+)?`;
 const ft = String.raw`(?:'|ft\.?(?!\w)|feet\b|foot\b)`;
 const inch = String.raw`(?:"|in\.?(?!\w)|inch(?:es)?\b)`;
-const dim = `(?:${integer}\\s*${ft}(?:\\s*-?\\s*(?:${inches})\\s*${inch})?|(?:${inches})\\s*${inch})`;
+const metric = '(?:mm|cm|m|millimet(?:er|re)s?|centimet(?:er|re)s?|met(?:er|re)s?)(?![a-z])';
+const dim = '(?:'+integer+'\\s*'+metric+'|'+integer+'\\s*'+ft+'(?:\\s*-?\\s*(?:'+inches+')\\s*'+inch+')?|(?:'+inches+')\\s*'+inch+')';
 const dims = new RegExp(`(${dim})\\s*(?:w(?:ide)?\\b)?\\s*[x×]\\s*(${dim})(?:\\s*h(?:igh)?\\b)?`,'i');
 const sideName = '(north|south|east|west)';
 const elevations = new RegExp('\\b'+sideName+'\\s+(?:exterior\\s+)?elevation\\b|\\belevation\\s*[-:]?\\s*'+sideName+'\\b','ig');
@@ -19,6 +21,8 @@ function normalize(text) {
 
 export function dimensionFeet(input) {
   const s=normalize(input);
+  const si=new RegExp('^('+integer+')\\s*('+metric+')$','i').exec(s);
+  if(si)return Number((Number(si[1])*(/^(mm|milli)/i.test(si[2])?1:/^c/i.test(si[2])?10:1000)/MM_PER_FOOT).toFixed(8));
   const feetPart=new RegExp('^('+integer+')\\s*'+ft+'\\s*-?\\s*','i').exec(s);
   const rest=feetPart?s.slice(feetPart[0].length):s;
   const wholeFeet=Number(feetPart?.[1]||0);
@@ -72,9 +76,38 @@ function annotationNotes(page,notes){
   if (marks.some(mark=>!mark.text)) notes.push('Sheet '+page.number+' includes markup without text. Check the marked locations before adding openings.');
 }
 
+// Unitless values count only where a sheet explicitly declares drawing units.
+// Restrict expansion to labeled fields to keep room numbers, slopes and scales intact.
+function printedUnits(lines) {
+  const units=new Set();
+  for(const {text} of lines){
+    const m=/^(?:(?:all )?(?:linear )?(?:dimensions?|dims?\.?)\s*(?:are )?(?:given )?in|(?:drawing )?units?\s*[:=])\s*(mm|cm|m|millimet(?:er|re)s?|centimet(?:er|re)s?|met(?:er|re)s?|ft|feet|inches)\b/i.exec(text);
+    if(m)units.add(m[1].toLowerCase());
+  }
+  return units.size===1?[...units][0]:'';
+}
+
+function labeledUnits(text,unit) {
+  let value=text.replace(/\bBLDG\.?(?=\s)/ig,'building').replace(/\b(?:overall|building) dims?\b\.?/ig,'building dimensions')
+    .replace(/\beaves\b/ig,'eave').replace(/\b(?:mono[- ]?pitch(?:ed)?|skillion|lean[- ]to)\s+roof\b/ig,'shed roof')
+    .replace(/\b(roof (?:type|form)\s*[:=]?\s*)(?:mono[- ]?pitch(?:ed)?|skillion|lean[- ]to)\b/ig,'$1shed')
+    .replace(/\b(ridge(?: line)?(?: direction| runs)?)\s*[:=]?\s*(east|west|north|south)\s+(?:to\s+)?(east|west|north|south)\b/ig,'ridge $2-$3')
+    .replace(/\bridge line\b/ig,'ridge')
+    .replace(/\b(?:building|overall) (?:dimensions|size|footprint)\s*(?:\((?:W\s*[x×]\s*[LD])\))?\s*[:=]?\s*/ig,'Building size ')
+    .replace(/\b(overall|building) (?:span|breadth)\b/ig,'$1 width');
+  // Shared unit after a dimension pair, e.g. 12000 x 9000 mm or 40 by 28 ft.
+  if(/^(?:building size|footprint)\b/i.test(value)||openingKind(value)){
+    value=value.replace(/\s+by\s+(?=\d)/ig,' x ');
+    value=value.replace(/(^|[\s:=])(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)\s*(mm|cm|m|ft|feet|inches|in|["'])(?!\w)/i,'$1$2 $4 x $3 $4');
+    if(unit)value=value.replace(/(^|[\s:=])(\d+(?:\.\d+)?)\s*[x×]\s*(\d+(?:\.\d+)?)(?=\s*(?:$|offset\b|sill\b|threshold\b))/i,'$1$2 '+unit+' x $3 '+unit);
+  }
+  if(unit)value=value.replace(/\b(width|depth|length|height|ht\.?|overhang|offset|sill|threshold)\s*[:=]?\s*(\d+(?:\.\d+)?)(?=\s*(?:$|offset\b|sill\b|threshold\b))/ig,'$1 $2 '+unit);
+  return value;
+}
+
 function preparedLines(lines){
   // Keep a label that is stacked above its value together only in the same column.
-  const labels=/^(?:(?:(?:overall\s+)?building|overall)\s+(?:width|depth)|(?:wall|eave)\s+(?:height|ht\.?)|roof\s+(?:pitch|slope|form|type)|ridge(?:\s+direction)?|downslope(?:\s+direction)?)\s*[:=]?$/i;
+  const labels=/^(?:(?:(?:overall\s+)?building|overall)\s+(?:width|depth|length|size|dimensions|footprint)|(?:wall|eaves?)\s+(?:height|ht\.?)|roof\s+(?:pitch|slope|form|type)|ridge(?:\s+direction)?|downslope(?:\s+direction)?)\s*[:=]?$/i;
   const result=[];
   for (let index=0;index<lines.length;index++){
     const line=lines[index];
@@ -100,13 +133,20 @@ export function recognizePlan(pages) {
     if (value===null || value===undefined || value==='') return;
     if (!candidates.has(key)) candidates.set(key,new Map());
     const possibilities=candidates.get(key);
+    if(possibilities.size>=5||typeof value==='number'&&[...possibilities.keys()].some(v=>Math.abs(v-value)<1e-7))return;
     if (!possibilities.has(value)) possibilities.set(value,source);
   }
   for (const page of pages) {
     annotationNotes(page,notes);
+    if(page.dxf){
+      for(const [key,value] of Object.entries(page.dxf.values))offer(key,value,'Sheet '+page.number+' · '+page.dxf.sources[key]);
+      notes.push(...page.dxf.notes.map(note=>'Sheet '+page.number+' · '+note));
+    }
     const lines=page.lines.map(line=>({...line,text:normalize(line.text)})).filter(line=>line.text);
     if (!lines.length) { notes.push('Sheet '+page.number+' has no readable text layer. Use the sheet preview to review its dimensions and openings.'); continue; }
+    const units=printedUnits(lines);
     const evidence=text=>'Sheet '+page.number+' · '+text.slice(0,150);
+    if(units)notes.push(evidence('Drawing units · '+units));
     // CAD roof plans often place bare pitch ratios inside the drainage arrows.
     // Keep mixed pitches ambiguous. Never infer a shed or a ridge from a ratio.
     if (lines.some(line=>/^(?:overall )?roof (?:framing )?plan$/i.test(line.text))) {
@@ -127,8 +167,8 @@ export function recognizePlan(pages) {
     const uniqueSides=new Set(sheetElevations);
     const sheetSide=uniqueSides.size===1 && !lines.some(line=>/\b(?:floor plan|roof plan|schedule)\b/i.test(line.text))?[...uniqueSides][0]:'';
     for (const line of preparedLines(lines)) {
-      const text=line.text;
-      const src=evidence(text);
+      const text=labeledUnits(line.text,units);
+      const src=evidence((line.ocr?'Scanned label · ':'')+line.text);
       offer('width',labeledDimension('(?:(?:overall\\s+)?building|overall)\\s+width',text),src);
       offer('depth',labeledDimension('(?:(?:overall\\s+)?building|overall)\\s+(?:depth|length)',text),src);
       const size=/^(?:building (?:size|footprint|dimensions)|footprint)\s*[:=]?\s*(.+)$/i.exec(text);
@@ -137,18 +177,25 @@ export function recognizePlan(pages) {
         offer('width',dimensionFeet(pair[1]),src);
         offer('depth',dimensionFeet(pair[2]),src);
       }
-      if(/^(?:(?:uniform|typical|roof) )?overhang\s*[:=]/i.test(text))
+      if(/^(?:(?:uniform|typical|roof) )?overhang\s*(?:[:=]|\d)/i.test(text))
         offer('overhang',labeledDimension('overhang',text),src);
-      offer('wallHeight',labeledDimension('(?:eave|wall)\\s+(?:height|ht\\.?)',text),src);
+      offer('wallHeight',labeledDimension('(?:eave|wall|sidewall|low eave)\\s+(?:height|ht\\.?)|height to eave',text),src);
       const pitch=/\b(?:roof\s+(?:pitch|slope)|pitch)\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(?:\/|:|in)\s*12\b/i.exec(text)
         || /(?:^|\s)(\d+(?:\.\d+)?)\s*(?:\/|:|in)\s*12\s+(?:roof\s+)?(?:pitch|slope)\b/i.exec(text);
       // A stacked fraction in a drainage detail can lose its numerator in PDF text.
       if (pitch && !/\b(?:pitch|slope)\s+to\s+(?:drain|gutter|scupper)\b/i.test(text) && Number(pitch[1])<=24) offer('pitch',Number(pitch[1]),src);
+      const angle=/\b(?:roof (?:pitch|slope|angle)|pitch)\s*[:=]?\s*(\d+(?:\.\d+)?)\s*(°|degrees?\b|deg\b|%)/i.exec(text);
+      if(angle){
+        const rise=angle[2]==='%'?Number(angle[1])*.12:Number(angle[1])<90?12*Math.tan(Number(angle[1])*Math.PI/180):Infinity;
+        if(rise<=24)offer('pitch',Number(rise.toFixed(6)),src);
+      }
+      const fall=/\broof (?:slope|pitch|fall)\s*[:=]?\s*1\s+in\s+(\d+(?:\.\d+)?)\b/i.exec(text);
+      if(fall&&Number(fall[1])>=.5)offer('pitch',Number((12/Number(fall[1])).toFixed(6)),src);
       const ridge=/\bridge(?:\s+direction|\s+runs)?\s*[:=]?\s*(east\s*[-/]\s*west|west\s*[-/]\s*east|north\s*[-/]\s*south|south\s*[-/]\s*north|[EW]\s*[-/]\s*[EW]|[NS]\s*[-/]\s*[NS])\b/i.exec(text);
       if (ridge && !/^([NEWS])\s*[-/]\s*\1$/i.test(ridge[1])) offer('ridge',/^[EW]/i.test(ridge[1])?'EW':'NS',src);
       const form=/\b(?:roof(?:\s+(?:type|form))?\s*[:=]?\s*(gable|shed|flat|hip(?:ped)?|single[- ]slope)|(gable|shed|flat|hip(?:ped)?|single[- ]slope)\s+roof)\b/i.exec(text);
       if (form) offer('roofType',(form[1]||form[2]).toLowerCase().replace(/^hipped$/,'hip').replace(/^single[- ]slope$/,'shed'),src);
-      const slope=new RegExp('\\b(?:downslope(?:\\s+direction)?|roof\\s+slopes?\\s+to(?:\\s+the)?)\\s*[:=]?\\s*'+sideName+'\\b','i').exec(text);
+      const slope=new RegExp('\\b(?:downslope(?:\\s+direction)?|(?:roof\\s+)?(?:slopes?|falls?|drains?)\\s+to(?:\\s+the)?|low\\s+side)\\s*[:=]?\\s*'+sideName+'\\b','i').exec(text);
       if (slope) offer('downslope',direction(slope[1]),src);
       const row=openingRow(text,src,sheetSide);
       if (row) openingRows.push(row);

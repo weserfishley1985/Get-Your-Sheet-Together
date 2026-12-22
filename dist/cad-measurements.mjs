@@ -8,6 +8,7 @@ const distinct = values => [...new Set(values)];
 const printed = n => Number(n.toFixed(4));
 
 export function linesOn(page) {
+  if(page.raster)return []; // Pixel counts have no reliable paper scale.
   return page.lines.filter(l => typeof l.text==='string' && l.text.length<=128 &&
     [l.x,l.y,l.height].every(Number.isFinite) && l.height>0 && (l.axis==='x'||l.axis==='y'))
     .map(l => ({...l, text:l.text.trim().toUpperCase().replace(/[′’‘]/g,"'").replace(/[″“”]/g,'"')
@@ -19,6 +20,8 @@ export function drawingScale(lines) {
   const scales=[];
   for(const l of lines) {
     const m=/^(?:SCALE\s*:?\s*)?(\d+(?:\.\d+)?)(?:\s*\/\s*(\d+))?\s*"\s*=\s*1\s*'(?:\s*-?\s*0\s*")?$/.exec(l.text);
+    const ratio=/^SCALE\s*:?\s*1\s*:\s*(\d+(?:\.\d+)?)$/.exec(l.text);
+    if(ratio)scales.push(864/Number(ratio[1]));
     if(m)scales.push(72*Number(m[1])/Number(m[2]||1));
   }
   const [scale,...other]=distinct(scales);

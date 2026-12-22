@@ -51,8 +51,7 @@ function checkOpenings(shell,candidates,issues){
 export async function analyzeBlueprint(doc,filename,{signal,onProgress}={}){
   function step(msg){signal?.throwIfAborted();onProgress?.(msg);}
   step('Reading dimensions and elevation labels…');
-  const first=doc.pages[0]?.lines||[];
-  if(isPlannerReport(first))
+  if(doc.pages.some(page=>isPlannerReport(page.lines||[])))
     throw Error('Select the original blueprint set. Use Open project or plans for a planner report.');
   // Multiple ratios can belong to different closed, arrow-marked roof faces.
   // Require supporting wall registration and elevation evidence before using them.
@@ -146,13 +145,14 @@ export async function analyzeBlueprint(doc,filename,{signal,onProgress}={}){
     const materials=await readWallFinishes(doc,buildPlanProject(baseline,review,center),frames?.views,scan.frontSide);
     review.finishes=materials.finishes;
     const count=shell.faces.length;
-    const summary='Automatic draft · '+count+' roof plane'+(count===1?'':'s')+' · 4 walls · '+review.openings.length+' openings';
-    const geometry=v.width+' × '+v.depth+' ft · '+v.wallHeight+' ft low wall · '+v.roofType+' roof · '+v.pitch+'/12'+
+    const summary='Automatic draft · '+count+' roof plane'+(count===1?'':'s')+' · 4 walls · '+review.openings.length+' opening'+(review.openings.length===1?'':'s');
+    const display=value=>Number(value.toFixed(3));
+    const geometry=display(v.width)+' × '+display(v.depth)+' ft · '+display(v.wallHeight)+' ft low wall · '+v.roofType+' roof · '+display(v.pitch)+'/12'+
       (v.ridge?' · '+v.ridge+' ridge':v.downslope?' · drains '+v.downslope:'');
     const layout=review.shedLayout||review.roofLayout;
     const extensions=layout?.canopies.map(c=>c.name+' · '+(c.end-c.start)+' × '+c.projection+' ft · '+c.pitch+'/12 · '+c.eave+' ft eave · '+(c.posts?.length||0)+' posts')||[];
     review.notes=unique([summary,issues[0]||'Verify the measurements against the original sheets before ordering.',geometry,
-      ...materials.notes,...issues,layout&&'Main roof overhang · '+layout.overhang+' ft',...extensions,
+      ...materials.notes,...issues,layout&&'Main roof overhang · '+display(layout.overhang)+' ft',...extensions,
       'Draft defaults are 16-inch Versa-Span roofing and 16-inch Polar White Board and Batten siding. Confirm materials, gauge and coverage against the specifications.',
       ...Object.values(sources),...notes]).slice(0,60);
     buildPlanProject(baseline,review,center);

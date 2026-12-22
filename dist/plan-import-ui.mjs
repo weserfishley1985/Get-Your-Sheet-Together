@@ -1,4 +1,7 @@
 import {scanRoofSheets,scanDimensions,outlineFromCanvas} from './scan-building.mjs';
+import {planTypes,planSelection} from './file-import.mjs';
+import {readPlanSet} from './plan-set.mjs';
+import {readScanLabels} from './plan-ocr.mjs';
 import {readPlanPdf} from './plan-reader.mjs';
 import {readReportModel} from './report-import.mjs';
 import {lookupDrawingCopy} from './reviewed-plans.mjs';
@@ -47,14 +50,18 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
   openButton.id='importBuildingPlan';
   anchor.after(openButton);
   const pdfPicker=el('input');
-  pdfPicker.type='file';pdfPicker.accept='.pdf,application/pdf';pdfPicker.hidden=true;
+  pdfPicker.type='file';pdfPicker.accept=planTypes;pdfPicker.multiple=true;pdfPicker.hidden=true;
   pdfPicker.addEventListener('change',()=>{
-    const selected=pdfPicker.files[0];pdfPicker.value='';
+    const selected=planSelection(pdfPicker.files);pdfPicker.value='';
     if(selected)void routeFile(selected,'build');
   });
-  const fromPlans=button('Build from PDF',()=>{if(canStart?.()!==false)pdfPicker.click();});
+  const fromPlans=button('Build from PDF or plans',()=>{if(canStart?.()!==false)pdfPicker.click();});
   fromPlans.id='buildFromPdf';
-  fromPlans.title='Read the sheets directly and start an editable project. Undo restores the previous project.';
+  const hint=el('small','PDF · DXF · images · ZIP');
+  hint.style.cssText='display:block;font-size:.72rem;font-weight:500;line-height:1.4';
+  fromPlans.append(hint);
+  fromPlans.style.display='block';
+  fromPlans.title='Select PDF, DXF, image or compressed sheets for one building. Undo restores the previous project.';
   const compact=matchMedia('(max-width:880px)');
   function positionAction(){
     const actions=document.querySelector('.header-actions');
@@ -70,17 +77,16 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
   head.append(heading,button('Close',()=>dialog.close()));
   const body=el('div',undefined,'pi-body'), source=el('section'), review=el('section');
   const file=field(source,'Plan file','file');
-  file.accept='.pdf,image/png,image/jpeg,image/webp';
+  file.accept=planTypes;file.multiple=true;
   const changeFile=button('Choose another file',()=>file.click());
   source.append(changeFile);
   const helper=el('p',undefined,'pi-help');source.append(helper);
-  const formats=file.accept;
   function modeHelp(mode){
-    heading.textContent=mode==='build'?'Build from PDF':'Import building plans';
-    file.accept=mode==='build'?pdfPicker.accept:formats;
+    heading.textContent=mode==='build'?'Build from PDF or plans':'Import building plans';
     helper.textContent=mode==='build'?
       'The planner reads the sheets in this browser and creates an editable exterior draft. It skips saved models. Undo restores the previous project.':
-      'Choose a blueprint, full project PDF or drawing image to review. Use Build from PDF to create a new draft directly from the sheets.';
+      'Choose the original drawings or a complete project PDF for review.';
+    helper.textContent+=' Select one building at a time. Choose PDF, ASCII DXF, TIFF, PNG, JPEG, WebP, BMP, GIF or AVIF sheets together, or open a ZIP, gzip or zlib file. Up to 32 files and 64 MB unpacked.';
   }
   const status=el('p',undefined,'pi-status');status.setAttribute('role','status');source.append(status);
   const localDrawing=el('a','View the original PDF','pi-ref');
@@ -151,6 +157,7 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
   layoutBox.append(layoutLabel,roofDetails);
   review.append(layoutBox);
   let shedLayout=null,finishes=[],returnSource=null;
+  const overhang=field(measurements,'Uniform overhang (ft)','number');
   const destination=field(review,'Project destination','text',[
     ['append','Add at the current map center'],['new','Start a new project (Undo restores the current project)']
   ]);
@@ -166,7 +173,7 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
   body.append(source,review);dialog.append(head,body);document.body.append(dialog);
 
   let activeFile=null,mode='review';
-  let generation=0,previewVersion=0,controller=null,doc=null,image=null,imageUrl='',pageNumber=1;
+  let generation=0,previewVersion=0,controller=null,doc=null,pageNumber=1;
   let rows=[],notes=[],canvas=null,corners=[],picking=false,cursor=null,reviewReady=false,matched=false,rectangles=[];
   const scanBox=el('section'),scanFields=el('div',undefined,'pi-fields');
   const scanHint=el('p',undefined,'pi-help'),scanSummary=el('p',undefined,'pi-status'),scanError=el('p',undefined,'pi-error');
@@ -213,14 +220,16 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
   body.append(scanBox);preview.append(toggleScan);
   function useTrace(){
     manualTrace=false;scanPoints=scanCandidate?.points.slice()||[];
-    scanWidth.value=scaleField.value='';updateScan();
+    scaleField.disabled=Boolean(doc?.pages[pageNumber-1]?.raster||doc?.pages[pageNumber-1]?.dxf);
+    scaleField.value=scaleField.disabled?'width':'';
+    scanWidth.value='';updateScan();
   }
   function updateScan(){
     scanError.textContent=scanSummary.textContent='';
     undoTrace.disabled=!manualTrace||!scanPoints.length;
     fromScan.disabled=!canvas||scanPoints.length<3;
     scanHint.textContent=manualTrace?'Click around the roof perimeter in order. The final side closes automatically.':
-      scanPoints.length?'Check the '+scanPoints.length+' corners on sheet '+pageNumber+'. Select the printed scale or enter the full left-to-right width.':
+      scanPoints.length?'Check the '+scanPoints.length+' corners on sheet '+pageNumber+(scaleField.disabled?'. Enter the full left-to-right width in feet.':'. Select the printed scale or enter the full left-to-right width.'):
       'Choose the roof sheet and trace its corners. No isolated outline was found here.';
     scanPitch.disabled=scanShape.value==='flat';
     if(scanPitch.disabled)scanPitch.value='0';
@@ -246,11 +255,10 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
     ++generation;
     controller?.abort();controller=null;
     if(doc) Promise.resolve(doc.destroy()).catch(()=>{});
-    doc=null;image=null;
-    if(imageUrl) URL.revokeObjectURL(imageUrl);
+    doc=null;
     if(localDrawing.hasAttribute('href')) URL.revokeObjectURL(localDrawing.href);
     localDrawing.removeAttribute('href');localDrawing.hidden=true;
-    imageUrl='';rectangles=[];clearPreview();
+    rectangles=[];clearPreview();
   }
   function reset() {
     scanMode=manualTrace=false;scanPoints=[];scanCandidate=null;scanBox.hidden=toggleScan.hidden=true;
@@ -259,6 +267,7 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
     releaseSource();activeFile=null;savedExample=null;openExample.hidden=true;rows=[];notes=[];rowsArea.replaceChildren();evidenceList.replaceChildren();pagePicker.replaceChildren();
     file.parentElement.hidden=false;changeFile.hidden=true;
     modelInfo.hidden=true;body.classList.remove('pi-report');calibrate.hidden=false;
+    overhang.value='';overhang.parentElement.hidden=true;
     shedLayout=null;finishes=[];returnSource=null;layoutBox.hidden=true;includeLayout.checked=false;
     roofDetails.open=false;roofList.replaceChildren();openingsBox.open=true;
     for(const input of Object.values(inputs)) {input.disabled=false;input.value='';input.title='';input.classList.remove('pi-missing');}
@@ -302,6 +311,8 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
     for(const [key,input] of Object.entries(inputs)) {
       input.value=(key==='roof' ? (values.roof??values.roofType) : values[key])??'';
     }
+    overhang.value=values.overhang??result.ready?.roofLayout?.overhang??'';
+    overhang.parentElement.hidden=!!result.shedLayout||!!returnSource||overhang.value==='';
     inputs.name.value=(values.name||filename.replace(/\.[^.]+$/,'')).slice(0,46);
     if (result.shedLayout) {
       shedLayout={...result.shedLayout,measurements:{}};
@@ -324,7 +335,7 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
       if(input) input.title=String(src);
       references.push(String(src));
     }
-    notes=[...new Set([...(result.notes||[]),...references])];
+    notes=[...new Set([...(result.notes||[]),...references])].slice(0,60);
     listNotes([...new Set([...notes,...references])]);
     for(const row of (result.openings||[]).slice(0,200)) appendOpening(row);
     openingSummary();
@@ -355,14 +366,16 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
         summary=input.name+' · Reviewed measurements and '+rows.length+' openings are ready to check.';
         setStatus(summary);
       }
-      let recovered=null;
-      if(isPdf) {
+      let recovered=null,candidate=null,checkScan=false,scanned=false,scanNotice='';
+      {
         try {
-          const loaded=await readPlanPdf(input,{signal:controller.signal,onProgress:(p,n)=>setProgress((matched?summary+' ':'')+'Reading sheet '+p+' of '+n+'…',token)});
+          const loaded=isPdf
+            ?await readPlanPdf(input,{signal:controller.signal,onProgress:(p,n)=>setProgress((matched?summary+' ':'')+'Reading sheet '+p+' of '+n+'…',token)})
+            :await readPlanSet(input,{signal:controller.signal,onProgress:msg=>setProgress(msg,token)});
           if(!alive()){await loaded.destroy();return;}
           doc=loaded;
           if(!matched){
-            const report=fromSheets?null:await readReportModel(loaded);
+            const report=fromSheets||!isPdf?null:await readReportModel(loaded);
             if(!alive())return;
             if(report){
               matched=true;
@@ -370,7 +383,7 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
               summary=report.notice;setStatus(summary);
               showModel(report.project,true);
             }else{
-              const copy=fromSheets?null:await lookupDrawingCopy(input,doc.pages,typeof loadWriter==='function'?loadWriter:null);
+              const copy=fromSheets||!isPdf?null:await lookupDrawingCopy(input,doc.pages,typeof loadWriter==='function'?loadWriter:null);
               if(!alive())return;
               if(copy){
                 matched=true;
@@ -379,7 +392,39 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
                 summary='The drawing content matches a reviewed model. Check for revisions before using it.';
                 setStatus(summary);
               }else{
-                recovered=await analyzeBlueprint(loaded,input.name,{signal:controller.signal,onProgress:msg=>setProgress(msg,token)});
+                const options={signal:controller.signal,onProgress:msg=>setProgress(msg,token)};
+                recovered=await analyzeBlueprint(loaded,input.name,options);
+                if(!alive())return;
+                checkScan=!recovered.ready&&!recovered.conflict&&doc.pages.some(p=>!p.dxf&&(p.raster||p.lines.length<8));
+                const mixedScan=recovered.ready&&!recovered.ready.network&&!recovered.ready.metal&&doc.pages.some(p=>p.raster||!p.dxf&&!p.lines.length);
+                if(checkScan||mixedScan){
+                  // Preserve the calibrated scan pipeline before trying slower printed-label OCR.
+                  if(checkScan&&doc.pages.length>1&&doc.pages.some(p=>!p.dxf&&!p.raster&&p.lines.length<8)){
+                    scanned=true;
+                    candidate=await scanRoofSheets(doc,options.signal,options.onProgress);
+                  }
+                  if(!alive())return;
+                  if(!candidate?.exterior){
+                    const pages=await readScanLabels(doc,options);
+                    if(!alive())return;
+                    if(pages.some(p=>p.ocr?.count)){
+                      const recognized=await analyzeBlueprint({...doc,pages},input.name,options);
+                      if(!alive())return;
+                      const warning='Printed labels read from scans. Verify dimensions, roof slopes and opening locations before ordering.';
+                      for(const notes of new Set([recognized.notes,recognized.ready?.notes])){
+                        if(!notes)continue;
+                        if(notes[0]?.startsWith('Automatic draft ·'))notes[1]=warning+' '+(notes[1]||'');
+                        else notes.unshift(warning);
+                      }
+                      recovered=recognized;
+                    }
+                    if(pages.some(p=>['unavailable','error','timeout','limit'].includes(p.ocr?.status))){
+                      scanNotice=' Some sheets could not be read automatically. Check the original floor, roof and elevation sheets.';
+                      if(recovered.ready)recovered.ready.notes[1]=(recovered.ready.notes[1]||'')+scanNotice;
+                    }
+                    if(!scanned&&checkScan&&!recovered.ready&&!recovered.conflict)candidate=await scanRoofSheets(doc,options.signal,options.onProgress);
+                  }
+                }
                 if(!alive())return;
                 if(mode==='review'&&(recovered.ready?.network||recovered.ready?.metal)){
                   matched=true;drawnDraft=recovered.ready;
@@ -412,12 +457,6 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
           localDrawing.hidden=false;
           setStatus(summary+' The sheet preview is unavailable. Open the PDF separately to check the drawing.');
         }
-      } else {
-        imageUrl=URL.createObjectURL(input.slice(0,input.size,'image/'+kind));
-        const img=new Image();img.src=imageUrl;
-        await img.decode();if(!alive())return;
-        if(img.naturalWidth*img.naturalHeight>80000000) throw Error('This image is too large. Export an elevation sheet below 80 megapixels.');
-        image=img;
       }
       if(!matched){
         const result=recovered||{notes:['Review the dimensions and calibrate a straight-on elevation to locate openings.'],openings:[]};
@@ -426,11 +465,10 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
           if(!field.value&&!field.parentElement.hidden)field.classList.add('pi-missing');
         }
       }
-      const count=doc?.pages.length||(image?1:0);
-      for(let i=1;i<=count;i++){const opt=el('option',isPdf?'Sheet '+i:'Image');opt.value=String(i);pagePicker.append(opt);}
+      const count=doc?.pages.length||0;
+      for(let i=1;i<=count;i++){const page=doc.pages[i-1];const opt=el('option','Sheet '+i+(page.sourceFile?' · '+page.sourceFile+' ('+page.sourcePage+')':''));opt.value=String(i);pagePicker.append(opt);}
       let first=1;
-      if(!matched&&doc&&!recovered?.ready&&doc.pages.every(page=>!page.lines.length)){
-        const candidate=await scanRoofSheets(doc,controller.signal,msg=>setProgress(msg,token));
+      if(!matched&&doc&&checkScan&&!recovered?.ready&&!recovered.conflict){
         if(!alive())return;
         if(candidate?.exterior){
           const draft={exterior:candidate.exterior,name:inputs.name.value,fileName:input.name,automatic:true,newProject:true,notes:[]};
@@ -450,11 +488,13 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
         }
         scanCandidate=candidate;
         first=scanCandidate?.number||1;
-        scanMode=true;scanBox.hidden=toggleScan.hidden=false;review.hidden=calibrate.hidden=true;
+        scanMode=!!candidate?.exterior||!Object.keys(recovered.values||{}).length;
+        toggleScan.hidden=false;scanBox.hidden=!scanMode;review.hidden=calibrate.hidden=scanMode;
+        toggleScan.textContent=scanMode?'Enter measurements instead':'Use scanned outline';
         scanName.value=inputs.name.value;
-        recovered.reason='Scanned PDF · '+count+' sheet'+(count===1?'':'s')+'. Check the outline and scale. Roof shape, pitch and eave height are estimates.'+
+        if(scanMode)recovered.reason='Scanned plans · '+count+' sheet'+(count===1?'':'s')+'. Check the outline and scale. Roof shape, pitch and eave height are estimates.'+
           (count>16?' The first 16 sheets were searched. Select any other sheet to trace it.':'');
-        listNotes([]);
+        recovered.reason=(recovered.reason||'Review these sheets.')+scanNotice;
       }
       pagePicker.value=String(first);preview.hidden=!count;
       if(count)await showSheet(first);
@@ -471,7 +511,6 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
     const target=el('canvas');instructions.textContent='';
     try{
       if(doc)await doc.renderPage(number,target,toggleScan.hidden?{}:{maxSide:2000});
-      else if(image){const scale=Math.min(1,2400/Math.max(image.naturalWidth,image.naturalHeight));target.width=Math.max(1,Math.round(image.naturalWidth*scale));target.height=Math.max(1,Math.round(image.naturalHeight*scale));target.getContext('2d').drawImage(image,0,0,target.width,target.height);}
       else return;
       if(version!==previewVersion)return;
       canvas=target;surface.replaceChildren(canvas,overlay);overlay.setAttribute('viewBox','0 0 '+canvas.width+' '+canvas.height);
@@ -584,6 +623,9 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
     try{
       if(!reviewed.checked)throw Error('Check the dimensions and openings, then select the review checkbox.');
       const result={newProject:destination.value==='new',fileName:activeFile.name,notes:[...notes],openings:[],finishes};
+      if(!overhang.parentElement.hidden&&overhang.value!==''){
+        result.roofLayout={overhang:Number(overhang.value),canopies:[]};
+      }
       if(shedLayout && includeLayout.checked) {
         result.shedLayout={overhang:shedLayout.overhang,canopies:shedLayout.canopies};
       }
@@ -625,7 +667,7 @@ export function setupPlanImport({onBuild,canStart,toast,findReviewed,routeFile,o
   }
   sideField.addEventListener('change',selectSide);
   calibrationFields.addEventListener('input',syncControls);inputs.roof.addEventListener('change',roofFields);
-  file.addEventListener('change',()=>{const selected=file.files[0];file.value='';if(selected)void routeFile(selected,mode);});
+  file.addEventListener('change',()=>{const selected=planSelection(file.files);file.value='';if(selected)void routeFile(selected,mode);});
   pagePicker.addEventListener('change',()=>showSheet(Number(pagePicker.value)));
   surface.addEventListener('click',event=>{
     if(canvas&&scanMode&&manualTrace){

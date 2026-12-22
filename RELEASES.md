@@ -1,5 +1,18 @@
 # Release record
 
+## Local plan sets, CAD and scanned labels
+
+R3 calculation and import change. Use **Build from PDF or plans** for the drawings of one building. The app reads the original sheets and creates an editable exterior when it can validate the measurements. It uses the existing network, industrial, scaled elevation and scan readers first. English printed-label recognition runs locally in the hosted app for drawings that need it. The model and takeoff remain estimates. Check the drawing references, all exterior surfaces, dimensions and opening locations before ordering.
+
+- Select one or more PDF, ASCII DXF, TIFF, PNG, JPEG, WebP, BMP, GIF or AVIF files. GIF uses the first frame. Image formats require browser decoding. Sheets are ordered numerically by file name, then by page. The drawing preview identifies the source of each sheet.
+- ZIP supports Store and Deflate. A single drawing can also be gzip or zlib compressed. Limits are 32 files, 64 MiB in total before and after unpacking, and 250 pages. Unpack nested archives and RAR or 7z first. Export a standard ZIP for ZIP64, multi-volume or password-protected sources. Saved JSON sidecars in ZIPs are ignored. Open saved projects separately.
+- Classic strip TIFF supports uncompressed, CCITT RLE / Group 3 / Group 4, LZW, PackBits and Deflate. Limits are 32 pages, 40 MP each, 200 MP total and 16,384 pixels on either side. Export tiled, BigTIFF or JPEG-in-TIFF drawings to PDF or PNG.
+- DXF supports visible model-space text, straight lines, straight polylines and supported blocks up to 32 MiB. Automatic geometry needs recognizable exterior layers and drawing units or sufficient explicit dimensions. Curves, paper-space views, external references and arbitrary solids can require a flattened dimensioned PDF. Export native DWG, Revit and IFC drawings to PDF or ASCII DXF.
+- Added feet, inches, metric labels, explicit drawing units, plotted metric scales, degrees, percent slopes and roof direction aliases. A bare number does not establish units. Pixel width alone does not establish scale. Missing evidence and conflicts go to review. The scan search is bounded to the first 16 sheets and local OCR to 16 eligible pages within 90 seconds. Handwriting, poor scans, mixed layouts and unusual abbreviations can still need manual review. Unsupported labels and roof details may be omitted.
+- Hosted English OCR loads the worker, WebAssembly and trained data from share/ocr on demand. No plans go to an OCR service. See share/ocr/NOTICE.txt and LICENSE. Unavailable assets leave the sheet preview and measurement tools in place. Existing project schema, saved report entry point and shared project assets are preserved.
+
+Verification included 25 Node suites, browser builds from four original plan sets, a new metric sheet, a layered CAD drawing, 15 alternate representations of one dimensioned building, ambiguous and missing dimensions, narrow and desktop layouts, Undo and a multi-plane Save → Open check with CSV and SVG exports. The local test projects and original plans are excluded. Roll back this change by reverting the release commit. Parent b5f1f43cbd291f641c6b30c6472242bda454534c.
+
 ## Canopy and south projection dimensions
 
 Build from PDF now matches the office canopy to dimension chains on the first and second reflected ceiling plans, including separate plan scales on sheets with enlarged details. The lower deck locations, lengths and projections are taken from closed, matching strings. The upper L reports outside runs including the corner. Drawing references list sheet numbers, underside heights, pitch and remaining estimates.

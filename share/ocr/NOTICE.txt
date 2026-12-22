@@ -1,0 +1,17 @@
+Local recognition of printed labels
+
+The hosted planner distributes the following unmodified browser resources under the Apache License 2.0 in LICENSE, with bundled third-party notices in the adjacent *.LICENSE.txt files.
+
+Tesseract.js 7.0.0
+https://github.com/naptha/tesseract.js
+tesseract.min.js and worker.min.js
+
+Tesseract.js-core 7.0.0
+https://github.com/naptha/tesseract.js-core
+tesseract-core-lstm.wasm.js
+
+Tesseract OCR English language data
+https://github.com/tesseract-ocr/tessdata_fast
+eng.traineddata (Git blob bbef4675053b5b468cdb477053e28b1c698ba08e)
+
+OCR runs in a browser worker. No drawing data is sent to these projects.
